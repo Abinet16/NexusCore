@@ -808,6 +808,9 @@ model Invoice {
   voidedAt        DateTime?     @map("voided_at")
   billingDetails  Json?         @map("billing_details") // snapshot of BillingProfile at finalisation
   notes           String?
+  /// Billing intent applied when the invoice is paid, e.g.
+  /// { "intent": { "kind": "new_subscription" | "renewal" | "plan_change", "planPriceId": "…" } }
+  metadata        Json?
   createdAt       DateTime      @default(now()) @map("created_at")
   updatedAt       DateTime      @updatedAt @map("updated_at")
 

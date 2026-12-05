@@ -1,0 +1,349 @@
+# NexusCore — Billing, Subscriptions, Payments & Entitlements
+
+Status: **Draft for review (Phase 1)** · Owner: System Architect · Implementer: Billing & Subscription Engineer · Related: ADR-0006, [DATABASE §6–7](./DATABASE.md), [API-CONTRACTS §6.9–6.12](./API-CONTRACTS.md)
+
+---
+
+## 1. Principles
+
+1. **NexusCore owns the subscription lifecycle** for every provider (app-managed billing, ADR-0006). Providers only *collect money*. Stripe Billing subscriptions, Chapa/ArifPay recurring features are not used.
+2. **Provider logic lives only in `PaymentsModule/infrastructure/providers/*`.** Subscriptions, invoices and entitlements never import a provider SDK; they talk to `PaymentsService`, which talks to `PaymentProvider` adapters.
+3. **Money** = integer minor units + ISO-4217 currency. Conversion to provider formats (e.g. Chapa decimal strings) happens only in adapters via `toMajorUnitString(money)` using the currency exponent table in contracts.
+4. **Never trust the browser**: redirect/return parameters only trigger a server-side verification. Payment state changes come from verified webhooks or server-to-server verification.
+5. **Every money-moving operation is idempotent** (unique keys in DB) and **audited**.
+
+## 2. Domain overview
+
+```mermaid
+flowchart LR
+  subgraph Catalog[Catalog · BillingModule]
+    PLAN[Plan] --> PRICE[PlanPrice]
+    PLAN --> PENT[PlanEntitlement] --> FEAT[Feature]
+  end
+  subgraph Sub[SubscriptionsModule]
+    SUB[Subscription<br/>state machine] --> SEV[SubscriptionEvent]
+  end
+  subgraph Inv[InvoicesModule]
+    INV[Invoice] --> ITEM[InvoiceItem]
+  end
+  subgraph Pay[PaymentsModule]
+    PAYM[Payment attempt] --> REF[Refund]
+    WH[WebhookEvent]
+    REG[PaymentProviderRegistry] --> STR[StripeAdapter]
+    REG --> CHA[ChapaAdapter]
+    REG --> ARI[ArifPayAdapter]
+    REG --> MAN[ManualAdapter]
+  end
+  subgraph Ent[EntitlementsModule / UsageModule]
+    ENTS[EntitlementsService] --> USE[UsageService]
+  end
+  CHK[CheckoutService<br/>BillingModule] --> SUB & INV & PAYM
+  PRICE --> SUB
+  SUB --> INV --> PAYM
+  WH --> PAYM
+  PAYM -- payment.succeeded event --> SUB
+  SUB -- subscription.status_changed --> ENTS
+```
+
+## 3. Subscription state machine
+
+States (contracts `SubscriptionStatus`): `trialing`, `active`, `past_due`, `suspended`, `cancelled`, `expired`. **Terminal:** `cancelled`, `expired` (never reopened; resubscribing creates a new subscription row). **Live:** the other four (max one live per org, DB partial unique).
+
+```mermaid
+stateDiagram-v2
+  [*] --> trialing: start_trial (plan.trialDays > 0, first trial for org)
+  [*] --> active: payment_succeeded (first invoice) / free_plan_selected
+  trialing --> active: trial_converted (payment_succeeded or free plan)
+  trialing --> past_due: trial_ended_payment_failed (renewal invoice unpaid at trial end, payment method on file)
+  trialing --> expired: trial_ended_without_payment
+  trialing --> cancelled: cancelled_by_customer / cancelled_by_admin
+  active --> active: renewed (period advanced) / plan_changed
+  active --> past_due: renewal_payment_failed / invoice_overdue
+  active --> cancelled: cancelled_immediately / period_end_with_cancel_at_period_end
+  past_due --> active: payment_succeeded
+  past_due --> suspended: grace_period_elapsed (billing.grace_period_days, default 7)
+  past_due --> cancelled: cancelled_by_customer / cancelled_by_admin
+  suspended --> active: payment_succeeded (all overdue invoices paid)
+  suspended --> expired: suspension_period_elapsed (billing.suspension_days, default 30)
+  suspended --> cancelled: cancelled_by_customer / cancelled_by_admin
+  cancelled --> [*]
+  expired --> [*]
+```
+
+### 3.1 Transition table (authoritative; mirrored in `@nexuscore/contracts` `SUBSCRIPTION_TRANSITIONS`)
+
+| From \ To | trialing | active | past_due | suspended | cancelled | expired |
+|---|---|---|---|---|---|---|
+| *(new)* | ✓ | ✓ | – | – | – | – |
+| trialing | – | ✓ | ✓ | – | ✓ | ✓ |
+| active | – | ✓ (renew/plan change, same state) | ✓ | – | ✓ | – |
+| past_due | – | ✓ | – | ✓ | ✓ | – |
+| suspended | – | ✓ | – | – | ✓ | ✓ |
+| cancelled | – | – | – | – | – | – |
+| expired | – | – | – | – | – | – |
+
+Anything else → `InvalidStateTransitionError` → 409 `INVALID_STATE_TRANSITION`.
+
+### 3.2 Implementation rules
+
+* `SubscriptionStateMachine` (pure, `domain/`) validates `(from, to, reason)`; `SubscriptionsService.transition()` applies it in a transaction: `UPDATE subscriptions SET status=…, version=version+1 WHERE id=? AND version=?` (0 rows → reload and re-evaluate; if already in target state treat as idempotent no-op), inserts `subscription_events`, bumps `organizations.entitlements_version`, writes audit + outbox `subscription.status_changed`.
+* Timestamps set on entry: `past_due_at`, `suspended_at`, `cancelled_at`, `ended_at` (terminal), cleared when leaving `past_due`/`suspended` to `active`.
+* `cancel_at_period_end=true` keeps status `active`/`trialing`; the lifecycle job transitions to `cancelled` at `current_period_end`. `resume` clears the flag before that.
+* One trial per organization: enforced by checking `subscription_events` for any prior `to_status=TRIALING` for the org.
+
+### 3.3 Access policy per state (consumed by EntitlementsService)
+
+| Status | Entitlements source | Writes to module/business features | Billing endpoints |
+|---|---|---|---|
+| trialing, active | subscription plan (+ overrides) | allowed | allowed |
+| past_due | subscription plan (+ overrides) — grace | allowed; UI banner | allowed |
+| suspended | plan entitlements **read-only**: `EntitlementGuard` treats `@RequireFeature` on mutating routes as denied (`SUBSCRIPTION_INACTIVE`); limits frozen | blocked (403 `SUBSCRIPTION_INACTIVE`) | allowed (to pay) |
+| cancelled, expired, none | **fallback plan** (`platform_settings.billing.fallback_plan_key`, default `free`) (+ overrides) | per fallback plan | allowed |
+
+Core tenancy functions (sign-in, members read, billing, settings read, data export) are never blocked by subscription state.
+
+## 4. Payment provider abstraction
+
+### 4.1 Interface (in `@nexuscore/contracts/billing/payment-provider.ts`)
+
+```ts
+export type PaymentProviderKey = 'stripe' | 'chapa' | 'arifpay' | 'manual';
+
+export interface ProviderCapabilities {
+  savedPaymentMethods: boolean;   // off-session charges for renewals
+  refunds: boolean;
+  partialRefunds: boolean;
+  currencies: CurrencyCode[];     // allowed currencies (config-driven)
+}
+
+export interface PaymentProvider {
+  readonly key: PaymentProviderKey;
+  readonly capabilities: ProviderCapabilities;
+
+  createCheckoutSession(input: CheckoutInput): Promise<CheckoutResult>;
+  verifyPayment(input: VerifyPaymentInput): Promise<PaymentResult>;
+  refundPayment(input: RefundInput): Promise<RefundResult>;
+  verifyWebhook(input: WebhookInput): Promise<NormalizedWebhookEvent>;
+
+  // optional, guarded by capabilities.savedPaymentMethods
+  chargeSavedPaymentMethod?(input: ChargeInput): Promise<PaymentResult>;
+  createPaymentMethodSetup?(input: SetupInput): Promise<SetupResult>;
+  detachPaymentMethod?(input: { providerPaymentMethodId: string }): Promise<void>;
+  ensureCustomer?(input: EnsureCustomerInput): Promise<{ providerCustomerId: string }>;
+}
+
+export interface CheckoutInput {
+  paymentId: string;              // our payments.id — used as provider reference / tx_ref
+  idempotencyKey: string;
+  organizationId: string;
+  invoiceId: string;
+  amount: Money;
+  description: string;
+  customer: { email: string; name?: string; providerCustomerId?: string };
+  successUrl: string;             // our return page (server verifies; params untrusted)
+  cancelUrl: string;
+  webhookUrl: string;
+  savePaymentMethod: boolean;
+  expiresAt: Date;
+  metadata: Record<string, string>;   // { paymentId, invoiceId, organizationId } — informational only
+}
+export interface CheckoutResult {
+  providerReference: string;      // PaymentIntent id / tx_ref / ArifPay sessionId
+  providerCheckoutId?: string;
+  checkoutUrl: string;
+  expiresAt: Date;
+}
+export interface VerifyPaymentInput { paymentId: string; providerReference: string; }
+export interface PaymentResult {
+  providerReference: string;
+  status: 'pending' | 'requires_action' | 'processing' | 'succeeded' | 'failed' | 'cancelled' | 'expired';
+  amount: Money;                  // amount actually confirmed by provider — must equal expected
+  paidAt?: Date;
+  failureCode?: string;
+  failureMessage?: string;
+  paymentMethod?: { providerPaymentMethodId: string; type: string; brand?: string; last4?: string; expMonth?: number; expYear?: number };
+  raw: Record<string, unknown>;   // sanitised provider response
+}
+export interface RefundInput { paymentId: string; providerReference: string; amount: Money; reason?: string; idempotencyKey: string; }
+export interface RefundResult { providerRefundId: string; status: 'pending' | 'succeeded' | 'failed'; }
+export interface WebhookInput { rawBody: Buffer; headers: Record<string, string | string[] | undefined>; }
+export interface NormalizedWebhookEvent {
+  providerEventId: string;        // dedupe key (provider id or deterministic hash)
+  type: 'payment.succeeded' | 'payment.failed' | 'payment.pending' | 'checkout.expired'
+      | 'refund.succeeded' | 'refund.failed' | 'payment_method.attached' | 'payment_method.detached' | 'unknown';
+  providerReference?: string;
+  providerRefundId?: string;
+  occurredAt: Date;
+  payload: Record<string, unknown>;
+}
+```
+
+`verifyWebhook` throws `InvalidWebhookSignatureError` when signature/authenticity fails. A normalized event is a **hint**: processors always call `verifyPayment` before applying a payment success (mandatory for Chapa/ArifPay, defence in depth for Stripe).
+
+### 4.2 Adapters
+
+| | **Stripe** | **Chapa** | **ArifPay** | **Manual** |
+|---|---|---|---|---|
+| Checkout | Checkout Session `mode=payment`, `customer`, `payment_intent_data.setup_future_usage=off_session` when saving, `client_reference_id=paymentId`, idempotency key header | `POST /v1/transaction/initialize` with `tx_ref=paymentId`, amount as major-unit string, `callback_url`=webhook, `return_url` | `POST` checkout session with `nonce=paymentId`, items, `notifyUrl`, `successUrl`, `cancelUrl`, `errorUrl`, `expireDate` → `sessionId`, `paymentUrl` | n/a (admin records) |
+| providerReference | PaymentIntent id (from session) | `tx_ref` (= paymentId) | `sessionId` | admin-entered reference |
+| Verify | retrieve PaymentIntent | `GET /v1/transaction/verify/{tx_ref}` | `GET` checkout session status by id | n/a |
+| Webhook auth | `Stripe-Signature` via `constructEvent(rawBody, sig, STRIPE_WEBHOOK_SECRET)` | HMAC-SHA256 signature header (`Chapa-Signature` / `x-chapa-signature`) with `CHAPA_WEBHOOK_SECRET`, **plus mandatory verify call** | No reliance on payload authenticity: **mandatory verify call**; optional shared-secret path token in notify URL | n/a |
+| providerEventId | `event.id` | `sha256("chapa:" + tx_ref + ":" + status + ":" + (reference ?? ""))` | `sha256("arifpay:" + sessionId + ":" + status + ":" + (transactionId ?? ""))` | n/a |
+| Saved methods / off-session renewals | ✓ (PaymentIntent `off_session=true, confirm=true`) | ✗ (payment link per invoice) | ✗ (payment link per invoice) | ✗ |
+| Refunds | ✓ full/partial | ✓ via refund API where enabled on account (capability flag from config) | ✗ in MVP (manual) | ✓ (records only) |
+| Currencies (default config) | USD (configurable) | ETB | ETB | any |
+
+Exact endpoint paths/headers are verified against provider docs during Phase 6; the interface and the "verify before trust" rule are binding. Adapter HTTP calls: timeout 10 s, 2 retries on network errors only for idempotent calls (verify), never blind-retry creates without the idempotency key. Provider errors map to `PaymentProviderError` (→ 502) with sanitized messages.
+
+## 5. Checkout, webhooks and idempotency
+
+### 5.1 Checkout flow (new paid subscription)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant U as Browser
+  participant A as API (CheckoutService)
+  participant DB as Postgres
+  participant P as Provider
+  participant W as Worker
+  U->>A: POST /orgs/{o}/subscription/checkout (Idempotency-Key)
+  A->>DB: tx: create Invoice(OPEN, items, intent=new_subscription) + Payment(PENDING, idempotency_key)
+  A->>P: createCheckoutSession(paymentId, amount, urls)
+  P-->>A: providerReference, checkoutUrl
+  A->>DB: update payment(provider_reference, checkout_url, expires_at)
+  A-->>U: { checkoutUrl }
+  U->>P: pays on hosted page
+  P->>A: POST /webhooks/{provider}
+  A->>A: verifyWebhook(rawBody, headers)
+  A->>DB: INSERT webhook_events ON CONFLICT DO NOTHING
+  A->>W: enqueue webhook.process(jobId = webhookEventId)
+  A-->>P: 200
+  W->>P: verifyPayment(providerReference)
+  W->>DB: tx: payment SUCCEEDED (conditional) · invoice PAID · create/transition subscription → active · events · entitlements_version++ · audit · outbox
+  U->>A: return page → POST /orgs/{o}/payments/{id}/verify (server-to-server verify, same apply path)
+```
+
+The pending subscription is **not** created before payment: the invoice carries `metadata.intent = { kind: 'new_subscription', planPriceId }`, and the subscription is created when the payment succeeds. (Trials and free plans create the subscription directly.)
+
+### 5.2 Webhook processing (exactly-once effect)
+
+1. `POST /api/v1/webhooks/:provider` — public, raw body, rate-limited, body ≤ 1 MB.
+2. `adapter.verifyWebhook()` → invalid → 400, log + metric, **no row stored** (avoid storage abuse).
+3. `INSERT INTO webhook_events (...) ON CONFLICT (provider, provider_event_id) DO NOTHING RETURNING id`. Conflict → duplicate → 200 immediately.
+4. Enqueue `billing.webhooks/webhook.process` with `jobId = webhookEventId` (BullMQ dedupes), respond 200.
+5. Processor: claim with `UPDATE webhook_events SET status='PROCESSING', attempts=attempts+1 WHERE id=? AND status IN ('RECEIVED','FAILED')`; 0 rows → already handled.
+6. Resolve our `payments` row by `(provider, provider_reference)`; unknown → `IGNORED` (logged).
+7. `verifyPayment` → apply via `PaymentsService.applyResult()` — the **single** code path used by webhooks, return-page verification and reconciliation:
+   * conditional update `UPDATE payments SET status=… WHERE id=? AND status NOT IN ('SUCCEEDED','REFUNDED','PARTIALLY_REFUNDED')`;
+   * amount and currency must equal the expected payment amount — mismatch → payment `FAILED` with `failure_code='amount_mismatch'` + security alert;
+   * on success: invoice `amount_paid`, status `PAID`, emit `payment.succeeded` → SubscriptionsService (create or transition) in the same transaction.
+8. Mark `PROCESSED` (or `FAILED` with `last_error`; BullMQ retries with backoff; after max attempts alert, admin retry endpoint).
+
+Out-of-order events are safe because state only moves forward through conditional updates and the provider's verified status is the input.
+
+### 5.3 HTTP idempotency
+
+`checkout`, `change-plan`, `invoices/:id/pay`, `payment-methods/setup`, admin refunds/manual payments require `Idempotency-Key` (API-CONTRACTS §5). Internally, `payments.idempotency_key` = client key scoped (`<org>:<key>`) or `invoice:<invoiceId>:attempt:<n>` for worker renewals; refunds likewise. Provider calls pass the same key where supported (Stripe `Idempotency-Key`).
+
+### 5.4 Reconciliation
+
+* `payment.reconcile-scan` every 15 min: payments in `PENDING|PROCESSING|REQUIRES_ACTION` older than 10 min and not verified in the last 10 min → `payment.reconcile` job → `verifyPayment` → `applyResult`.
+* Checkout sessions past `expires_at` with provider status not paid → `EXPIRED`.
+* Provider timeout during create: payment stays `PENDING` with no reference; reconcile (where provider supports lookup by our reference: Chapa `tx_ref`, Stripe search by metadata) or mark `FAILED` after 1 h.
+* Daily report job: compare `SUCCEEDED` payments per provider/day with provider listings (Stripe balance transactions) → discrepancies alert (Phase 11).
+
+## 6. Entitlements & usage
+
+### 6.1 Feature types and catalog
+
+| Key | Type | Measured by | Notes |
+|---|---|---|---|
+| `limit.members` | LIMIT | `count(memberships ACTIVE) + count(invitations PENDING)` | checked on invite, accept, reactivate |
+| `limit.projects` | LIMIT | project-management module count | module calls `entitlements.assertWithinLimit` |
+| `limit.storage_mb` | LIMIT | stored object bytes (usage counter) | |
+| `limit.installed_modules` | LIMIT | `count(module_installations status IN (INSTALLING, ACTIVE, INACTIVE))` | |
+| `meter.api_requests` | METERED, reset `BILLING_PERIOD` | authenticated API calls (interceptor → Redis INCR) | soft limit in MVP: over-limit → 429 `LIMIT_EXCEEDED` only if plan sets `hard` metadata |
+| `flag.custom_roles` | BOOLEAN | — | |
+| `flag.advanced_reporting` | BOOLEAN | — | reporting module premium widgets |
+| `flag.audit_export` | BOOLEAN | — | |
+| `module.project-management` | BOOLEAN | — | module install gate |
+| `module.reporting-analytics` | BOOLEAN | — | module install gate |
+
+Default plans (seed; amounts illustrative, admin-editable):
+
+| Feature | free | starter | business |
+|---|---|---|---|
+| price | 0 | USD 1900 / ETB 99900 per month | USD 7900 / ETB 399900 per month |
+| trialDays | 0 | 14 | 14 |
+| limit.members | 3 | 10 | 50 |
+| limit.projects | 2 | 20 | unlimited |
+| limit.storage_mb | 100 | 5 000 | 50 000 |
+| limit.installed_modules | 1 | 3 | unlimited |
+| meter.api_requests | 10 000 | 100 000 | 1 000 000 |
+| flag.custom_roles | ✗ | ✓ | ✓ |
+| flag.advanced_reporting | ✗ | ✗ | ✓ |
+| flag.audit_export | ✗ | ✗ | ✓ |
+| module.project-management | ✓ | ✓ | ✓ |
+| module.reporting-analytics | ✗ | ✓ | ✓ |
+
+### 6.2 Resolution
+
+```
+effective(org) =
+  base   = plan of live subscription if status ∈ {trialing, active, past_due, suspended}
+           else fallback plan
+  for each feature f: value = override(org, f) if present and not expired else base.entitlement(f) else { enabled: false }
+  flags: suspended ⇒ mark snapshot.readOnly = true
+```
+Cached at `ent:v1:{orgId}:{entitlementsVersion}` (TTL 10 min, or until earliest override expiry). `entitlements_version` bumps on: subscription transition or plan change, override change, plan entitlement change (bumps all orgs on that plan).
+
+### 6.3 Enforcement API (`EntitlementsService`, also exposed as `EntitlementsPort` and via plugin SDK)
+
+```ts
+hasFeature(orgId, key): Promise<boolean>
+assertFeature(orgId, key): Promise<void>                          // 403 ENTITLEMENT_REQUIRED
+assertWithinLimit(tx, orgId, key, { adding: number }): Promise<void>  // 403 LIMIT_EXCEEDED; caller holds advisory lock
+consume(orgId, meterKey, quantity, idempotencyKey?): Promise<{ used, limit }>   // UsageService
+getSnapshot(orgId): Promise<EntitlementSnapshot>
+```
+Limit checks run inside the creating transaction after `pg_advisory_xact_lock(hashtext('limit:'||orgId||':'||key))`. Downgrades are rejected (422) if current usage exceeds the target plan's limits, listing the violations.
+
+### 6.4 Usage
+
+`UsageService.consume()` → Redis `INCRBY usage:{orgId}:{featureKey}:{periodStart}`; optional `usage_records` row when an idempotency key or audit-worthy source is given; `usage.flush-counters` upserts `usage_counters` every minute. Period start = subscription `current_period_start` for `BILLING_PERIOD` meters, calendar month otherwise.
+
+## 7. Renewals, plan changes, cancellation (worker jobs)
+
+| Job | Selection | Action |
+|---|---|---|
+| `subscription.renewal-scan` (5 min) | live `active` subs with `current_period_end <= now + 1h`, no renewal invoice for next period, `cancel_at_period_end=false` | create + finalise renewal invoice (period = next), apply scheduled downgrade first if `scheduled_change_at <= period end` |
+| `invoice.collect` | new renewal invoice | Stripe with default method → off-session charge (Payment attempt). Else create checkout (payment link) and notify billing contacts; `due_at = period_end + billing.payment_terms_days (default 0)` |
+| period roll | payment success on renewal invoice | advance `current_period_start/end`; status stays/returns `active` |
+| `subscription.grace-scan` (15 min) | renewal invoice unpaid past `due_at` while `active` → `past_due`; `past_due` longer than grace → `suspended` | transition + notify |
+| `subscription.suspension-scan` | `suspended` longer than `billing.suspension_days` → `expired`; open invoices → `UNCOLLECTIBLE` | |
+| `subscription.trial-expiry-scan` | `trialing` with `trial_ends_at <= now` | free plan → `active`; Stripe method on file → renewal invoice + charge (fail → `past_due`); else → `expired` (notify 3 days before) |
+| cancel at period end | `active` with `cancel_at_period_end` and `current_period_end <= now` | → `cancelled` |
+
+Plan change: **upgrade** (higher price-per-day) immediately: proration invoice = unused credit of current price (negative `PRORATION` line) + remaining-period charge of new price (positive line), computed by day with integer rounding half-up; on payment success switch `plan_price_id`. Interval or currency change = treated as upgrade with new period starting now. **Downgrade**: set `scheduled_plan_price_id` / `scheduled_change_at = current_period_end`. Free→paid = checkout.
+
+Cancellation: `atPeriodEnd=true` → flag; `false` → immediate `cancelled`, no automatic refund (admin can refund).
+
+## 8. Invoicing
+
+* Lifecycle: `DRAFT → OPEN → PAID`; `OPEN → VOID` (admin, no payments); `OPEN → UNCOLLECTIBLE` (suspension expiry or admin). PAID/VOID/UNCOLLECTIBLE terminal (corrections via credit/adjustment invoice later).
+* Finalisation (DRAFT→OPEN) in one transaction: lock `invoice_number_sequences` row `INV-<YYYY>`, increment, format `INV-2026-000123`; compute `subtotal = Σ non-discount items`, `discount = −Σ DISCOUNT items`, `tax = round_half_up((subtotal − discount) × tax_rate_bps / 10000)` (0 if `tax_exempt`), `total`, `amount_due`; snapshot `billing_details` (billing profile + platform seller details); set `issued_at`, `due_at`.
+* Currency of an invoice = subscription currency; all items same currency.
+* Partial payments: `amount_paid` accumulates; invoice PAID when `amount_due = 0`.
+* PDF: `invoice.render-pdf` job renders HTML template → PDF stored at `orgs/{orgId}/invoices/{invoiceId}.pdf`; served via signed URL.
+
+## 9. Security & audit
+
+* Webhook secrets per provider in env; signature failures alert after threshold.
+* No PAN/CVV ever touches NexusCore (hosted checkout only); `provider_metadata` sanitised by allow-list per adapter.
+* Audited actions: `billing.checkout_started`, `billing.plan_changed`, `billing.subscription_cancelled|resumed`, `subscription.status_changed`, `payment.succeeded|failed|refunded`, `invoice.finalized|voided|marked_uncollectible`, `payment_method.added|removed|default_changed`, `entitlement_override.set|removed`, admin manual payments.
+* Admin refunds require `platform.billing.manage` and idempotency.
+
+## 10. Required tests (Billing agent + QA)
+
+Successful checkout per provider (sandbox/mocked HTTP), failed payment, duplicate webhook (same event twice, concurrently), out-of-order webhooks, amount mismatch, return-page spoofing (params ignored), renewal success/failure → past_due → suspended → expired, trial expiry (with/without method), cancellation now/at period end, resume, upgrade proration math, downgrade limits rejection, entitlement changes reflected immediately (version bump), provider timeout + reconciliation, invoice numbering under concurrency (no gaps/duplicates).
