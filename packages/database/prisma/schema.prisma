@@ -1,0 +1,1268 @@
+// =============================================================================
+// NexusCore — authoritative Prisma schema (PostgreSQL)
+// Owner: System Architect. Changes require Architect + Orchestrator approval.
+// Reference: docs/DATABASE.md, docs/ERD.md
+//
+// Conventions
+//   * Prisma model names: PascalCase singular. Table names: snake_case plural (@@map).
+//   * Field names: camelCase in Prisma, snake_case columns (@map).
+//   * Primary keys: UUID (v7, time-ordered) stored as native `uuid`.
+//   * Money: BigInt integer minor units (`*Minor`) + ISO-4217 `currency` (CHAR(3)).
+//   * Tenant-owned tables carry a NOT NULL `organization_id` (denormalised on child
+//     tables so every tenant query can filter and index on it directly).
+//   * Columns named `*ById` without a Prisma relation are "soft references" to
+//     users.id kept for attribution; they intentionally have no FK so that user
+//     anonymisation never cascades into financial / audit history.
+//   * Constraints Prisma cannot express (partial unique indexes, CHECKs, audit
+//     append-only trigger) are listed in docs/DATABASE.md §9 and MUST be added
+//     as raw SQL in the initial migration.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// -----------------------------------------------------------------------------
+// Enums
+// -----------------------------------------------------------------------------
+
+enum PlatformRole {
+  USER
+  PLATFORM_SUPPORT
+  PLATFORM_ADMIN
+
+  @@map("platform_role")
+}
+
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+
+  @@map("organization_status")
+}
+
+enum MembershipStatus {
+  ACTIVE
+  SUSPENDED
+  REMOVED
+
+  @@map("membership_status")
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+
+  @@map("invitation_status")
+}
+
+enum PermissionEffect {
+  ALLOW
+  DENY
+
+  @@map("permission_effect")
+}
+
+enum FeatureType {
+  BOOLEAN
+  LIMIT
+  METERED
+
+  @@map("feature_type")
+}
+
+enum MeterResetPeriod {
+  BILLING_PERIOD
+  CALENDAR_MONTH
+  NEVER
+
+  @@map("meter_reset_period")
+}
+
+enum BillingInterval {
+  MONTH
+  YEAR
+
+  @@map("billing_interval")
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  SUSPENDED
+  CANCELLED
+  EXPIRED
+
+  @@map("subscription_status")
+}
+
+enum PaymentProviderKey {
+  STRIPE
+  CHAPA
+  ARIFPAY
+  MANUAL
+
+  @@map("payment_provider_key")
+}
+
+enum PaymentStatus {
+  PENDING
+  REQUIRES_ACTION
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+  EXPIRED
+  REFUNDED
+  PARTIALLY_REFUNDED
+
+  @@map("payment_status")
+}
+
+enum RefundStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+
+  @@map("refund_status")
+}
+
+enum PaymentMethodType {
+  CARD
+  BANK_ACCOUNT
+  MOBILE_WALLET
+  OTHER
+
+  @@map("payment_method_type")
+}
+
+enum PaymentMethodStatus {
+  ACTIVE
+  EXPIRED
+  DETACHED
+
+  @@map("payment_method_status")
+}
+
+enum InvoiceStatus {
+  DRAFT
+  OPEN
+  PAID
+  VOID
+  UNCOLLECTIBLE
+
+  @@map("invoice_status")
+}
+
+enum InvoiceItemType {
+  SUBSCRIPTION
+  PRORATION
+  USAGE
+  DISCOUNT
+  ADJUSTMENT
+
+  @@map("invoice_item_type")
+}
+
+enum WebhookEventStatus {
+  RECEIVED
+  PROCESSING
+  PROCESSED
+  FAILED
+  IGNORED
+
+  @@map("webhook_event_status")
+}
+
+enum ActorType {
+  USER
+  PLATFORM_ADMIN
+  SYSTEM
+  WEBHOOK
+
+  @@map("actor_type")
+}
+
+enum AuditOutcome {
+  SUCCESS
+  DENIED
+  FAILURE
+
+  @@map("audit_outcome")
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+
+  @@map("notification_channel")
+}
+
+enum DeliveryStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED
+
+  @@map("delivery_status")
+}
+
+enum ModuleStatus {
+  ACTIVE
+  DEPRECATED
+  DISABLED
+
+  @@map("module_status")
+}
+
+enum ModuleInstallationStatus {
+  INSTALLING
+  ACTIVE
+  INACTIVE
+  FAILED
+  UNINSTALLING
+  UNINSTALLED
+
+  @@map("module_installation_status")
+}
+
+enum OutboxStatus {
+  PENDING
+  DISPATCHED
+  FAILED
+
+  @@map("outbox_status")
+}
+
+// -----------------------------------------------------------------------------
+// Identity (Better Auth core tables — field names MUST match Better Auth's
+// expected schema; Better Auth is configured to let the DB generate UUIDs).
+// -----------------------------------------------------------------------------
+
+model User {
+  id            String       @id @default(uuid(7)) @db.Uuid
+  name          String
+  email         String       @unique
+  emailVerified Boolean      @default(false) @map("email_verified")
+  image         String?
+  // NexusCore additional fields (Better Auth `user.additionalFields`, input: false)
+  platformRole  PlatformRole @default(USER) @map("platform_role")
+  disabledAt    DateTime?    @map("disabled_at")
+  createdAt     DateTime     @default(now()) @map("created_at")
+  updatedAt     DateTime     @updatedAt @map("updated_at")
+
+  sessions      Session[]
+  accounts      Account[]
+  memberships   Membership[]
+  settings      UserSetting[]
+  notifications Notification[]
+  notificationPreferences NotificationPreference[]
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  token     String   @unique
+  expiresAt DateTime @map("expires_at")
+  ipAddress String?  @map("ip_address")
+  userAgent String?  @map("user_agent")
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model Account {
+  id                    String    @id @default(uuid(7)) @db.Uuid
+  accountId             String    @map("account_id")
+  providerId            String    @map("provider_id")
+  userId                String    @map("user_id") @db.Uuid
+  accessToken           String?   @map("access_token")
+  refreshToken          String?   @map("refresh_token")
+  idToken               String?   @map("id_token")
+  accessTokenExpiresAt  DateTime? @map("access_token_expires_at")
+  refreshTokenExpiresAt DateTime? @map("refresh_token_expires_at")
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Verification {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  identifier String
+  value      String
+  expiresAt  DateTime @map("expires_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@index([identifier])
+  @@map("verifications")
+}
+
+// -----------------------------------------------------------------------------
+// Tenancy
+// -----------------------------------------------------------------------------
+
+model Organization {
+  id                  String             @id @default(uuid(7)) @db.Uuid
+  name                String
+  slug                String             @unique
+  status              OrganizationStatus @default(ACTIVE)
+  logoUrl             String?            @map("logo_url")
+  createdById         String?            @map("created_by_id") @db.Uuid
+  // Monotonic cache-busting counters (see docs/AUTHORIZATION.md §7, BILLING §7)
+  authzVersion        Int                @default(0) @map("authz_version")
+  entitlementsVersion Int                @default(0) @map("entitlements_version")
+  suspendedAt         DateTime?          @map("suspended_at")
+  suspendedReason     String?            @map("suspended_reason")
+  deletedAt           DateTime?          @map("deleted_at")
+  createdAt           DateTime           @default(now()) @map("created_at")
+  updatedAt           DateTime           @updatedAt @map("updated_at")
+
+  memberships          Membership[]
+  invitations          Invitation[]
+  roles                Role[]
+  membershipRoles      MembershipRole[]
+  permissionOverrides  MembershipPermissionOverride[]
+  subscriptions        Subscription[]
+  subscriptionEvents   SubscriptionEvent[]
+  entitlementOverrides OrganizationEntitlementOverride[]
+  billingProfile       BillingProfile?
+  billingCustomers     BillingCustomer[]
+  paymentMethods       PaymentMethod[]
+  invoices             Invoice[]
+  invoiceItems         InvoiceItem[]
+  payments             Payment[]
+  refunds              Refund[]
+  usageRecords         UsageRecord[]
+  usageCounters        UsageCounter[]
+  auditLogs            AuditLog[]
+  settings             OrganizationSetting[]
+  notifications        Notification[]
+  moduleInstallations  ModuleInstallation[]
+  moduleConfigurations ModuleConfiguration[]
+
+  @@index([status])
+  @@map("organizations")
+}
+
+model Membership {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  userId         String           @map("user_id") @db.Uuid
+  status         MembershipStatus @default(ACTIVE)
+  joinedAt       DateTime         @default(now()) @map("joined_at")
+  invitedById    String?          @map("invited_by_id") @db.Uuid
+  suspendedAt    DateTime?        @map("suspended_at")
+  removedAt      DateTime?        @map("removed_at")
+  removedById    String?          @map("removed_by_id") @db.Uuid
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  organization Organization                   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User                           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roles        MembershipRole[]
+  overrides    MembershipPermissionOverride[]
+
+  @@unique([organizationId, userId])
+  @@index([userId, status])
+  @@index([organizationId, status])
+  @@map("memberships")
+}
+
+model Invitation {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  email          String // stored lower-cased
+  tokenHash      String           @unique @map("token_hash") // SHA-256 of the raw token; raw token never stored
+  status         InvitationStatus @default(PENDING)
+  message        String?
+  expiresAt      DateTime         @map("expires_at")
+  invitedById    String           @map("invited_by_id") @db.Uuid
+  acceptedById   String?          @map("accepted_by_id") @db.Uuid
+  acceptedAt     DateTime?        @map("accepted_at")
+  revokedById    String?          @map("revoked_by_id") @db.Uuid
+  revokedAt      DateTime?        @map("revoked_at")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  roles        InvitationRole[]
+
+  // Partial unique (raw SQL): one PENDING invitation per (organization_id, email)
+  @@index([organizationId, status])
+  @@index([email, status])
+  @@index([status, expiresAt])
+  @@map("invitations")
+}
+
+model InvitationRole {
+  invitationId String @map("invitation_id") @db.Uuid
+  roleId       String @map("role_id") @db.Uuid
+
+  invitation Invitation @relation(fields: [invitationId], references: [id], onDelete: Cascade)
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([invitationId, roleId])
+  @@index([roleId])
+  @@map("invitation_roles")
+}
+
+// -----------------------------------------------------------------------------
+// Authorization
+// -----------------------------------------------------------------------------
+
+/// organizationId NULL => platform-defined system role (owner/admin/billing_manager/member),
+/// shared by all organizations and immutable by tenants. Non-null => org custom role.
+model Role {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String?  @map("organization_id") @db.Uuid
+  key            String // slug, unique per organization; system keys are reserved
+  name           String
+  description    String?
+  isSystem       Boolean  @default(false) @map("is_system")
+  createdById    String?  @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization    Organization?    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  permissions     RolePermission[]
+  memberships     MembershipRole[]
+  invitationRoles InvitationRole[]
+
+  // Unique for custom roles; system-role uniqueness enforced by partial unique index (raw SQL)
+  @@unique([organizationId, key])
+  @@index([isSystem])
+  @@map("roles")
+}
+
+/// Global permission catalog. Core permissions are seeded; module permissions are
+/// upserted from module manifests when a module version is registered.
+model Permission {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  key           String   @unique // e.g. "members.read", "project-management.projects.update"
+  description   String
+  moduleId      String?  @map("module_id") @db.Uuid // NULL => core platform permission
+  /// Resource types this permission may be scoped to (besides "organization").
+  scopableResourceTypes String[] @default([]) @map("scopable_resource_types")
+  isDeprecated  Boolean  @default(false) @map("is_deprecated")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  module    Module?                        @relation(fields: [moduleId], references: [id], onDelete: Restrict)
+  roles     RolePermission[]
+  overrides MembershipPermissionOverride[]
+
+  @@index([moduleId])
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String   @map("role_id") @db.Uuid
+  permissionId String   @map("permission_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+/// Scope tuple (scopeType, scopeId): ("organization", <organizationId>) = org-wide,
+/// otherwise a resource, e.g. ("project-management.project", <projectId>).
+/// CHECK (raw SQL): scope_type <> 'organization' OR scope_id = organization_id::text
+model MembershipRole {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  membershipId   String   @map("membership_id") @db.Uuid
+  roleId         String   @map("role_id") @db.Uuid
+  scopeType      String   @default("organization") @map("scope_type")
+  scopeId        String   @map("scope_id")
+  assignedById   String?  @map("assigned_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  membership   Membership   @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  role         Role         @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([membershipId, roleId, scopeType, scopeId])
+  @@index([organizationId, roleId])
+  @@index([organizationId, scopeType, scopeId])
+  @@map("membership_roles")
+}
+
+model MembershipPermissionOverride {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  membershipId   String           @map("membership_id") @db.Uuid
+  permissionId   String           @map("permission_id") @db.Uuid
+  effect         PermissionEffect
+  scopeType      String           @default("organization") @map("scope_type")
+  scopeId        String           @map("scope_id")
+  reason         String?
+  expiresAt      DateTime?        @map("expires_at")
+  createdById    String?          @map("created_by_id") @db.Uuid
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  membership   Membership   @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  permission   Permission   @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([membershipId, permissionId, scopeType, scopeId])
+  @@index([organizationId, membershipId])
+  @@index([expiresAt])
+  @@map("membership_permission_overrides")
+}
+
+// -----------------------------------------------------------------------------
+// Plans & entitlements (platform-owned catalog)
+// -----------------------------------------------------------------------------
+
+model Plan {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  key         String   @unique // e.g. "free", "starter", "business", "enterprise"
+  name        String
+  description String?
+  isPublic    Boolean  @default(true) @map("is_public")
+  isActive    Boolean  @default(true) @map("is_active")
+  trialDays   Int      @default(0) @map("trial_days")
+  sortOrder   Int      @default(0) @map("sort_order")
+  metadata    Json?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  prices        PlanPrice[]
+  entitlements  PlanEntitlement[]
+  subscriptions Subscription[]
+
+  @@map("plans")
+}
+
+/// Prices are immutable once referenced by a subscription; price changes create a new row
+/// and deactivate the old one. Partial unique (raw SQL): one active price per
+/// (plan_id, currency, interval, interval_count).
+model PlanPrice {
+  id            String          @id @default(uuid(7)) @db.Uuid
+  planId        String          @map("plan_id") @db.Uuid
+  currency      String          @db.Char(3)
+  amountMinor   BigInt          @map("amount_minor")
+  interval      BillingInterval
+  intervalCount Int             @default(1) @map("interval_count")
+  isActive      Boolean         @default(true) @map("is_active")
+  createdAt     DateTime        @default(now()) @map("created_at")
+  updatedAt     DateTime        @updatedAt @map("updated_at")
+
+  plan                    Plan           @relation(fields: [planId], references: [id], onDelete: Restrict)
+  subscriptions           Subscription[] @relation("SubscriptionCurrentPrice")
+  scheduledSubscriptions  Subscription[] @relation("SubscriptionScheduledPrice")
+  invoiceItems            InvoiceItem[]
+
+  @@index([planId, isActive])
+  @@map("plan_prices")
+}
+
+/// Feature catalog. Key prefixes: "flag." (BOOLEAN), "limit." (LIMIT), "meter." (METERED),
+/// "module." (BOOLEAN gate for a module). See docs/BILLING-ARCHITECTURE.md §6.
+model Feature {
+  id          String            @id @default(uuid(7)) @db.Uuid
+  key         String            @unique
+  name        String
+  description String?
+  type        FeatureType
+  unit        String? // e.g. "members", "MB", "requests"
+  resetPeriod MeterResetPeriod? @map("reset_period") // METERED only
+  moduleId    String?           @map("module_id") @db.Uuid
+  createdAt   DateTime          @default(now()) @map("created_at")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+
+  module               Module?                           @relation(fields: [moduleId], references: [id], onDelete: SetNull)
+  planEntitlements     PlanEntitlement[]
+  organizationOverrides OrganizationEntitlementOverride[]
+  usageRecords         UsageRecord[]
+  usageCounters        UsageCounter[]
+  invoiceItems         InvoiceItem[]
+
+  @@map("features")
+}
+
+/// enabled: feature granted. limitValue: LIMIT/METERED cap; NULL with enabled=true => unlimited.
+model PlanEntitlement {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  planId     String   @map("plan_id") @db.Uuid
+  featureId  String   @map("feature_id") @db.Uuid
+  enabled    Boolean  @default(true)
+  limitValue BigInt?  @map("limit_value")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  plan    Plan    @relation(fields: [planId], references: [id], onDelete: Cascade)
+  feature Feature @relation(fields: [featureId], references: [id], onDelete: Cascade)
+
+  @@unique([planId, featureId])
+  @@map("plan_entitlements")
+}
+
+/// Per-organization entitlement override (enterprise deals, support grants). Wins over plan.
+model OrganizationEntitlementOverride {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  featureId      String    @map("feature_id") @db.Uuid
+  enabled        Boolean
+  limitValue     BigInt?   @map("limit_value")
+  reason         String
+  expiresAt      DateTime? @map("expires_at")
+  createdById    String?   @map("created_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  feature      Feature      @relation(fields: [featureId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, featureId])
+  @@index([expiresAt])
+  @@map("organization_entitlement_overrides")
+}
+
+// -----------------------------------------------------------------------------
+// Subscriptions
+// -----------------------------------------------------------------------------
+
+/// Partial unique (raw SQL): at most one subscription per organization with status in
+/// (TRIALING, ACTIVE, PAST_DUE, SUSPENDED). `version` is used for optimistic locking.
+model Subscription {
+  id                     String              @id @default(uuid(7)) @db.Uuid
+  organizationId         String              @map("organization_id") @db.Uuid
+  planId                 String              @map("plan_id") @db.Uuid
+  planPriceId            String              @map("plan_price_id") @db.Uuid
+  status                 SubscriptionStatus
+  currency               String              @db.Char(3)
+  provider               PaymentProviderKey?
+  defaultPaymentMethodId String?             @map("default_payment_method_id") @db.Uuid
+  trialStartsAt          DateTime?           @map("trial_starts_at")
+  trialEndsAt            DateTime?           @map("trial_ends_at")
+  currentPeriodStart     DateTime            @map("current_period_start")
+  currentPeriodEnd       DateTime            @map("current_period_end")
+  cancelAtPeriodEnd      Boolean             @default(false) @map("cancel_at_period_end")
+  cancelledAt            DateTime?           @map("cancelled_at")
+  cancellationReason     String?             @map("cancellation_reason")
+  pastDueAt              DateTime?           @map("past_due_at")
+  suspendedAt            DateTime?           @map("suspended_at")
+  endedAt                DateTime?           @map("ended_at")
+  scheduledPlanPriceId   String?             @map("scheduled_plan_price_id") @db.Uuid
+  scheduledChangeAt      DateTime?           @map("scheduled_change_at")
+  version                Int                 @default(0)
+  metadata               Json?
+  createdAt              DateTime            @default(now()) @map("created_at")
+  updatedAt              DateTime            @updatedAt @map("updated_at")
+
+  organization         Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  plan                 Plan                @relation(fields: [planId], references: [id], onDelete: Restrict)
+  planPrice            PlanPrice           @relation("SubscriptionCurrentPrice", fields: [planPriceId], references: [id], onDelete: Restrict)
+  scheduledPlanPrice   PlanPrice?          @relation("SubscriptionScheduledPrice", fields: [scheduledPlanPriceId], references: [id], onDelete: Restrict)
+  defaultPaymentMethod PaymentMethod?      @relation(fields: [defaultPaymentMethodId], references: [id], onDelete: SetNull)
+  events               SubscriptionEvent[]
+  invoices             Invoice[]
+  payments             Payment[]
+
+  @@index([organizationId, status])
+  @@index([status, currentPeriodEnd])
+  @@index([status, trialEndsAt])
+  @@map("subscriptions")
+}
+
+/// Append-only status transition history.
+model SubscriptionEvent {
+  id             String              @id @default(uuid(7)) @db.Uuid
+  subscriptionId String              @map("subscription_id") @db.Uuid
+  organizationId String              @map("organization_id") @db.Uuid
+  fromStatus     SubscriptionStatus? @map("from_status")
+  toStatus       SubscriptionStatus  @map("to_status")
+  reason         String // machine code, e.g. "payment_succeeded", "grace_period_elapsed"
+  actorType      ActorType           @map("actor_type")
+  actorUserId    String?             @map("actor_user_id") @db.Uuid
+  metadata       Json?
+  createdAt      DateTime            @default(now()) @map("created_at")
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([subscriptionId, createdAt])
+  @@index([organizationId, createdAt])
+  @@map("subscription_events")
+}
+
+// -----------------------------------------------------------------------------
+// Billing: customers, payment methods, invoices, payments, webhooks
+// -----------------------------------------------------------------------------
+
+model BillingProfile {
+  id                String              @id @default(uuid(7)) @db.Uuid
+  organizationId    String              @unique @map("organization_id") @db.Uuid
+  legalName         String?             @map("legal_name")
+  billingEmail      String?             @map("billing_email")
+  addressLine1      String?             @map("address_line1")
+  addressLine2      String?             @map("address_line2")
+  city              String?
+  region            String?
+  postalCode        String?             @map("postal_code")
+  country           String?             @db.Char(2)
+  taxId             String?             @map("tax_id")
+  taxExempt         Boolean             @default(false) @map("tax_exempt")
+  preferredProvider PaymentProviderKey? @map("preferred_provider")
+  preferredCurrency String?             @map("preferred_currency") @db.Char(3)
+  createdAt         DateTime            @default(now()) @map("created_at")
+  updatedAt         DateTime            @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("billing_profiles")
+}
+
+/// Provider-side customer reference (e.g. Stripe customer id).
+model BillingCustomer {
+  id                 String             @id @default(uuid(7)) @db.Uuid
+  organizationId     String             @map("organization_id") @db.Uuid
+  provider           PaymentProviderKey
+  providerCustomerId String             @map("provider_customer_id")
+  createdAt          DateTime           @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, provider])
+  @@unique([provider, providerCustomerId])
+  @@map("billing_customers")
+}
+
+/// Tokenised references only. Raw card data is never stored.
+model PaymentMethod {
+  id                      String              @id @default(uuid(7)) @db.Uuid
+  organizationId          String              @map("organization_id") @db.Uuid
+  provider                PaymentProviderKey
+  providerPaymentMethodId String              @map("provider_payment_method_id")
+  type                    PaymentMethodType
+  brand                   String?
+  last4                   String?             @db.VarChar(4)
+  expMonth                Int?                @map("exp_month")
+  expYear                 Int?                @map("exp_year")
+  isDefault               Boolean             @default(false) @map("is_default")
+  status                  PaymentMethodStatus @default(ACTIVE)
+  createdAt               DateTime            @default(now()) @map("created_at")
+  updatedAt               DateTime            @updatedAt @map("updated_at")
+
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  subscriptions Subscription[]
+  payments      Payment[]
+
+  // Partial unique (raw SQL): one is_default=true ACTIVE method per organization
+  @@unique([provider, providerPaymentMethodId])
+  @@index([organizationId, status])
+  @@map("payment_methods")
+}
+
+/// Totals are denormalised and recomputed from items on finalisation.
+/// Invoice content is immutable once status leaves DRAFT (only payment/status fields change).
+model Invoice {
+  id              String        @id @default(uuid(7)) @db.Uuid
+  organizationId  String        @map("organization_id") @db.Uuid
+  subscriptionId  String?       @map("subscription_id") @db.Uuid
+  number          String?       @unique // assigned on finalisation, e.g. "INV-2026-000123"
+  status          InvoiceStatus @default(DRAFT)
+  currency        String        @db.Char(3)
+  subtotalMinor   BigInt        @default(0) @map("subtotal_minor")
+  discountMinor   BigInt        @default(0) @map("discount_minor")
+  taxRateBps      Int           @default(0) @map("tax_rate_bps") // basis points, 1500 = 15.00%
+  taxMinor        BigInt        @default(0) @map("tax_minor")
+  totalMinor      BigInt        @default(0) @map("total_minor")
+  amountPaidMinor BigInt        @default(0) @map("amount_paid_minor")
+  amountDueMinor  BigInt        @default(0) @map("amount_due_minor")
+  periodStart     DateTime?     @map("period_start")
+  periodEnd       DateTime?     @map("period_end")
+  issuedAt        DateTime?     @map("issued_at")
+  dueAt           DateTime?     @map("due_at")
+  paidAt          DateTime?     @map("paid_at")
+  voidedAt        DateTime?     @map("voided_at")
+  billingDetails  Json?         @map("billing_details") // snapshot of BillingProfile at finalisation
+  notes           String?
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  items        InvoiceItem[]
+  payments     Payment[]
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, status])
+  @@index([subscriptionId])
+  @@index([status, dueAt])
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id              String          @id @default(uuid(7)) @db.Uuid
+  invoiceId       String          @map("invoice_id") @db.Uuid
+  organizationId  String          @map("organization_id") @db.Uuid
+  type            InvoiceItemType
+  description     String
+  quantity        Int             @default(1)
+  unitAmountMinor BigInt          @map("unit_amount_minor")
+  amountMinor     BigInt          @map("amount_minor") // quantity * unit (negative for DISCOUNT)
+  planPriceId     String?         @map("plan_price_id") @db.Uuid
+  featureId       String?         @map("feature_id") @db.Uuid
+  periodStart     DateTime?       @map("period_start")
+  periodEnd       DateTime?       @map("period_end")
+  metadata        Json?
+  createdAt       DateTime        @default(now()) @map("created_at")
+
+  invoice      Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  planPrice    PlanPrice?   @relation(fields: [planPriceId], references: [id], onDelete: SetNull)
+  feature      Feature?     @relation(fields: [featureId], references: [id], onDelete: SetNull)
+
+  @@index([invoiceId])
+  @@index([organizationId])
+  @@map("invoice_items")
+}
+
+/// Gap-free invoice numbering per prefix-year. id = "INV-2026". Incremented under row lock.
+model InvoiceNumberSequence {
+  id        String   @id
+  lastValue Int      @default(0) @map("last_value")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("invoice_number_sequences")
+}
+
+/// One row per payment attempt against an invoice.
+model Payment {
+  id                  String             @id @default(uuid(7)) @db.Uuid
+  organizationId      String             @map("organization_id") @db.Uuid
+  invoiceId           String?            @map("invoice_id") @db.Uuid
+  subscriptionId      String?            @map("subscription_id") @db.Uuid
+  paymentMethodId     String?            @map("payment_method_id") @db.Uuid
+  provider            PaymentProviderKey
+  providerReference   String?            @map("provider_reference") // Stripe PaymentIntent id, Chapa tx_ref, ArifPay session id
+  providerCheckoutId  String?            @map("provider_checkout_id")
+  checkoutUrl         String?            @map("checkout_url")
+  status              PaymentStatus      @default(PENDING)
+  amountMinor         BigInt             @map("amount_minor")
+  amountRefundedMinor BigInt             @default(0) @map("amount_refunded_minor")
+  currency            String             @db.Char(3)
+  idempotencyKey      String             @unique @map("idempotency_key")
+  failureCode         String?            @map("failure_code")
+  failureMessage      String?            @map("failure_message")
+  providerMetadata    Json?              @map("provider_metadata") // sanitised; never secrets / PAN
+  initiatedById       String?            @map("initiated_by_id") @db.Uuid
+  expiresAt           DateTime?          @map("expires_at")
+  paidAt              DateTime?          @map("paid_at")
+  lastVerifiedAt      DateTime?          @map("last_verified_at")
+  createdAt           DateTime           @default(now()) @map("created_at")
+  updatedAt           DateTime           @updatedAt @map("updated_at")
+
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  invoice       Invoice?       @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  subscription  Subscription?  @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  paymentMethod PaymentMethod? @relation(fields: [paymentMethodId], references: [id], onDelete: SetNull)
+  refunds       Refund[]
+  webhookEvents WebhookEvent[]
+
+  @@unique([provider, providerReference])
+  @@index([organizationId, createdAt])
+  @@index([invoiceId])
+  @@index([status, updatedAt])
+  @@map("payments")
+}
+
+model Refund {
+  id               String             @id @default(uuid(7)) @db.Uuid
+  paymentId        String             @map("payment_id") @db.Uuid
+  organizationId   String             @map("organization_id") @db.Uuid
+  provider         PaymentProviderKey
+  providerRefundId String?            @map("provider_refund_id")
+  amountMinor      BigInt             @map("amount_minor")
+  currency         String             @db.Char(3)
+  status           RefundStatus       @default(PENDING)
+  reason           String?
+  idempotencyKey   String             @unique @map("idempotency_key")
+  requestedById    String?            @map("requested_by_id") @db.Uuid
+  createdAt        DateTime           @default(now()) @map("created_at")
+  updatedAt        DateTime           @updatedAt @map("updated_at")
+
+  payment      Payment      @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@unique([provider, providerRefundId])
+  @@index([paymentId])
+  @@index([organizationId, createdAt])
+  @@map("refunds")
+}
+
+/// Inbound provider webhooks. (provider, providerEventId) is the idempotency key.
+/// Not tenant-scoped at insert time (tenant is resolved during processing).
+model WebhookEvent {
+  id               String             @id @default(uuid(7)) @db.Uuid
+  provider         PaymentProviderKey
+  providerEventId  String             @map("provider_event_id")
+  eventType        String             @map("event_type")
+  status           WebhookEventStatus @default(RECEIVED)
+  signatureValid   Boolean            @map("signature_valid")
+  payload          Json
+  attempts         Int                @default(0)
+  lastError        String?            @map("last_error")
+  paymentId        String?            @map("payment_id") @db.Uuid
+  organizationId   String?            @map("organization_id") @db.Uuid
+  receivedAt       DateTime           @default(now()) @map("received_at")
+  processedAt      DateTime?          @map("processed_at")
+
+  payment Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@unique([provider, providerEventId])
+  @@index([status, receivedAt])
+  @@index([paymentId])
+  @@map("webhook_events")
+}
+
+/// HTTP Idempotency-Key storage for unsafe endpoints (checkout, payments, refunds).
+model IdempotencyKey {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  scope          String // "<userId>:<organizationId|->"
+  key            String
+  method         String
+  path           String
+  requestHash    String    @map("request_hash")
+  responseStatus Int?      @map("response_status")
+  responseBody   Json?     @map("response_body")
+  lockedUntil    DateTime? @map("locked_until")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  expiresAt      DateTime  @map("expires_at")
+
+  @@unique([scope, key])
+  @@index([expiresAt])
+  @@map("idempotency_keys")
+}
+
+// -----------------------------------------------------------------------------
+// Usage
+// -----------------------------------------------------------------------------
+
+model UsageRecord {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  featureId      String   @map("feature_id") @db.Uuid
+  quantity       BigInt
+  periodStart    DateTime @map("period_start")
+  occurredAt     DateTime @default(now()) @map("occurred_at")
+  idempotencyKey String?  @unique @map("idempotency_key")
+  source         String? // e.g. "api", "module:reporting-analytics"
+  metadata       Json?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  feature      Feature      @relation(fields: [featureId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, featureId, periodStart])
+  @@map("usage_records")
+}
+
+/// Aggregated counter per metered feature per period (source of truth for meter enforcement
+/// is Redis for hot paths; this table is the durable aggregate, reconciled by the worker).
+model UsageCounter {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  featureId      String   @map("feature_id") @db.Uuid
+  periodStart    DateTime @map("period_start")
+  periodEnd      DateTime @map("period_end")
+  used           BigInt   @default(0)
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  feature      Feature      @relation(fields: [featureId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, featureId, periodStart])
+  @@map("usage_counters")
+}
+
+// -----------------------------------------------------------------------------
+// Audit logs (append-only; UPDATE/DELETE revoked via trigger, raw SQL)
+// -----------------------------------------------------------------------------
+
+model AuditLog {
+  id                 String       @id @default(uuid(7)) @db.Uuid
+  organizationId     String?      @map("organization_id") @db.Uuid // NULL => platform-level event
+  actorType          ActorType    @map("actor_type")
+  actorUserId        String?      @map("actor_user_id") @db.Uuid
+  actorMembershipId  String?      @map("actor_membership_id") @db.Uuid
+  action             String // "<domain>.<verb>", e.g. "members.role_assigned"
+  outcome            AuditOutcome @default(SUCCESS)
+  resourceType       String?      @map("resource_type")
+  resourceId         String?      @map("resource_id")
+  metadata           Json? // { before?, after?, ...} — secrets redacted
+  ipAddress          String?      @map("ip_address")
+  userAgent          String?      @map("user_agent")
+  requestId          String?      @map("request_id")
+  createdAt          DateTime     @default(now()) @map("created_at")
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@index([organizationId, action, createdAt(sort: Desc)])
+  @@index([organizationId, resourceType, resourceId])
+  @@index([actorUserId, createdAt(sort: Desc)])
+  @@map("audit_logs")
+}
+
+// -----------------------------------------------------------------------------
+// Settings
+// -----------------------------------------------------------------------------
+
+/// Keys are namespaced and validated against the code-level settings registry,
+/// e.g. "general.timezone", "general.locale", "security.require_2fa".
+model OrganizationSetting {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  key            String
+  value          Json
+  updatedById    String?  @map("updated_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, key])
+  @@map("organization_settings")
+}
+
+model UserSetting {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  key       String // e.g. "ui.theme", "ui.last_organization_id", "locale"
+  value     Json
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key])
+  @@map("user_settings")
+}
+
+model PlatformSetting {
+  key         String   @id // e.g. "billing.fallback_plan_key", "billing.grace_period_days"
+  value       Json
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("platform_settings")
+}
+
+// -----------------------------------------------------------------------------
+// Notifications
+// -----------------------------------------------------------------------------
+
+model Notification {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  organizationId String?   @map("organization_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  type           String // e.g. "invitation.accepted", "billing.payment_failed"
+  title          String
+  body           String
+  data           Json?
+  actionUrl      String?   @map("action_url")
+  readAt         DateTime? @map("read_at")
+  archivedAt     DateTime? @map("archived_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  organization Organization?          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveries   NotificationDelivery[]
+
+  @@index([userId, readAt, createdAt(sort: Desc)])
+  @@index([userId, organizationId, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  id        String              @id @default(uuid(7)) @db.Uuid
+  userId    String              @map("user_id") @db.Uuid
+  type      String // notification type or "*" for channel default
+  channel   NotificationChannel
+  enabled   Boolean             @default(true)
+  createdAt DateTime            @default(now()) @map("created_at")
+  updatedAt DateTime            @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, type, channel])
+  @@map("notification_preferences")
+}
+
+model NotificationDelivery {
+  id             String              @id @default(uuid(7)) @db.Uuid
+  notificationId String              @map("notification_id") @db.Uuid
+  channel        NotificationChannel
+  status         DeliveryStatus      @default(PENDING)
+  attempts       Int                 @default(0)
+  lastError      String?             @map("last_error")
+  sentAt         DateTime?           @map("sent_at")
+  createdAt      DateTime            @default(now()) @map("created_at")
+  updatedAt      DateTime            @updatedAt @map("updated_at")
+
+  notification Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+
+  @@unique([notificationId, channel])
+  @@index([status, createdAt])
+  @@map("notification_deliveries")
+}
+
+// -----------------------------------------------------------------------------
+// Module registry & installations
+// -----------------------------------------------------------------------------
+
+model Module {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  key          String       @unique // manifest id, kebab-case, e.g. "project-management"
+  name         String
+  description  String
+  category     String?
+  isFirstParty Boolean      @default(true) @map("is_first_party")
+  status       ModuleStatus @default(ACTIVE)
+  createdAt    DateTime     @default(now()) @map("created_at")
+  updatedAt    DateTime     @updatedAt @map("updated_at")
+
+  versions      ModuleVersion[]
+  dependents    ModuleDependency[]
+  installations ModuleInstallation[]
+  permissions   Permission[]
+  features      Feature[]
+
+  @@map("modules")
+}
+
+model ModuleVersion {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  moduleId           String    @map("module_id") @db.Uuid
+  version            String // semver
+  manifest           Json // full validated ModuleManifest
+  manifestChecksum   String    @map("manifest_checksum") // sha256 of canonical JSON
+  minPlatformVersion String?   @map("min_platform_version")
+  isPublished        Boolean   @default(false) @map("is_published")
+  releasedAt         DateTime? @map("released_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+
+  module        Module               @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  dependencies  ModuleDependency[]
+  installations ModuleInstallation[]
+
+  @@unique([moduleId, version])
+  @@map("module_versions")
+}
+
+model ModuleDependency {
+  id                String @id @default(uuid(7)) @db.Uuid
+  moduleVersionId   String @map("module_version_id") @db.Uuid
+  dependsOnModuleId String @map("depends_on_module_id") @db.Uuid
+  versionRange      String @map("version_range") // semver range, e.g. "^1.2.0"
+
+  moduleVersion   ModuleVersion @relation(fields: [moduleVersionId], references: [id], onDelete: Cascade)
+  dependsOnModule Module        @relation(fields: [dependsOnModuleId], references: [id], onDelete: Restrict)
+
+  @@unique([moduleVersionId, dependsOnModuleId])
+  @@index([dependsOnModuleId])
+  @@map("module_dependencies")
+}
+
+model ModuleInstallation {
+  id              String                   @id @default(uuid(7)) @db.Uuid
+  organizationId  String                   @map("organization_id") @db.Uuid
+  moduleId        String                   @map("module_id") @db.Uuid
+  moduleVersionId String                   @map("module_version_id") @db.Uuid
+  status          ModuleInstallationStatus @default(INSTALLING)
+  installedById   String?                  @map("installed_by_id") @db.Uuid
+  installedAt     DateTime?                @map("installed_at")
+  activatedAt     DateTime?                @map("activated_at")
+  deactivatedAt   DateTime?                @map("deactivated_at")
+  uninstalledAt   DateTime?                @map("uninstalled_at")
+  failureReason   String?                  @map("failure_reason")
+  createdAt       DateTime                 @default(now()) @map("created_at")
+  updatedAt       DateTime                 @updatedAt @map("updated_at")
+
+  organization  Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  module        Module               @relation(fields: [moduleId], references: [id], onDelete: Restrict)
+  moduleVersion ModuleVersion        @relation(fields: [moduleVersionId], references: [id], onDelete: Restrict)
+  configuration ModuleConfiguration?
+
+  @@unique([organizationId, moduleId])
+  @@index([moduleId, status])
+  @@index([organizationId, status])
+  @@map("module_installations")
+}
+
+model ModuleConfiguration {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  installationId String   @unique @map("installation_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  values         Json // validated against manifest.configurationSchema
+  schemaVersion  String   @map("schema_version") // module version whose schema validated `values`
+  updatedById    String?  @map("updated_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  installation ModuleInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("module_configurations")
+}
+
+// -----------------------------------------------------------------------------
+// Transactional outbox (domain events -> BullMQ). See ADR-0010.
+// -----------------------------------------------------------------------------
+
+model OutboxEvent {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  type           String // e.g. "subscription.status_changed"
+  aggregateType  String       @map("aggregate_type")
+  aggregateId    String       @map("aggregate_id")
+  organizationId String?      @map("organization_id") @db.Uuid
+  payload        Json
+  status         OutboxStatus @default(PENDING)
+  attempts       Int          @default(0)
+  availableAt    DateTime     @default(now()) @map("available_at")
+  dispatchedAt   DateTime?    @map("dispatched_at")
+  lastError      String?      @map("last_error")
+  createdAt      DateTime     @default(now()) @map("created_at")
+
+  @@index([status, availableAt])
+  @@map("outbox_events")
+}
+
+// -----------------------------------------------------------------------------
+// Plugin-owned models are appended below in clearly delimited sections, one per
+// module, with a table prefix (e.g. "pm_" for project-management) and a NOT NULL
+// organization_id. See docs/PLUGIN-ARCHITECTURE.md §9. (None in Phase 1.)
+// -----------------------------------------------------------------------------
