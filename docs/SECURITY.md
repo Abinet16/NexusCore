@@ -1,0 +1,118 @@
+# NexusCore — Security Architecture
+
+Status: **Draft for review (Phase 1)** · Owner: System Architect · Verifier: QA, Security & DevOps Engineer
+
+Baseline: OWASP ASVS 4.0 Level 2, OWASP API Security Top 10 (2023). Related: [MULTI-TENANCY](./MULTI-TENANCY.md), [AUTHORIZATION](./AUTHORIZATION.md), [BILLING §9](./BILLING.md), [PLUGIN-ARCHITECTURE §10](./PLUGIN-ARCHITECTURE.md).
+
+---
+
+## 1. Assets
+
+| Asset | Sensitivity |
+|---|---|
+| Tenant business data (module data, members, settings) | High — confidentiality across tenants |
+| Credentials, sessions, invitation/reset tokens | Critical |
+| Authorization state (roles, overrides, platform roles) | Critical — integrity |
+| Subscription, invoice, payment records | High — integrity, auditability |
+| Provider secrets (Stripe/Chapa/ArifPay keys, webhook secrets), `BETTER_AUTH_SECRET` | Critical |
+| Audit logs | High — integrity (append-only) |
+
+## 2. Trust boundaries & threat model (STRIDE summary)
+
+```mermaid
+flowchart LR
+  U[Browser - untrusted] -->|TB1 HTTPS| WEB[Next.js]
+  WEB -->|TB2 same-origin rewrite| API[NestJS API]
+  PROV[Payment providers - semi-trusted] -->|TB3 webhooks| API
+  API -->|TB4| DB[(Postgres)]
+  API --> RD[(Redis)]
+  WRK[Worker] --> DB
+  WRK -->|TB5 outbound| PROV
+  ADM[Platform admin - privileged] -->|TB1| WEB
+  MOD[First-party module code - trusted, in-process] -.-> API
+```
+
+| Threat | Example | Primary controls |
+|---|---|---|
+| **S**poofing | Session theft, forged webhook, invitation token guessing | HttpOnly/Secure/SameSite cookies, Better Auth sessions with DB revocation, webhook signatures + server-side verify, 256-bit hashed single-use invitation tokens |
+| **T**ampering | Client sends `organizationId`, price, permission claims; webhook replay | Org from path + membership check, prices only from DB, permissions computed server-side, webhook dedupe by `(provider, event id)`, conditional state updates |
+| **R**epudiation | Admin denies changing roles/refunding | Append-only `audit_logs` (DB trigger), `request_id`, actor type, before/after |
+| **I**nformation disclosure | Cross-tenant read, verbose errors, secrets in logs | Tenant extension + repository contract, 404 for foreign ids, error filter hides internals, pino redaction, signed short-lived file URLs |
+| **D**enial of service | Login brute force, webhook floods, expensive list queries | Redis rate limits (Better Auth + Throttler), body size limits, page/limit caps, query timeouts (`statement_timeout`), queue backpressure |
+| **E**levation of privilege | Member grants self `roles.manage`; module escalates; platform admin abuse | Anti-escalation rules (AUTHORIZATION §6), owner protections, module namespace enforcement, platform roles separate from tenant RBAC, all admin actions audited |
+
+## 3. Controls
+
+### 3.1 Authentication & sessions
+* Better Auth email/password; password min 10 chars, checked against a breached-password list (Have I Been Pwned k-anonymity, Phase 11) ; hashing by Better Auth (scrypt).
+* Email verification required before creating orgs or accepting invitations.
+* Session cookie: `HttpOnly; Secure; SameSite=Lax; Path=/`, 7-day expiry, sliding daily; cookie cache disabled → revocation immediate.
+* Sign-in, sign-up, password reset, verification-email: rate-limited per IP and per email (Better Auth rate limiter on Redis); generic responses ("if the account exists…") to avoid enumeration.
+* Password change/reset revokes other sessions. Platform-admin user disable deletes all sessions.
+
+### 3.2 CSRF & browser security
+* Same-origin architecture; `SameSite=Lax` cookies; Better Auth `trustedOrigins` origin check; API `OriginGuard` rejects state-changing requests whose `Origin`/`Referer` is not `APP_URL` (webhooks exempt).
+* Next.js security headers: strict CSP (nonce-based scripts, `frame-ancestors 'none'`), HSTS (preload in prod), `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` minimal. API uses `helmet`.
+* No tokens in `localStorage`; React escaping; no `dangerouslySetInnerHTML` with user content (lint rule).
+
+### 3.3 Authorization & tenancy
+See AUTHORIZATION.md and MULTI-TENANCY.md. Key invariants: default deny, explicit deny precedence, every tenant route declares a permission (boot check), org only from path, membership re-validated per request, cache keys versioned.
+
+### 3.4 Input validation & output encoding
+* Zod validation for every body/query/param (global pipe; unknown keys rejected). Lengths bounded; emails normalised lower-case; slugs `^[a-z0-9](-?[a-z0-9])*$` 3–48 chars.
+* JSON body limit 1 MB (webhooks 1 MB raw). Upload (logos) via pre-signed URLs, content-type allow-list (png/jpeg/webp/svg sanitised → reject svg in MVP), max 2 MB.
+* Prisma parameterised queries; raw SQL only via tagged templates.
+* Redirect URLs (checkout success/cancel) validated to be on `APP_URL` (open-redirect prevention).
+
+### 3.5 Secrets & configuration
+* Secrets only from environment / secret manager; `.env` files git-ignored; `.env.example` contains placeholders only. Gitleaks in CI.
+* Zod-validated config at boot; app refuses to start with missing/weak secrets (e.g. `BETTER_AUTH_SECRET` < 32 bytes).
+* Separate provider keys and webhook secrets per environment; rotation procedure documented in Phase 12 runbook; Stripe restricted keys with minimum scopes.
+* Logs redact cookies, authorization headers, passwords, tokens, secrets, provider payload fields outside an allow-list.
+
+### 3.6 Payments & webhooks
+* Hosted checkout only — no card data touches NexusCore (keeps PCI scope at SAQ A).
+* Webhooks: raw-body signature verification (Stripe `constructEvent`, Chapa HMAC), timing-safe comparisons, invalid → 400 without storing; dedupe via unique `(provider, provider_event_id)`; processing is asynchronous and idempotent; **verify with the provider API before applying** (mandatory for Chapa/ArifPay); amount/currency must match the expected payment.
+* Browser return parameters are never trusted; they only trigger server-side verification.
+* Refunds and manual payments: platform admin only, idempotent, audited.
+
+### 3.7 Data protection
+* TLS everywhere (edge→web→api; DB/Redis TLS in prod). Postgres encryption at rest (managed disk encryption). Backups encrypted, PITR, restore tested quarterly (Phase 12).
+* PII minimisation: audit metadata excludes secrets and full payloads; IP addresses retained with audit logs only.
+* User deletion = anonymisation (name/email replaced, sessions/accounts deleted) to preserve financial and audit integrity (soft references design).
+* Tenant files under `orgs/{orgId}/` with signed URLs (≤ 5 min).
+
+### 3.8 Platform administration
+* Separate `/admin` UI and `/api/v1/admin/*` routes guarded by `platformRole`; SUPPORT read-only; no tenant business data endpoints; every call audited (incl. reads of sensitive lists).
+* First platform admin created via CLI seed command only; role changes audited; an admin cannot demote themselves (prevents zero-admin state).
+* Phase 11: require 2FA for platform roles.
+
+### 3.9 Modules
+First-party only, compiled in; manifest validation; permission namespace enforcement; SDK-only access to core; tenant-scoped DB client; hooks in worker with timeouts. No dynamic `require`/`eval` of module code from DB or network.
+
+### 3.10 Infrastructure & supply chain
+* Containers: multi-stage, non-root, read-only FS where possible, minimal base images; Trivy scans in CI (fail on critical).
+* Dependencies: lockfile, `pnpm audit` / OSV scanner in CI, Renovate with grouped updates; exact pinning for Better Auth and provider SDKs.
+* CI secrets scoped to environments; production deploy requires approval.
+* DB roles: app role without DDL rights in prod; migration role separate; audit purge role separate.
+
+### 3.11 Logging, monitoring, incident response
+* Security-relevant metrics/alerts: auth failure spikes, `authz_decisions_total{decision="deny"}` spikes per org, webhook signature failures, amount mismatches, admin actions outside business hours (Phase 11).
+* Incident runbook and postmortem template (Phase 12).
+
+## 4. Critical security tests (QA release gates) mapped to controls
+
+| # | QA critical test | Controls under test | Test design (minimum) |
+|---|---|---|---|
+| 1 | Cross-tenant data access | Path org + membership guard, tenant Prisma extension, 404 policy | Route matrix: user A × every tenant route with org B id → 403/404; A's org with B's resource ids → 404; repository two-org tests |
+| 2 | Unauthorized organization switching | `TenantContextGuard` membership check; no server-side "active org" | Non-member uses another org's id/slug; tampered `ui.last_organization_id` setting; `/context` for foreign org → 403/404 |
+| 3 | Privilege escalation | Grant ceiling, owner-only rules, self-modification ban, system roles immutable | Admin without `billing.manage` creates role with it → 422; member assigns self role → 403/422; non-owner assigns owner → 422; edit system role → 409 |
+| 4 | Direct API access without permission | Default deny, `@RequirePermissions` boot check, PermissionsGuard | For every route, member lacking the permission → 403 `PERMISSION_DENIED`; DENY override beats role grant; boot fails on undecorated tenant route (unit) |
+| 5 | Removed member retaining access | Membership re-validation per request, `authz_version` bump | Remove member mid-session → next request 403; suspended member → 403; cached permission set not reused (version changed) |
+| 6 | Expired invitation reuse | Hashed single-use tokens, expiry, email binding, resend rotation | Accept after expiry → 410; accept twice → 410; old token after resend → 410; different verified email → 403 |
+| 7 | Duplicate payment webhooks | Unique `(provider, provider_event_id)`, conditional updates, BullMQ jobId | Same webhook ×2 sequential and concurrent → one payment success, one invoice payment, one subscription transition, one audit entry |
+| 8 | Subscription bypass | Backend entitlement checks, limits under advisory lock, prices from DB, redirect params ignored | Exceed `limit.members` via concurrent invites → only allowed count succeeds; call feature route without entitlement → 403; spoof success redirect → no state change; tamper `planPriceId` amount impossible |
+| 9 | Unauthorized module installation | `modules.install` permission, entitlement + dependency checks, platform-disabled modules | Member without permission → 403; plan lacking `module.<id>` → 403 `ENTITLEMENT_REQUIRED`; missing dependency → 422; module routes when INACTIVE → 403 `MODULE_NOT_ACTIVE` |
+| 10 | Sensitive information exposure | Error filter, log redaction, DTO allow-listing, token hashing | Responses never include `token_hash`, password hashes, provider secrets, stack traces; 500s generic; log snapshot test with redaction; invitation list omits tokens |
+
+Each row must have automated tests in CI before Phase 11 sign-off; a failing row blocks release (QA release gate).
