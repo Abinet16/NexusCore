@@ -1,0 +1,219 @@
+/**
+ * HTTP service bootstrap shared by core-api and billing-service (ARCHITECTURE §5.4, ADR-0014).
+ *
+ * One Nest application (one DI container: one Prisma client, one Redis connection) served by two
+ * listeners on the same Express instance:
+ *   public   :PORT           /api/v1/**, /health/*, /api/docs (Swagger, non-production)
+ *   internal :INTERNAL_PORT  /internal/v1/** (ServiceTokenGuard) and /health/*
+ * A listener-gating middleware runs first: `/internal/**` on the public listener and anything except
+ * `/internal/**` + `/health/*` on the internal listener answer 404 — internal routes are unreachable
+ * from the edge even if a proxy forwarded the public port.
+ */
+import { createServer, type IncomingMessage, type Server } from 'node:http';
+import type { AddressInfo, Socket } from 'node:net';
+
+import type { DynamicModule, INestApplication, Type } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { API_BASE_PATH, HEADERS, INTERNAL_BASE_PATH } from '@nexuscore/contracts';
+import type { Logger } from '@nexuscore/observability';
+import type { NextFunction, Request, Response } from 'express';
+import helmet from 'helmet';
+import { cleanupOpenApiDoc } from 'nestjs-zod';
+
+import type { BaseServiceConfig } from '../config/config.js';
+import { requestContextMiddleware } from '../context/request-context.middleware.js';
+import { RequestContext } from '../context/request-context.js';
+import { AppException } from '../http/app-exception.js';
+import { mapException } from '../http/exception.filter.js';
+import { accessLogMiddleware, PinoNestLogger } from '../logging/logger.js';
+import { uuidv7 } from '../util/ids.js';
+
+const INTERNAL_SOCKET = Symbol.for('nexuscore.internal-listener');
+export const SWAGGER_PATH = 'api/docs';
+
+export interface SwaggerInfo {
+  title: string;
+  description: string;
+  version: string;
+}
+
+export interface ConfigureOptions {
+  config: Pick<BaseServiceConfig, 'NODE_ENV' | 'SWAGGER_ENABLED'>;
+  logger: Logger;
+  swagger?: SwaggerInfo;
+}
+
+const isInternalSocket = (socket: Socket): boolean =>
+  (socket as Socket & { [INTERNAL_SOCKET]?: true })[INTERNAL_SOCKET] === true;
+
+function notFound(req: Request, res: Response): void {
+  const requestId = RequestContext.requestId() ?? uuidv7();
+  const { status, body } = mapException(
+    new AppException('NOT_FOUND', 'The requested resource was not found.'),
+    requestId,
+  );
+  res.setHeader(HEADERS.REQUEST_ID, requestId);
+  res.status(status).json(body);
+  void req;
+}
+
+/** Listener gating (see file header). Exported for tests. */
+export function listenerGate(req: Request, res: Response, next: NextFunction): void {
+  const path = req.path;
+  const internalPath =
+    path === INTERNAL_BASE_PATH || path.startsWith(`${INTERNAL_BASE_PATH}/`) || path.startsWith('/internal/');
+  if (isInternalSocket(req.socket)) {
+    if (internalPath || path.startsWith('/health/')) return next();
+    return notFound(req, res);
+  }
+  if (internalPath || path === '/internal') return notFound(req, res);
+  next();
+}
+
+/** Applies prefix, middleware, body limits and Swagger. Call before `app.init()`/listen. */
+export function configureServiceApp(app: NestExpressApplication, options: ConfigureOptions): void {
+  const prefix = API_BASE_PATH.replace(/^\//, '');
+  app.setGlobalPrefix(prefix, { exclude: ['health/{*path}', 'internal/{*path}'] });
+  app.useBodyParser('json', { limit: '1mb' });
+  app.disable('x-powered-by');
+  app.set('query parser', 'simple');
+
+  app.use(requestContextMiddleware);
+  app.use(listenerGate);
+  const securityHeaders = helmet();
+  app.use((req: Request, res: Response, next: NextFunction) =>
+    req.path.startsWith(`/${SWAGGER_PATH}`) ? next() : securityHeaders(req, res, next),
+  );
+  app.use(accessLogMiddleware(options.logger));
+
+  const swaggerEnabled =
+    options.swagger &&
+    (options.config.SWAGGER_ENABLED
+      ? options.config.SWAGGER_ENABLED === 'true'
+      : options.config.NODE_ENV !== 'production');
+  if (options.swagger && swaggerEnabled) {
+    const doc = SwaggerModule.createDocument(
+      app,
+      new DocumentBuilder()
+        .setTitle(options.swagger.title)
+        .setDescription(options.swagger.description)
+        .setVersion(options.swagger.version)
+        .addCookieAuth('better-auth.session_token')
+        .build(),
+    );
+    SwaggerModule.setup(SWAGGER_PATH, app, cleanupOpenApiDoc(doc), { jsonDocumentUrl: `${SWAGGER_PATH}/openapi.json` });
+  }
+}
+
+export interface Listeners {
+  publicServer: Server;
+  internalServer: Server;
+  publicPort: number;
+  internalPort: number;
+  close(): Promise<void>;
+}
+
+function listen(server: Server, port: number, host: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => {
+      server.off('error', reject);
+      resolve((server.address() as AddressInfo).port);
+    });
+  });
+}
+
+const closeServer = (server: Server): Promise<void> =>
+  new Promise((resolve) => {
+    if (!server.listening) return resolve();
+    server.close(() => resolve());
+    server.closeIdleConnections();
+  });
+
+/**
+ * Initializes the app and starts both listeners (port 0 → ephemeral, for tests).
+ * `INTERNAL_TLS_ENABLED` (mTLS) is not implemented yet and is rejected at boot.
+ */
+export async function startServiceListeners(
+  app: INestApplication,
+  options: { host: string; port: number; internalPort: number; internalTls?: boolean },
+): Promise<Listeners> {
+  if (options.internalTls)
+    throw new Error('INTERNAL_TLS_ENABLED=true is not supported yet (planned with deployment hardening)');
+  await app.init();
+  const handler = app.getHttpAdapter().getInstance() as (req: IncomingMessage, res: unknown) => void;
+
+  const publicServer = createServer(handler);
+  const internalServer = createServer(handler);
+  internalServer.on('connection', (socket: Socket) => {
+    (socket as Socket & { [INTERNAL_SOCKET]?: true })[INTERNAL_SOCKET] = true;
+  });
+  for (const server of [publicServer, internalServer]) {
+    server.keepAliveTimeout = 65_000;
+    server.headersTimeout = 66_000;
+    server.requestTimeout = 30_000;
+  }
+
+  const publicPort = await listen(publicServer, options.port, options.host);
+  const internalPort = await listen(internalServer, options.internalPort, options.host);
+
+  let closed = false;
+  return {
+    publicServer,
+    internalServer,
+    publicPort,
+    internalPort,
+    close: async () => {
+      if (closed) return;
+      closed = true;
+      await Promise.all([closeServer(publicServer), closeServer(internalServer)]);
+      await app.close();
+    },
+  };
+}
+
+export interface BootstrapOptions extends ConfigureOptions {
+  module: Type<unknown> | DynamicModule;
+  config: BaseServiceConfig;
+}
+
+/** Entry point helper for `main.ts`: create → configure → listen → graceful shutdown on SIGTERM/SIGINT. */
+export async function bootstrapService(
+  options: BootstrapOptions & { onShutdown?: () => Promise<void> },
+): Promise<Listeners> {
+  const app = await NestFactory.create<NestExpressApplication>(options.module, {
+    logger: new PinoNestLogger(options.logger),
+    bodyParser: true,
+    abortOnError: false,
+  });
+  configureServiceApp(app, options);
+  const listeners = await startServiceListeners(app, {
+    host: options.config.HOST,
+    port: options.config.PORT,
+    internalPort: options.config.INTERNAL_PORT,
+    internalTls: options.config.INTERNAL_TLS_ENABLED,
+  });
+  options.logger.info(
+    { publicPort: listeners.publicPort, internalPort: listeners.internalPort, service: options.config.SERVICE_NAME },
+    'service listening',
+  );
+
+  const shutdown = (signal: string) => {
+    options.logger.info({ signal }, 'shutting down');
+    void listeners
+      .close()
+      .then(() => options.onShutdown?.())
+      .then(
+        () => process.exit(0),
+        (error: unknown) => {
+          options.logger.error({ err: error }, 'shutdown failed');
+          process.exit(1);
+        },
+      );
+  };
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  process.once('SIGINT', () => shutdown('SIGINT'));
+  return listeners;
+}

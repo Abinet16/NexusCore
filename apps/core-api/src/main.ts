@@ -1,0 +1,38 @@
+// OpenTelemetry + env files first (see instrumentation.ts).
+import { telemetry } from './instrumentation.js';
+
+import 'reflect-metadata';
+
+import { shutdownTelemetry } from '@nexuscore/observability';
+import { bootstrapService, ConfigValidationError, createServiceLogger } from '@nexuscore/service-kit';
+
+import { AppModule } from './app.module.js';
+import { type CoreApiConfig, loadCoreApiConfig } from './config/core-api.config.js';
+
+async function main(): Promise<void> {
+  let config: CoreApiConfig;
+  try {
+    config = loadCoreApiConfig();
+  } catch (error) {
+    console.error(error instanceof ConfigValidationError ? error.message : error);
+    process.exit(1);
+  }
+  const logger = createServiceLogger('core-api', config.LOG_LEVEL);
+  logger.info({ tracing: telemetry.enabled }, 'starting core-api');
+  await bootstrapService({
+    module: AppModule.forRoot(config, logger),
+    config,
+    logger,
+    swagger: {
+      title: 'NexusCore core-api',
+      description: 'Identity, organizations, memberships, authorization, audit, settings, notifications and modules.',
+      version: '0.1.0',
+    },
+    onShutdown: shutdownTelemetry,
+  });
+}
+
+main().catch((error: unknown) => {
+  console.error('core-api failed to start', error);
+  process.exit(1);
+});

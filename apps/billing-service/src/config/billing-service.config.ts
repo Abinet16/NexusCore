@@ -1,0 +1,25 @@
+/** billing-service configuration (ARCHITECTURE §12), validated at boot. */
+import { baseServiceEnv, loadConfig } from '@nexuscore/service-kit';
+import { z } from 'zod';
+
+const optionalSecret = z.string().optional();
+
+export const billingServiceEnv = baseServiceEnv.extend({
+  SERVICE_NAME: z.literal('billing-service').default('billing-service'),
+  PORT: z.coerce.number().int().min(0).max(65_535).default(4300),
+  INTERNAL_PORT: z.coerce.number().int().min(0).max(65_535).default(4200),
+  BILLING_DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//, 'must be a postgresql:// URL'),
+  CORE_INTERNAL_URL: z.url(),
+  // Payment providers (billing-service + worker only; SECURITY §3.10a). Required per provider from Phase 6.
+  STRIPE_SECRET_KEY: optionalSecret,
+  STRIPE_WEBHOOK_SECRET: optionalSecret,
+  CHAPA_SECRET_KEY: optionalSecret,
+  CHAPA_WEBHOOK_SECRET: optionalSecret,
+  ARIFPAY_API_KEY: optionalSecret,
+  ARIFPAY_WEBHOOK_SECRET: optionalSecret,
+});
+
+export type BillingServiceConfig = z.infer<typeof billingServiceEnv>;
+
+export const loadBillingServiceConfig = (env: NodeJS.ProcessEnv = process.env): BillingServiceConfig =>
+  loadConfig(billingServiceEnv, env);
