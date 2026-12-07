@@ -48,13 +48,7 @@ export interface VerifyPaymentInput {
 }
 
 export type ProviderPaymentStatus =
-  | 'pending'
-  | 'requires_action'
-  | 'processing'
-  | 'succeeded'
-  | 'failed'
-  | 'cancelled'
-  | 'expired';
+  'pending' | 'requires_action' | 'processing' | 'succeeded' | 'failed' | 'cancelled' | 'expired';
 
 export interface ProviderPaymentMethodInfo {
   providerPaymentMethodId: string;

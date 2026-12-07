@@ -24,12 +24,7 @@ export interface ResourceRef {
 export type PermissionEffect = 'allow' | 'deny';
 
 export type AuthorizationDecisionReason =
-  | 'GRANTED'
-  | 'EXPLICIT_DENY'
-  | 'NO_GRANT'
-  | 'MODULE_INACTIVE'
-  | 'NOT_A_MEMBER'
-  | 'UNKNOWN_PERMISSION';
+  'GRANTED' | 'EXPLICIT_DENY' | 'NO_GRANT' | 'MODULE_INACTIVE' | 'NOT_A_MEMBER' | 'UNKNOWN_PERMISSION';
 
 export interface AuthorizationDecision {
   allowed: boolean;

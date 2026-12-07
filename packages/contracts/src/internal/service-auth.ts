@@ -23,7 +23,9 @@ export const INTERNAL_SCOPES = {
 export type InternalScope = (typeof INTERNAL_SCOPES)[keyof typeof INTERNAL_SCOPES];
 
 /** Which caller may use which scope on which audience. Receivers reject anything else. */
-export const INTERNAL_SCOPE_MATRIX: Readonly<Record<ServiceName, Partial<Record<ServiceName, readonly InternalScope[]>>>> = {
+export const INTERNAL_SCOPE_MATRIX: Readonly<
+  Record<ServiceName, Partial<Record<ServiceName, readonly InternalScope[]>>>
+> = {
   'core-api': {
     'billing-service': ['entitlements:read', 'accounts:read', 'accounts:write'],
   },

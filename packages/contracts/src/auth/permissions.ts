@@ -50,7 +50,11 @@ export const CORE_PERMISSION_DEFINITIONS: readonly CorePermissionDefinition[] = 
   { key: 'roles.manage', group: 'Access', description: 'Create/edit/delete custom roles' },
   { key: 'roles.assign', group: 'Access', description: 'Assign/unassign roles, manage direct overrides' },
   { key: 'billing.read', group: 'Billing', description: 'View subscription, invoices, payments, usage' },
-  { key: 'billing.manage', group: 'Billing', description: 'Change plan, checkout, cancel, payment methods, billing profile' },
+  {
+    key: 'billing.manage',
+    group: 'Billing',
+    description: 'Change plan, checkout, cancel, payment methods, billing profile',
+  },
   { key: 'modules.read', group: 'Modules', description: 'View catalog and installed modules' },
   { key: 'modules.install', group: 'Modules', description: 'Install / uninstall modules' },
   { key: 'modules.manage', group: 'Modules', description: 'Activate/deactivate/configure installed modules' },

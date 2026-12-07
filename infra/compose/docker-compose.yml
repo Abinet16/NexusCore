@@ -1,0 +1,116 @@
+# =============================================================================
+# NexusCore — local infrastructure (docs/ARCHITECTURE.md §13)
+#
+# Chunk A (Week 1, Day 2): infra containers only. Application services
+# (migrate-core, migrate-billing, core-api, billing-service, worker, web) and the
+# edge/internal network split are added with the Dockerfiles in P2-11 (Day 5).
+#
+# All host ports bind to 127.0.0.1 and are overridable via .env (see .env.example);
+# defaults avoid ports commonly used by other local stacks (5432-5434, 6379-6381).
+# Run from the repo root:  docker compose up -d --wait postgres redis mailpit
+# =============================================================================
+name: nexuscore
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: nexuscore
+      POSTGRES_USER: ${POSTGRES_SUPERUSER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?set POSTGRES_SUPERUSER_PASSWORD in .env}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      # Consumed by infra/postgres-init/01-schemas.sql (psql \getenv)
+      NEXUS_MIGRATOR_CORE_DB_PASSWORD: ${NEXUS_MIGRATOR_CORE_DB_PASSWORD:?set in .env}
+      NEXUS_MIGRATOR_BILLING_DB_PASSWORD: ${NEXUS_MIGRATOR_BILLING_DB_PASSWORD:?set in .env}
+      NEXUS_CORE_DB_PASSWORD: ${NEXUS_CORE_DB_PASSWORD:?set in .env}
+      NEXUS_BILLING_DB_PASSWORD: ${NEXUS_BILLING_DB_PASSWORD:?set in .env}
+    ports:
+      - '127.0.0.1:${NEXUS_POSTGRES_PORT:-5435}:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ../postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d nexuscore -h 127.0.0.1']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes', '--save', '']
+    ports:
+      - '127.0.0.1:${NEXUS_REDIS_PORT:-6382}:6379'
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:${NEXUS_SMTP_PORT:-1025}:1025'
+      - '127.0.0.1:${NEXUS_MAILPIT_UI_PORT:-8025}:8025'
+    healthcheck:
+      test: ['CMD', '/mailpit', 'readyz']
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  # STUB — NOT RUNNABLE YET: MinIO no longer publishes community images (docker.io/minio/minio is
+  # gone, quay.io/minio/minio returns 401 as of 2026-12-07). Needs an Architect decision before S3 work
+  # (P7/P8): build MinIO from source, or adopt another S3-compatible server (SeaweedFS, Garage, RustFS).
+  # Kept behind the `storage` profile so it never starts by default.
+  minio:
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    restart: unless-stopped
+    command: ['server', '/data', '--console-address', ':9001']
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set in .env}
+    ports:
+      - '127.0.0.1:${NEXUS_MINIO_PORT:-9000}:9000'
+      - '127.0.0.1:${NEXUS_MINIO_CONSOLE_PORT:-9001}:9001'
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ['CMD', 'mc', 'ready', 'local']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    profiles: ['storage', 'full']
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.65.0
+    restart: unless-stopped
+    environment:
+      COLLECTOR_OTLP_ENABLED: 'true'
+    ports:
+      - '127.0.0.1:${NEXUS_JAEGER_UI_PORT:-16686}:16686'
+    # Distroless image (no shell/wget): no in-container healthcheck. Verify via the UI on :16686.
+    profiles: ['observability', 'full']
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.120.0
+    restart: unless-stopped
+    command: ['--config=/etc/otelcol/config.yaml']
+    volumes:
+      - ../otel/collector.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - '127.0.0.1:${NEXUS_OTLP_GRPC_PORT:-4317}:4317'
+      - '127.0.0.1:${NEXUS_OTLP_HTTP_PORT:-4318}:4318'
+    depends_on:
+      - jaeger
+    # Distroless image: no in-container healthcheck possible; health_check extension on :13133.
+    profiles: ['observability', 'full']
+
+volumes:
+  postgres-data:
+  redis-data:
+  minio-data:

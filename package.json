@@ -1,0 +1,33 @@
+{
+  "name": "nexuscore",
+  "version": "0.0.0",
+  "private": true,
+  "description": "NexusCore — multi-tenant SaaS foundation (pnpm workspace + Turborepo).",
+  "packageManager": "pnpm@11.9.0",
+  "engines": {
+    "node": ">=22.12 <23",
+    "pnpm": ">=11"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "test:int": "turbo run test:int --concurrency=1",
+    "db:generate": "turbo run db:generate",
+    "db:migrate:core": "turbo run db:migrate:core",
+    "db:migrate:billing": "turbo run db:migrate:billing",
+    "db:seed": "turbo run db:seed --concurrency=1",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "infra:up": "docker compose up -d --wait postgres redis mailpit",
+    "infra:down": "docker compose down"
+  },
+  "devDependencies": {
+    "@nexuscore/config": "workspace:*",
+    "prettier": "^3.10.2",
+    "turbo": "^2.11.14",
+    "typescript": "~5.9.3"
+  }
+}

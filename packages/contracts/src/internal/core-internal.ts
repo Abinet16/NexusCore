@@ -38,20 +38,18 @@ export type ResolvePrincipalResponse =
       sessionTokenHash: string;
       /** Per-user version (bumped on disable / revoke-all / platform role change). */
       userVersion: number;
-      organization?:
-        | {
-            id: string;
-            status: OrganizationStatus;
-            authzVersion: number;
-            membership: {
-              id: string;
-              status: MembershipStatus;
-              roleKeys: (SystemRoleKey | (string & {}))[];
-              isOwner: boolean;
-            } | null; // null => not an active member (caller returns 403 NOT_A_MEMBER / 404)
-            permissions: CompiledPermissionSet | null;
-          }
-        | null; // null => organization not found or deleted
+      organization?: {
+        id: string;
+        status: OrganizationStatus;
+        authzVersion: number;
+        membership: {
+          id: string;
+          status: MembershipStatus;
+          roleKeys: (SystemRoleKey | (string & {}))[];
+          isOwner: boolean;
+        } | null; // null => not an active member (caller returns 403 NOT_A_MEMBER / 404)
+        permissions: CompiledPermissionSet | null;
+      } | null; // null => organization not found or deleted
     };
 
 /** GET /internal/v1/organizations/:orgId — scope organizations:read */

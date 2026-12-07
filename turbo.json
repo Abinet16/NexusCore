@@ -1,0 +1,56 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "ui": "stream",
+  "globalDependencies": ["tsconfig.base.json", ".prettierrc.mjs"],
+  "globalEnv": ["NODE_ENV"],
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build", "db:generate"],
+      "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
+    },
+    "dev": {
+      "dependsOn": ["^build", "db:generate"],
+      "cache": false,
+      "persistent": true
+    },
+    "lint": {
+      "dependsOn": ["^build", "db:generate"],
+      "outputs": []
+    },
+    "typecheck": {
+      "dependsOn": ["^build", "db:generate"],
+      "outputs": []
+    },
+    "test": {
+      "dependsOn": ["^build", "db:generate"],
+      "outputs": ["coverage/**"]
+    },
+    "test:int": {
+      "dependsOn": ["^build", "db:generate"],
+      "cache": false,
+      "env": ["CORE_DATABASE_URL", "BILLING_DATABASE_URL", "TEST_*", "REDIS_URL"]
+    },
+    "db:generate": {
+      "inputs": ["prisma/schema.prisma"],
+      "outputs": ["src/generated/**"]
+    },
+    "db:migrate:core": {
+      "cache": false,
+      "env": ["CORE_DATABASE_URL", "CORE_MIGRATOR_DATABASE_URL"]
+    },
+    "db:migrate:billing": {
+      "cache": false,
+      "env": ["BILLING_DATABASE_URL", "BILLING_MIGRATOR_DATABASE_URL"]
+    },
+    "db:seed": {
+      "dependsOn": ["^build", "db:generate"],
+      "cache": false,
+      "env": [
+        "CORE_DATABASE_URL",
+        "BILLING_DATABASE_URL",
+        "CORE_MIGRATOR_DATABASE_URL",
+        "BILLING_MIGRATOR_DATABASE_URL"
+      ]
+    }
+  }
+}

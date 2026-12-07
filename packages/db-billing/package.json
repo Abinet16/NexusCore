@@ -1,0 +1,45 @@
+{
+  "name": "@nexuscore/db-billing",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Prisma 6 schema, migrations, seed and generated client for the `billing` Postgres schema (ADR-0013).",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "prisma"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-generated.mjs",
+    "db:generate": "prisma generate",
+    "db:validate": "prisma validate",
+    "db:migrate:billing": "node scripts/prisma-as-migrator.mjs migrate deploy",
+    "db:migrate:status": "node scripts/prisma-as-migrator.mjs migrate status",
+    "db:migrate:drift": "node scripts/prisma-as-migrator.mjs migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code",
+    "db:seed": "node --env-file-if-exists=.env --import tsx prisma/seed.ts",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:int": "jest --runInBand --config jest.int.config.cjs"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.19.3"
+  },
+  "devDependencies": {
+    "@nexuscore/config": "workspace:*",
+    "@nexuscore/contracts": "workspace:*",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^22.20.7",
+    "eslint": "^9.39.5",
+    "jest": "^30.5.2",
+    "prisma": "^6.19.3",
+    "tsx": "^4.23.15",
+    "typescript": "~5.9.3"
+  }
+}

@@ -2,18 +2,16 @@
  * Subscription lifecycle. Authoritative transition table: docs/BILLING.md §3.1.
  */
 
-export const SUBSCRIPTION_STATUSES = [
+export const SUBSCRIPTION_STATUSES = ['trialing', 'active', 'past_due', 'suspended', 'cancelled', 'expired'] as const;
+
+export type SubscriptionStatus = (typeof SUBSCRIPTION_STATUSES)[number];
+
+export const LIVE_SUBSCRIPTION_STATUSES = [
   'trialing',
   'active',
   'past_due',
   'suspended',
-  'cancelled',
-  'expired',
-] as const;
-
-export type SubscriptionStatus = (typeof SUBSCRIPTION_STATUSES)[number];
-
-export const LIVE_SUBSCRIPTION_STATUSES = ['trialing', 'active', 'past_due', 'suspended'] as const satisfies readonly SubscriptionStatus[];
+] as const satisfies readonly SubscriptionStatus[];
 export const TERMINAL_SUBSCRIPTION_STATUSES = ['cancelled', 'expired'] as const satisfies readonly SubscriptionStatus[];
 
 /** Statuses a brand-new subscription may start in. */

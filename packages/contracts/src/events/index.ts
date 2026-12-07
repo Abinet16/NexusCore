@@ -24,7 +24,10 @@ export interface IntegrationEvent<TType extends string = string, TPayload = Reco
 }
 
 /** Back-compat alias used by in-process handlers. */
-export type DomainEvent<TType extends string = string, TPayload = Record<string, unknown>> = IntegrationEvent<TType, TPayload>;
+export type DomainEvent<TType extends string = string, TPayload = Record<string, unknown>> = IntegrationEvent<
+  TType,
+  TPayload
+>;
 
 export const EVENT_TYPES = {
   // core-api
@@ -65,14 +68,23 @@ export type OrganizationCreatedEvent = IntegrationEvent<
   'organization.created',
   { organizationId: string; name: string; slug: string; ownerUserId: string; ownerEmail: string }
 >;
-export type OrganizationUpdatedEvent = IntegrationEvent<'organization.updated', { organizationId: string; name: string; slug: string }>;
+export type OrganizationUpdatedEvent = IntegrationEvent<
+  'organization.updated',
+  { organizationId: string; name: string; slug: string }
+>;
 export type OrganizationStatusChangedEvent = IntegrationEvent<
   'organization.status_changed',
   { organizationId: string; from: OrganizationStatus; to: OrganizationStatus; reason?: string }
 >;
-export type OrganizationDeletedEvent = IntegrationEvent<'organization.deleted', { organizationId: string; deletedAt: string }>;
+export type OrganizationDeletedEvent = IntegrationEvent<
+  'organization.deleted',
+  { organizationId: string; deletedAt: string }
+>;
 export type MembershipRemovedEvent = IntegrationEvent<'membership.removed', { membershipId: string; userId: string }>;
-export type AuthorizationChangedEvent = IntegrationEvent<'authorization.changed', { organizationId: string; authzVersion: number }>;
+export type AuthorizationChangedEvent = IntegrationEvent<
+  'authorization.changed',
+  { organizationId: string; authzVersion: number }
+>;
 export type UserUpdatedEvent = IntegrationEvent<'user.updated', { userId: string; email: string; name: string }>;
 export type ModuleLifecycleEvent = IntegrationEvent<
   'module.installing' | 'module.installed' | 'module.activated' | 'module.deactivated' | 'module.uninstalled',
@@ -81,7 +93,13 @@ export type ModuleLifecycleEvent = IntegrationEvent<
 
 export type SubscriptionStatusChangedEvent = IntegrationEvent<
   'subscription.status_changed',
-  { subscriptionId: string; planKey: string; from: SubscriptionStatus | null; to: SubscriptionStatus; reason: SubscriptionTransitionReason }
+  {
+    subscriptionId: string;
+    planKey: string;
+    from: SubscriptionStatus | null;
+    to: SubscriptionStatus;
+    reason: SubscriptionTransitionReason;
+  }
 >;
 export type SubscriptionPlanChangedEvent = IntegrationEvent<
   'subscription.plan_changed',
@@ -93,11 +111,25 @@ export type EntitlementsChangedEvent = IntegrationEvent<
 >;
 export type InvoiceEvent = IntegrationEvent<
   'invoice.finalized' | 'invoice.paid' | 'invoice.overdue',
-  { invoiceId: string; number: string | null; totalMinor: number; amountDueMinor: number; currency: string; dueAt: string | null }
+  {
+    invoiceId: string;
+    number: string | null;
+    totalMinor: number;
+    amountDueMinor: number;
+    currency: string;
+    dueAt: string | null;
+  }
 >;
 export type PaymentEvent = IntegrationEvent<
   'payment.succeeded' | 'payment.failed' | 'payment.refunded',
-  { paymentId: string; invoiceId: string | null; provider: PaymentProviderKey; amountMinor: number; currency: string; failureCode?: string }
+  {
+    paymentId: string;
+    invoiceId: string | null;
+    provider: PaymentProviderKey;
+    amountMinor: number;
+    currency: string;
+    failureCode?: string;
+  }
 >;
 /** Billing asks core to persist an audit entry (core owns audit_logs). */
 export type AuditRecordRequestedEvent = IntegrationEvent<

@@ -1,0 +1,7 @@
+# Entry point for `docker compose` at the repo root. The topology lives in
+# infra/compose/docker-compose.yml (docs/ARCHITECTURE.md §13); variables come from ./.env.
+name: nexuscore
+
+include:
+  - path: infra/compose/docker-compose.yml
+    env_file: .env
