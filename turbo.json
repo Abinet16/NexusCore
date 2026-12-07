@@ -7,7 +7,7 @@
     "build": {
       "dependsOn": ["^build", "db:generate"],
       "outputs": ["dist/**", ".next/**", "!.next/cache/**"],
-      "env": ["CORE_API_URL", "BILLING_API_URL", "NEXT_PUBLIC_*"]
+      "env": ["CORE_API_URL", "BILLING_API_URL", "NEXT_PUBLIC_*", "NEXT_OUTPUT"]
     },
     "dev": {
       "dependsOn": ["^build", "db:generate"],

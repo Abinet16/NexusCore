@@ -133,12 +133,13 @@ const closeServer = (server: Server): Promise<void> =>
   });
 
 /**
- * Initializes the app and starts both listeners (port 0 → ephemeral, for tests).
+ * Initializes the app and starts both listeners (port 0 → ephemeral, for tests). The internal listener
+ * binds to `internalHost` when given (else `host`).
  * `INTERNAL_TLS_ENABLED` (mTLS) is not implemented yet and is rejected at boot.
  */
 export async function startServiceListeners(
   app: INestApplication,
-  options: { host: string; port: number; internalPort: number; internalTls?: boolean },
+  options: { host: string; port: number; internalPort: number; internalHost?: string; internalTls?: boolean },
 ): Promise<Listeners> {
   if (options.internalTls)
     throw new Error('INTERNAL_TLS_ENABLED=true is not supported yet (planned with deployment hardening)');
@@ -157,7 +158,7 @@ export async function startServiceListeners(
   }
 
   const publicPort = await listen(publicServer, options.port, options.host);
-  const internalPort = await listen(internalServer, options.internalPort, options.host);
+  const internalPort = await listen(internalServer, options.internalPort, options.internalHost ?? options.host);
 
   let closed = false;
   return {
@@ -193,6 +194,7 @@ export async function bootstrapService(
     host: options.config.HOST,
     port: options.config.PORT,
     internalPort: options.config.INTERNAL_PORT,
+    ...(options.config.INTERNAL_HOST ? { internalHost: options.config.INTERNAL_HOST } : {}),
     internalTls: options.config.INTERNAL_TLS_ENABLED,
   });
   options.logger.info(

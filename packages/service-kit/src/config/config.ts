@@ -24,6 +24,12 @@ export const baseServiceEnv = z.object({
   INTERNAL_PORT: port,
   /** Bind address for both listeners (containers: 0.0.0.0). */
   HOST: z.string().min(1).default('0.0.0.0'),
+  /**
+   * Optional bind address for the internal listener only (default: HOST). In Compose it is a hostname
+   * that resolves to the container's address on the `internal` network, so INTERNAL_PORT is not
+   * reachable from the `edge` network (ARCHITECTURE §13).
+   */
+  INTERNAL_HOST: z.string().min(1).optional(),
   APP_URL: z.url(),
   REDIS_URL: z.string().regex(/^rediss?:\/\//, 'must be a redis:// or rediss:// URL'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),

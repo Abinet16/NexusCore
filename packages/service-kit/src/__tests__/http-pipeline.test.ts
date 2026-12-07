@@ -232,3 +232,26 @@ describe('HTTP pipeline (envelope, errors, listeners, service guard)', () => {
     });
   });
 });
+
+describe('startServiceListeners — separate internal bind address (Compose edge/internal split)', () => {
+  it('binds the internal listener to internalHost and the public listener to host', async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [ServiceKitCoreModule.forRoot({ logger: silent })],
+      controllers: [ThingsController],
+    }).compile();
+    const app = moduleRef.createNestApplication<NestExpressApplication>({ logger: false });
+    configureServiceApp(app, { config: { NODE_ENV: 'test', SWAGGER_ENABLED: 'false' }, logger: silent });
+    const listeners = await startServiceListeners(app, {
+      host: '0.0.0.0',
+      internalHost: '127.0.0.1',
+      port: 0,
+      internalPort: 0,
+    });
+    try {
+      expect((listeners.publicServer.address() as { address: string }).address).toBe('0.0.0.0');
+      expect((listeners.internalServer.address() as { address: string }).address).toBe('127.0.0.1');
+    } finally {
+      await listeners.close();
+    }
+  });
+});

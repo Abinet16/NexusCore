@@ -1,15 +1,42 @@
 # =============================================================================
-# NexusCore — local infrastructure (docs/ARCHITECTURE.md §13)
+# NexusCore — local Docker Compose topology (docs/ARCHITECTURE.md §13)
 #
-# Chunk A (Week 1, Day 2): infra containers only. Application services
-# (migrate-core, migrate-billing, core-api, billing-service, worker, web) and the
-# edge/internal network split are added with the Dockerfiles in P2-11 (Day 5).
+#   infra:  postgres, redis, mailpit (+ jaeger/otel-collector: profile `observability`, minio: `storage`)
+#   jobs:   migrate-core, migrate-billing — one-shot `prisma migrate deploy` (migrator role) + seed
+#           (runtime role); apps start only after they completed successfully
+#   apps:   core-api, billing-service, worker, web (infra/docker/*.Dockerfile)
 #
+# Networks
+#   edge      web, core-api (:4000 public), billing-service (:4300 public) — nothing else
+#   internal  postgres, redis, mailpit, observability, migrate jobs, worker, and the internal
+#             listeners of core-api (:4100) / billing-service (:4200). Those listeners bind to the
+#             service's address on THIS network only (INTERNAL_HOST = `<service>.internal` alias),
+#             so internal ports are unreachable from `edge`; they are never published to the host.
+#
+# Usage (repo root; variables from ./.env — copy .env.example)
+#   dev (apps on the host):  pnpm infra:up   (= docker compose up -d --wait postgres redis mailpit)
+#   full stack:              pnpm keys:generate && docker compose up -d --build --wait
+# Service keys are NOT in images or env: each app mounts its git-ignored apps/<svc>/.env.local
+# (written by `pnpm keys:generate`) read-only at /app/.env.local (see `secrets:` below).
 # All host ports bind to 127.0.0.1 and are overridable via .env (see .env.example);
 # defaults avoid ports commonly used by other local stacks (5432-5434, 6379-6381).
-# Run from the repo root:  docker compose up -d --wait postgres redis mailpit
 # =============================================================================
 name: nexuscore
+
+x-app-hardening: &app-hardening
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+x-otel-endpoint:
+  &otel-endpoint # empty = tracing off; e.g. NEXUS_CONTAINER_OTLP_ENDPOINT=http://otel-collector:4318 with `--profile observability`
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${NEXUS_CONTAINER_OTLP_ENDPOINT:-}
 
 services:
   postgres:
@@ -30,6 +57,7 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ../postgres-init:/docker-entrypoint-initdb.d:ro
+    networks: [internal]
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d nexuscore -h 127.0.0.1']
       interval: 5s
@@ -45,6 +73,7 @@ services:
       - '127.0.0.1:${NEXUS_REDIS_PORT:-6382}:6379'
     volumes:
       - redis-data:/data
+    networks: [internal]
     healthcheck:
       test: ['CMD', 'redis-cli', 'ping']
       interval: 5s
@@ -57,6 +86,7 @@ services:
     ports:
       - '127.0.0.1:${NEXUS_SMTP_PORT:-1025}:1025'
       - '127.0.0.1:${NEXUS_MAILPIT_UI_PORT:-8025}:8025'
+    networks: [internal]
     healthcheck:
       test: ['CMD', '/mailpit', 'readyz']
       interval: 10s
@@ -79,6 +109,7 @@ services:
       - '127.0.0.1:${NEXUS_MINIO_CONSOLE_PORT:-9001}:9001'
     volumes:
       - minio-data:/data
+    networks: [internal]
     healthcheck:
       test: ['CMD', 'mc', 'ready', 'local']
       interval: 10s
@@ -93,6 +124,7 @@ services:
       COLLECTOR_OTLP_ENABLED: 'true'
     ports:
       - '127.0.0.1:${NEXUS_JAEGER_UI_PORT:-16686}:16686'
+    networks: [internal]
     # Distroless image (no shell/wget): no in-container healthcheck. Verify via the UI on :16686.
     profiles: ['observability', 'full']
 
@@ -107,8 +139,163 @@ services:
       - '127.0.0.1:${NEXUS_OTLP_HTTP_PORT:-4318}:4318'
     depends_on:
       - jaeger
+    networks: [internal]
     # Distroless image: no in-container healthcheck possible; health_check extension on :13133.
     profiles: ['observability', 'full']
+
+  # ---------------------------------------------------------------------------
+  # One-shot migration jobs (DDL as nexus_migrator_*, then idempotent seed as the runtime role)
+  # ---------------------------------------------------------------------------
+  migrate-core:
+    image: ${NEXUS_IMAGE_PREFIX:-nexuscore}/migrate-core:${NEXUS_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: infra/docker/migrate.Dockerfile
+      args:
+        DB_PACKAGE: db-core
+    restart: 'no'
+    environment:
+      CORE_MIGRATOR_DATABASE_URL: postgresql://nexus_migrator_core:${NEXUS_MIGRATOR_CORE_DB_PASSWORD:?set in .env}@postgres:5432/nexuscore?schema=core
+      CORE_DATABASE_URL: postgresql://nexus_core:${NEXUS_CORE_DB_PASSWORD:?set in .env}@postgres:5432/nexuscore?schema=core
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [internal]
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+
+  migrate-billing:
+    image: ${NEXUS_IMAGE_PREFIX:-nexuscore}/migrate-billing:${NEXUS_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: infra/docker/migrate.Dockerfile
+      args:
+        DB_PACKAGE: db-billing
+    restart: 'no'
+    environment:
+      BILLING_MIGRATOR_DATABASE_URL: postgresql://nexus_migrator_billing:${NEXUS_MIGRATOR_BILLING_DB_PASSWORD:?set in .env}@postgres:5432/nexuscore?schema=billing
+      BILLING_DATABASE_URL: postgresql://nexus_billing:${NEXUS_BILLING_DB_PASSWORD:?set in .env}@postgres:5432/nexuscore?schema=billing
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [internal]
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+
+  # ---------------------------------------------------------------------------
+  # Applications
+  # ---------------------------------------------------------------------------
+  core-api:
+    <<: *app-hardening
+    image: ${NEXUS_IMAGE_PREFIX:-nexuscore}/core-api:${NEXUS_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: infra/docker/core-api.Dockerfile
+    env_file: [env/core-api.env]
+    environment:
+      <<: *otel-endpoint
+      APP_URL: http://localhost:${NEXUS_WEB_PORT:-3000}
+      CORE_DATABASE_URL: postgresql://nexus_core:${NEXUS_CORE_DB_PASSWORD:?set in .env}@postgres:5432/nexuscore?schema=core
+    secrets:
+      - source: core-api-keys
+        target: /app/.env.local
+    ports:
+      - '127.0.0.1:${NEXUS_CORE_API_PORT:-4000}:4000' # public listener only; :4100 is never published
+    networks:
+      edge: {}
+      internal:
+        aliases: [core-api.internal]
+    depends_on:
+      migrate-core:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  billing-service:
+    <<: *app-hardening
+    image: ${NEXUS_IMAGE_PREFIX:-nexuscore}/billing-service:${NEXUS_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: infra/docker/billing-service.Dockerfile
+    env_file: [env/billing-service.env]
+    environment:
+      <<: *otel-endpoint
+      APP_URL: http://localhost:${NEXUS_WEB_PORT:-3000}
+      BILLING_DATABASE_URL: postgresql://nexus_billing:${NEXUS_BILLING_DB_PASSWORD:?set in .env}@postgres:5432/nexuscore?schema=billing
+    secrets:
+      - source: billing-service-keys
+        target: /app/.env.local
+    ports:
+      - '127.0.0.1:${NEXUS_BILLING_API_PORT:-4300}:4300' # public listener only; :4200 is never published
+    networks:
+      edge: {}
+      internal:
+        aliases: [billing-service.internal]
+    depends_on:
+      migrate-billing:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  worker:
+    <<: *app-hardening
+    image: ${NEXUS_IMAGE_PREFIX:-nexuscore}/worker:${NEXUS_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: infra/docker/worker.Dockerfile
+    env_file: [env/worker.env]
+    environment:
+      <<: *otel-endpoint
+      CORE_DATABASE_URL: postgresql://nexus_core:${NEXUS_CORE_DB_PASSWORD:?set in .env}@postgres:5432/nexuscore?schema=core
+      BILLING_DATABASE_URL: postgresql://nexus_billing:${NEXUS_BILLING_DB_PASSWORD:?set in .env}@postgres:5432/nexuscore?schema=billing
+    secrets:
+      - source: worker-keys
+        target: /app/.env.local
+    networks: [internal] # health :4400 only, not published
+    depends_on:
+      migrate-core:
+        condition: service_completed_successfully
+      migrate-billing:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  web:
+    <<: *app-hardening
+    image: ${NEXUS_IMAGE_PREFIX:-nexuscore}/web:${NEXUS_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: infra/docker/web.Dockerfile
+      args:
+        # Next.js resolves rewrite targets at build time (edge network service names)
+        CORE_API_URL: http://core-api:4000
+        BILLING_API_URL: http://billing-service:4300
+        NEXT_PUBLIC_APP_URL: http://localhost:${NEXUS_WEB_PORT:-3000}
+    env_file: [env/web.env]
+    tmpfs:
+      - /tmp
+      - /app/apps/web/.next/cache
+    ports:
+      - '127.0.0.1:${NEXUS_WEB_PORT:-3000}:3000'
+    networks: [edge] # no database / redis / internal-port access
+    depends_on:
+      core-api:
+        condition: service_healthy
+      billing-service:
+        condition: service_healthy
+
+networks:
+  edge: {}
+  internal: {}
+
+# Git-ignored key files written by `pnpm keys:generate` (bind-mounted read-only; never baked into images).
+secrets:
+  core-api-keys:
+    file: ../../apps/core-api/.env.local
+  billing-service-keys:
+    file: ../../apps/billing-service/.env.local
+  worker-keys:
+    file: ../../apps/worker/.env.local
 
 volumes:
   postgres-data:

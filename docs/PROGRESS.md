@@ -1,13 +1,13 @@
 # NexusCore — Development Progress
 
-Last updated: 2026-12-07 · Maintained by: Master Orchestrator
+Last updated: 2026-12-07 (Phase 2 chunk D) · Maintained by: Master Orchestrator
 
 ## Phase status
 
 | # | Phase | Status | Notes |
 |---|---|---|---|
-| 1 | Product requirements & architecture | **Complete — Revision 2 (three services) awaiting orchestrator review** | User reviewed revision 1 on 2026-12-07 and requested ≤ 3 backend services + Prisma 6; revision 2 applies this |
-| 2 | Monorepo & infrastructure foundation | Not started | Week 1 plan: DEVELOPMENT-ROADMAP §4 |
+| 1 | Product requirements & architecture | **Complete (revision 2, three services)** | User reviewed revision 1 on 2026-12-07 and requested ≤ 3 backend services + Prisma 6; revision 2 applies this |
+| 2 | Monorepo & infrastructure foundation | **Implemented (chunks A–D); M0 verified locally — CI not yet run on GitHub; 2 HIGH dependency findings need a decision** | See “Phase 2 — Week 1 status” below |
 | 3 | Authentication & multi-tenancy | Not started | |
 | 4 | Membership & authorization | Not started | |
 | 5 | Subscription & entitlement engine | Not started | |
@@ -55,16 +55,86 @@ Last updated: 2026-12-07 · Maintained by: Master Orchestrator
 | Validation with Prisma 6 itself | — | **Not run** (npm registry unreachable); first Phase 2 task re-validates with the pinned Prisma 6 |
 | Migrations / tests | — | Not applicable yet |
 
+## Phase 2 — Week 1 status (2026-12-07)
+
+| Item | Status | Where |
+|---|---|---|
+| P2-1…P2-4 workspace, config, contracts, db-core/db-billing (Prisma 6, migrations, seeds, roles) | Done (chunk A, `87cbca1`) | `packages/*`, `infra/postgres-init` |
+| P2-5…P2-8, P2-13 observability, service-kit, core-api + billing-service skeletons, service keys, internal ping | Done (chunk B, `2fa370c`) | `apps/core-api`, `apps/billing-service`, `scripts/generate-service-keys.mjs`, `e2e/` |
+| P2-9, P2-10 worker (outbox relays, inbox consumers), web shell + rewrites | Done (chunk C, `9093beb`) | `apps/worker`, `apps/web` |
+| P2-11 Dockerfiles + full Compose (`edge`/`internal`, migrate jobs) | Done (chunk D) | `infra/docker/*.Dockerfile`, `infra/compose/docker-compose.yml`, `infra/compose/env/`, `.dockerignore` |
+| P2-12 GitHub Actions CI | Written + `actionlint` clean; **not yet executed on GitHub** (repo has no remote run yet) | `.github/workflows/ci.yml` |
+| M0 verification script | Done | `scripts/m0-verify.sh` |
+
+### Chunk D design notes
+
+* Images: `node:22-alpine` (ships libssl3 for the Prisma musl engine; no package installs), multi-stage
+  `pnpm fetch` → `pnpm install --offline` → `turbo run build --filter=<app>...` → `pnpm deploy --legacy --prod`;
+  runtime = deploy output only, `USER node`, npm/corepack/yarn removed, Docker `HEALTHCHECK` on `/health/ready`
+  (web: `/`). Sizes (local, arm64): core-api 498 MB, billing-service 498 MB, worker 547 MB, web 286 MB
+  (Next.js `output: standalone`, enabled only via `NEXT_OUTPUT=standalone`), migrate-* 759 MB (contains the Prisma CLI + tsx).
+* `migrate-core` / `migrate-billing`: one-shot, `prisma migrate deploy` as `nexus_migrator_*`, then the idempotent
+  seed as the runtime role; apps depend on `service_completed_successfully`.
+* Networks: `edge` = web, core-api, billing-service; `internal` = everything else + the two APIs. New optional
+  service-kit setting `INTERNAL_HOST` binds the internal listener to the `<svc>.internal` alias (internal-network
+  address only), so 4100/4200 refuse connections from `edge`. Web is on `edge` only (stricter than §13's
+  “internal (all services)”). App containers: `read_only`, `cap_drop: ALL`, `no-new-privileges`.
+* Config: committed non-secret env files `infra/compose/env/<svc>.env`; DB URLs interpolated from root `.env`;
+  service keys = git-ignored `apps/<svc>/.env.local` mounted read-only at `/app/.env.local` (Compose `secrets`),
+  not visible in `docker inspect`. Web rewrite targets are **build args** (Next.js bakes rewrites at build time).
+* Host ports configurable: `NEXUS_WEB_PORT` (this machine: 3010, as 3000 is taken), `NEXUS_CORE_API_PORT`,
+  `NEXUS_BILLING_API_PORT`. Postgres/Redis stay published on 127.0.0.1 for the host dev workflow.
+
+### Verification actually performed (chunk D, 2026-12-07, macOS arm64, Docker 29.9.3, Compose v5.7.1)
+
+| Check | Command | Result |
+|---|---|---|
+| Lint (incl. boundary rules) | `pnpm lint` | exit 0 — 20/20 tasks |
+| Typecheck | `pnpm typecheck` | exit 0 — 19/19 tasks |
+| Unit tests | `pnpm test` | exit 0 — config 14 pass (node:test); ui 2, web 28, observability 8, billing-service 2, core-api 3, worker 14, service-kit 44 (+1 new: internal listener bind address) |
+| Format | `pnpm format:check` | “All matched files use Prettier code style!” |
+| Build | `pnpm build` | exit 0 |
+| Drift | `pnpm --filter @nexuscore/db-{core,billing} db:migrate:drift` | “No difference detected.” (both) |
+| Integration | `pnpm test:int` (dev infra) | db-core 7, db-billing 6, core-api 11, billing-service 11, worker 3 — all pass |
+| Internal e2e | `pnpm test:e2e:internal` | 13 tests, 13 pass, 0 fail |
+| Workflow lint | `docker run rhysd/actionlint:1.7.7` | no findings |
+| Image builds | `docker compose build` | 6/6 images built |
+| Trivy 0.58.1 (`--severity HIGH,CRITICAL --ignore-unfixed`) | per image | core-api, billing-service, worker, web: **0**; migrate-core / migrate-billing: **2 HIGH** (deepmerge-ts 7.1.5 CVE-2026-40345, effect 3.21.0 CVE-2026-121707 — both via the Prisma 6 CLI) |
+| pnpm audit | `pnpm audit --prod --audit-level high` | **2 high** (same two packages, path `@prisma/client>prisma>@prisma/config`); 8 total incl. dev (1 low, 5 moderate, 2 high) |
+| gitleaks 8.21.2 | git history (10 commits) + new files | no leaks found |
+| osv-scanner v2.0.2 | lockfile scan | **Not verified locally** — image pulled but the OSV API query did not finish within ~15 min (slow network); runs in CI |
+| Fresh-volume full stack | `docker compose -p nexuscore-m0 up -d --wait` (alt. host ports) | all healthy in ~21 s; migrations applied by the jobs; `scripts/m0-verify.sh`: **0 failures** |
+| Existing dev stack | `docker compose --profile observability up -d --wait` | migrate jobs “No pending migrations”, seeds idempotent; `scripts/m0-verify.sh`: **0 failures**; app containers removed afterwards, infra left running |
+| Worker inbox pipeline on the fresh stack | worker container stopped, `pnpm --filter @nexuscore/worker test:int` against it | 3/3 pass |
+
+### M0 checklist (ROADMAP §3)
+
+| Criterion | Result | Evidence |
+|---|---|---|
+| postgres (2 schemas, 4 roles), redis, web, core-api, billing-service, worker up | **Pass** | `docker compose ps`: all healthy; fresh volume ran `01-schemas.sql` |
+| Health green on all | **Pass** | Docker healthchecks (`/health/ready` incl. DB + Redis) healthy for all 4 apps |
+| web reaches both services through rewrites | **Pass** | `GET :3010/api/health/{core,billing}/ready` → 200 `"status":"ok"`; `/internal/v1/ping` via web → 404 |
+| Signed internal ping both directions | **Pass** | from inside the containers: core-api → `billing-service.internal:4200` and billing-service → `core-api.internal:4100` signed → 200 with correct caller; unsigned → 401 |
+| Outbox event from each service reaches the other domain | **Pass** (relay + consumer queue) | `core.outbox_events` `organization.created` → DISPATCHED → job completed on `events.billing`; `billing` `audit.record_requested` → `events.core`. No production handlers exist yet (P3+), so no inbox row in the container run; inbox/dedupe proven by the worker integration test against the same stack |
+| Both migrations apply | **Pass** | migrate jobs exit 0, “Applying migration … All migrations have been successfully applied.”; `_prisma_migrations` complete in both schemas |
+| Internal ports / DB / Redis not reachable from `edge`, not published | **Pass** | probe container on `<project>_edge`: 4000/4300/3000 open; core-api:4100, billing-service:4200 → ECONNREFUSED; `*.internal`, postgres, redis, worker → ENOTFOUND; `docker compose port core-api 4100` → not published |
+| CI green | **Not verified** | workflow not yet run on GitHub; expected red until the 2 HIGH Prisma-CLI findings are decided (security job: pnpm audit; docker job: Trivy on migrate-* images) |
+| One trace web → billing → core, outbox → worker in Jaeger (Day 5 review) | **Not verified** | containers run with tracing off by default (`NEXUS_CONTAINER_OTLP_ENDPOINT`) |
+
 ## Database changes
 
 * Revision 2: single `packages/database` schema **removed** and split into `db-core` (28 models) and `db-billing` (22 models). New: `billing_accounts` (replaces `billing_profiles`; holds authoritative `entitlements_version`, org mirrors, `trial_used_at`), `billing_settings`, `inbox_events` (both), `outbox_events.traceparent` (both); `features.module_id` → `features.module_key`; `core.organizations.entitlements_version` is now a mirror. No migrations exist yet.
 
 ## Open items for the orchestrator/user
 
-1. Confirm revision 2 (three-service split as specified; no deviations from the requested split were needed).
-2. Re-validate both schemas with Prisma 6 when the registry is reachable (Week 1, Day 2).
+1. **Decide on the two HIGH findings in the Prisma 6 CLI dependency tree** (deepmerge-ts < 8, effect ≤ 3.22.0):
+   accept with documented `auditConfig.ignoreGhsas` + `.trivyignore`, force `pnpm.overrides` (risk: breaks
+   `@prisma/config`), or wait for an upstream Prisma 6 patch. Until then CI's security job and the Trivy step for
+   `migrate-*` images fail (app images are clean).
+2. Push and run CI on GitHub; record the first green run here.
+3. MinIO image unavailable (storage stub behind the `storage` profile) — Architect decision before P7/P8.
+4. Jaeger end-to-end trace check (Day 5 review) still to be done with `NEXUS_CONTAINER_OTLP_ENDPOINT=http://otel-collector:4318`.
 
 ## Blockers
 
-* Phase 2 waits for approval of revision 2.
-* npm registry access unreliable in the agent environment.
+* None for Phase 3 start; see open item 1 for CI.

@@ -1,0 +1,30 @@
+# Build context for infra/docker/*.Dockerfile (context = repo root). Keep secrets and host build
+# output out of images: dependencies and builds are produced inside the image.
+.git
+.github
+.claude
+.turbo
+**/.turbo
+node_modules
+**/node_modules
+**/dist
+**/.next
+**/coverage
+**/*.tsbuildinfo
+packages/db-*/src/generated
+docs
+e2e
+infra/compose
+infra/otel
+infra/postgres-init
+README.md
+
+# env files & secrets — never in an image (keys are mounted at runtime)
+.env
+.env.*
+**/.env
+**/.env.*
+!**/.env.example
+*.pem
+*.key
+**/secrets
