@@ -4,6 +4,13 @@
   "private": true,
   "description": "NexusCore core-api: identity, tenancy, authorization, audit, settings, notifications, modules (ADR-0012). Public :4000, internal :4100.",
   "main": "./dist/main.js",
+  "exports": {
+    "./domain": {
+      "types": "./dist/domain.d.ts",
+      "default": "./dist/domain.js"
+    },
+    "./package.json": "./package.json"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/main.js",

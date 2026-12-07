@@ -15,6 +15,7 @@ import {
   SpanStatusCode,
   trace,
 } from '@opentelemetry/api';
+import { suppressTracing } from '@opentelemetry/core';
 
 export const TRACER_NAME = '@nexuscore/observability';
 
@@ -98,4 +99,14 @@ export async function runInConsumerSpan<T>(options: ConsumerSpanOptions, fn: (sp
       }
     },
   );
+}
+
+/**
+ * Runs `fn` with tracing suppressed (no spans from auto-instrumentation such as Prisma/ioredis).
+ * For high-frequency polling (outbox relay every second) that would otherwise flood the trace backend.
+ * Spans started explicitly from another context (e.g. {@link runInConsumerSpan} with a producer
+ * `traceparent`, which is ROOT_CONTEXT-based) are still recorded.
+ */
+export function runUntraced<T>(fn: () => Promise<T>): Promise<T> {
+  return context.with(suppressTracing(context.active()), fn);
 }

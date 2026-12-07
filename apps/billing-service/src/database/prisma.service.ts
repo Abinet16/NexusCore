@@ -3,6 +3,7 @@ import { PrismaClient } from '@nexuscore/db-billing';
 import { type HealthIndicator, InjectConfig } from '@nexuscore/service-kit';
 
 import type { BillingServiceConfig } from '../config/billing-service.config.js';
+import { verifyBillingDatabase } from '../domain/billing-domain.module.js';
 
 /**
  * Prisma client for the `billing` schema only (role `nexus_billing`, ADR-0013). billing-service never
@@ -30,9 +31,7 @@ export class BillingDbHealthIndicator implements HealthIndicator {
   readonly name = 'db';
   constructor(private readonly prisma: PrismaService) {}
 
-  async check(): Promise<void> {
-    const [row] = await this.prisma.$queryRaw<{ schema: string }[]>`SELECT current_schema() AS schema`;
-    if (row?.schema !== 'billing') throw new Error(`connected to schema "${row?.schema}", expected "billing"`);
-    await this.prisma.$queryRaw`SELECT 1 FROM outbox_events LIMIT 1`;
+  check(): Promise<void> {
+    return verifyBillingDatabase(this.prisma);
   }
 }

@@ -3,6 +3,7 @@ import { PrismaClient } from '@nexuscore/db-core';
 import { type HealthIndicator, InjectConfig } from '@nexuscore/service-kit';
 
 import type { CoreApiConfig } from '../config/core-api.config.js';
+import { verifyCoreDatabase } from '../domain/core-domain.module.js';
 
 /**
  * Prisma client for the `core` schema only (role `nexus_core`, ADR-0013). core-api never imports
@@ -30,9 +31,7 @@ export class CoreDbHealthIndicator implements HealthIndicator {
   readonly name = 'db';
   constructor(private readonly prisma: PrismaService) {}
 
-  async check(): Promise<void> {
-    const [row] = await this.prisma.$queryRaw<{ schema: string }[]>`SELECT current_schema() AS schema`;
-    if (row?.schema !== 'core') throw new Error(`connected to schema "${row?.schema}", expected "core"`);
-    await this.prisma.$queryRaw`SELECT 1 FROM outbox_events LIMIT 1`;
+  check(): Promise<void> {
+    return verifyCoreDatabase(this.prisma);
   }
 }

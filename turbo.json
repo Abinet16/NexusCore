@@ -6,7 +6,8 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build", "db:generate"],
-      "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
+      "outputs": ["dist/**", ".next/**", "!.next/cache/**"],
+      "env": ["CORE_API_URL", "BILLING_API_URL", "NEXT_PUBLIC_*"]
     },
     "dev": {
       "dependsOn": ["^build", "db:generate"],

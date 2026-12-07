@@ -1,0 +1,16 @@
+/* Cascade layers: Ant Design (cssinjs, `@layer antd`) sits between Tailwind's base and utilities, so
+   Tailwind preflight never overrides AntD components and utilities can still adjust them. */
+@layer theme, base, antd, components, utilities;
+
+@import 'tailwindcss';
+@import '@nexuscore/ui/theme.css';
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  background: var(--color-surface-muted);
+  color: var(--color-text);
+}

@@ -1,0 +1,42 @@
+{
+  "name": "@nexuscore/worker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "NexusCore worker: outbox relays (core + billing), BullMQ event consumers with inbox dedupe, schedulers (ADR-0012, ADR-0015). Health :4400.",
+  "main": "./dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/main.js",
+    "dev": "tsc -p tsconfig.build.json && (tsc -p tsconfig.build.json --watch --preserveWatchOutput & node --watch-path=dist dist/main.js)",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "jest",
+    "test:int": "jest --runInBand --config jest.int.config.cjs"
+  },
+  "dependencies": {
+    "@nestjs/common": "^11.2.12",
+    "@nestjs/core": "^11.2.12",
+    "@nestjs/platform-express": "^11.2.12",
+    "@nestjs/swagger": "^11.4.8",
+    "@nexuscore/billing-service": "workspace:*",
+    "@nexuscore/contracts": "workspace:*",
+    "@nexuscore/core-api": "workspace:*",
+    "@nexuscore/observability": "workspace:*",
+    "@nexuscore/service-kit": "workspace:*",
+    "@opentelemetry/api": "^1.10.0",
+    "bullmq": "~6.7.12",
+    "ioredis": "^5.11.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@nexuscore/config": "workspace:*",
+    "@opentelemetry/sdk-trace": "^3.1.2",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^22.20.7",
+    "eslint": "^9.39.5",
+    "jest": "^30.5.2",
+    "typescript": "~5.9.3"
+  }
+}

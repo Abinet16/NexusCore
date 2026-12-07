@@ -1,0 +1,37 @@
+/**
+ * Worker configuration (ARCHITECTURE §9, §12), validated at boot. The worker has no public API: its
+ * only listener is the health endpoint (:4400). It connects to Postgres with BOTH runtime roles
+ * (core domain → `nexus_core`, billing domain → `nexus_billing`) through the domain libraries.
+ * Service-token keys / internal URLs (already in .env.example) are validated once the worker calls
+ * internal APIs (P5).
+ */
+import { baseServiceEnv, loadConfig } from '@nexuscore/service-kit';
+import { z } from 'zod';
+
+const port = z.coerce.number().int().min(0).max(65_535);
+const positiveInt = (fallback: number, max: number) => z.coerce.number().int().min(1).max(max).default(fallback);
+const postgresUrl = z.string().regex(/^postgres(ql)?:\/\//, 'must be a postgresql:// URL');
+
+export const workerEnv = baseServiceEnv
+  .pick({ NODE_ENV: true, HOST: true, REDIS_URL: true, LOG_LEVEL: true, OTEL_EXPORTER_OTLP_ENDPOINT: true })
+  .extend({
+    SERVICE_NAME: z.literal('worker').default('worker'),
+    HEALTH_PORT: port.default(4400),
+    CORE_DATABASE_URL: postgresUrl,
+    BILLING_DATABASE_URL: postgresUrl,
+    /** BullMQ key prefix (Redis keys `<prefix>:<queue>:*`). */
+    QUEUE_PREFIX: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{1,64}$/)
+      .default('bull'),
+    /** Outbox relay poll interval (repeatable job on `outbox.core` / `outbox.billing`). */
+    OUTBOX_RELAY_INTERVAL_MS: z.coerce.number().int().min(100).max(60_000).default(1000),
+    OUTBOX_RELAY_BATCH_SIZE: positiveInt(100, 1000),
+    /** After this many failed publish attempts an outbox row becomes FAILED (alerting, manual replay). */
+    OUTBOX_MAX_ATTEMPTS: positiveInt(10, 100),
+    EVENT_CONSUMER_CONCURRENCY: positiveInt(10, 100),
+  });
+
+export type WorkerConfig = z.infer<typeof workerEnv>;
+
+export const loadWorkerConfig = (env: NodeJS.ProcessEnv = process.env): WorkerConfig => loadConfig(workerEnv, env);

@@ -31,6 +31,9 @@ const forbidden = [
   ['billing-service', 'billing-service-imports-db-core.ts'],
   ['web', 'web-imports-db-core.ts'],
   ['web', 'web-imports-db-billing.ts'],
+  ['worker', 'worker-imports-db-core.ts'],
+  ['worker', 'worker-imports-core-api-internals.ts'],
+  ['worker', 'worker-imports-web.ts'],
 ];
 
 for (const [boundary, fixture] of forbidden) {
@@ -48,6 +51,10 @@ test('core-api: contracts + db-core is allowed', async () => {
 
 test('billing-service: contracts + db-billing is allowed', async () => {
   assert.deepEqual(await lintAs('billing-service', 'billing-service-allowed.ts'), []);
+});
+
+test('worker: domain libraries + contracts + service-kit are allowed', async () => {
+  assert.deepEqual(await lintAs('worker', 'worker-allowed.ts'), []);
 });
 
 test('the same db-billing import is allowed for billing-service but not core-api', async () => {

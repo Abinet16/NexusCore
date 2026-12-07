@@ -71,7 +71,8 @@ export const InjectConfig = (): ParameterDecorator => Inject(SERVICE_CONFIG);
 
 @Module({})
 export class ServiceConfigModule {
-  static forRoot<T extends BaseServiceConfig>(config: T): DynamicModule {
+  // Any validated config object (HTTP services extend BaseServiceConfig; the worker has its own shape).
+  static forRoot<T extends object>(config: T): DynamicModule {
     return {
       module: ServiceConfigModule,
       global: true,

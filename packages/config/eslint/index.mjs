@@ -5,8 +5,10 @@
  * Service boundaries (docs/ARCHITECTURE.md §4.1, ADR-0012/0013):
  *   core-api        ⟂ db-billing, billing-service
  *   billing-service ⟂ db-core, core-api
+ *   worker          ⟂ web, db-* directly; core-api / billing-service only via their `/domain` entry
  *   web             ⟂ db-*, server apps, @prisma/client
  *   db-core         ⟂ db-billing (and vice versa), apps
+ *   ui              ⟂ db-*, apps, server kits (browser-safe React only)
  *   contracts       ⟂ every other workspace package
  *
  * Usage (eslint.config.mjs in a package):
@@ -31,19 +33,32 @@ const DB = ['db-core', 'db-billing'];
 export const BOUNDARY_RULES = Object.freeze({
   'core-api': ['db-billing', 'billing-service', 'worker', 'web'],
   'billing-service': ['db-core', 'core-api', 'worker', 'web'],
-  worker: ['web'],
+  // The worker reaches both schemas only through the domain libraries (ARCHITECTURE §4.1, §9).
+  worker: ['web', ...DB],
   web: [...DB, 'core-api', 'billing-service', 'worker', 'service-kit', 'observability'],
   'db-core': ['db-billing', ...APPS],
   'db-billing': ['db-core', ...APPS],
   'service-kit': [...DB, ...APPS],
   observability: [...DB, ...APPS],
+  ui: [...DB, ...APPS, 'service-kit', 'observability'],
   contracts: [...DB, ...APPS, 'service-kit', 'observability', 'ui', 'plugin-sdk'],
 });
 
-/** Extra non-workspace modules forbidden per boundary. */
+/** Extra modules forbidden per boundary (gitignore-style groups; `!` re-allows). */
 const EXTRA_FORBIDDEN = Object.freeze({
   web: ['@prisma/client', '@prisma/client/*'],
   contracts: ['@prisma/client', '@prisma/client/*'],
+  worker: ['@prisma/client', '@prisma/client/*', '**/apps/core-api/**', '**/apps/billing-service/**'],
+});
+
+/** Regex-restricted specifiers per boundary (cases a glob group cannot express). */
+const REGEX_FORBIDDEN = Object.freeze({
+  // only the `/domain` library entry of each HTTP service (ARCHITECTURE §4.1)
+  worker: {
+    regex: '^@nexuscore/(core-api|billing-service)(?!/domain$)(/.*)?$',
+    message:
+      'Service boundary violation: "worker" may import core-api / billing-service only via their `/domain` entry (docs/ARCHITECTURE.md §4.1).',
+  },
 });
 
 /** @param {string} s */
@@ -62,6 +77,7 @@ export function boundaryRules(boundary) {
     );
   }
   const extra = /** @type {Record<string, string[]>} */ (EXTRA_FORBIDDEN)[boundary] ?? [];
+  /** @type {({ group: string[], message: string } | { regex: string, message: string })[]} */
   const patterns = targets.map((t) => ({
     group: [`@nexuscore/${t}`, `@nexuscore/${t}/*`, `**/${t}`, `**/${t}/**`],
     message: `Service boundary violation: "${boundary}" must not import "${t}" (docs/ARCHITECTURE.md §4.1). Use @nexuscore/contracts, an internal API or an event instead.`,
@@ -72,6 +88,8 @@ export function boundaryRules(boundary) {
       message: `Service boundary violation: "${boundary}" must not import ${extra[0]} (docs/ARCHITECTURE.md §4.1).`,
     });
   }
+  const regexRule = /** @type {Record<string, { regex: string, message: string }>} */ (REGEX_FORBIDDEN)[boundary];
+  if (regexRule) patterns.push(regexRule);
   // Dynamic import()/require() with a literal specifier are checked too. esquery regex literals
   // cannot contain "/", so the path separator is written as \x2F.
   const re = targets.map((t) => `(^|\\x2F)${escapeRegExp(t)}($|\\x2F)`).join('|');

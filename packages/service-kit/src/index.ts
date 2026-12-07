@@ -20,6 +20,7 @@ export * from './internal-http/circuit-breaker.js';
 export * from './internal-http/internal-http-client.js';
 export * from './messaging/outbox.js';
 export * from './messaging/inbox.js';
+export * from './messaging/event-handler.js';
 export * from './health/health.module.js';
 export * from './redis/redis.module.js';
 export * from './bootstrap/bootstrap.js';

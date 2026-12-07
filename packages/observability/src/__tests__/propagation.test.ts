@@ -7,6 +7,7 @@ import {
   injectTraceHeaders,
   isValidTraceparent,
   runInConsumerSpan,
+  runUntraced,
   withJobTrace,
 } from '../propagation.js';
 import { initTelemetry, shutdownTelemetry } from '../tracing.js';
@@ -56,5 +57,21 @@ describe('trace-context propagation', () => {
     expect(isValidTraceparent('00-00000000000000000000000000000000-0000000000000000-01')).toBe(false);
     expect(isValidTraceparent('garbage')).toBe(false);
     expect(trace.getSpanContext(contextFromTraceparent('garbage'))).toBeUndefined();
+  });
+
+  it('runUntraced suppresses spans, but a consumer span continuing a producer trace is still recorded', async () => {
+    exporter.reset();
+    const producer = trace.getTracer('t').startSpan('producer');
+    const tp = `00-${producer.spanContext().traceId}-${producer.spanContext().spanId}-01`;
+    producer.end();
+    await runUntraced(async () => {
+      trace.getTracer('t').startSpan('poll-query').end();
+      await runInConsumerSpan({ name: 'publish', traceparent: tp }, async () => {
+        trace.getTracer('t').startSpan('child').end();
+      });
+    });
+    const names = exporter.getFinishedSpans().map((s) => s.name);
+    expect(names).not.toContain('poll-query');
+    expect(names).toEqual(expect.arrayContaining(['producer', 'publish', 'child']));
   });
 });
