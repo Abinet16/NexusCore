@@ -1,6 +1,6 @@
 # ADR-0003: Tenant context via URL path `/api/v1/orgs/:orgId`
 
-- Status: Proposed (Phase 1) · Date: 2026-12-05
+- Status: Accepted (user approval 2026-12-07) · Date: 2026-12-05
 
 ## Context
 Users belong to many organizations. The API must know the target organization per request and never trust it without verifying membership. Options: path segment, `X-Organization-Id` header, server-side "active organization" stored in the session, subdomain.

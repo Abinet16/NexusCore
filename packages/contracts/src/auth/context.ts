@@ -112,6 +112,8 @@ export interface OrganizationContext {
   } | null;
   modules: InstalledModuleSummary[];
   navigation: NavigationItem[];
+  /** True when core served a last-known-good entitlement snapshot because billing-service was unreachable. */
+  entitlementsDegraded: boolean;
 }
 
 export interface MeResponse {

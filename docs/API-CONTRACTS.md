@@ -1,8 +1,8 @@
 # NexusCore — API Contracts
 
-Status: **Draft for review (Phase 1)** · Owner: System Architect · Shared file: changes need Architect + Orchestrator approval.
+Status: **Revision 2 — three services (2026-12-07)** · Owner: System Architect · Shared file: changes need Architect + Orchestrator approval.
 
-Zod schemas and TS types for every request/response below live in `@nexuscore/contracts` (`packages/contracts/src`). Backend DTOs are generated from them with `nestjs-zod`; Swagger/OpenAPI is generated from the DTOs at `/api/docs` (non-production) and exported to `apps/api/openapi.json` in CI.
+Zod schemas and TS types for every request/response below live in `@nexuscore/contracts` (`packages/contracts/src`). Backend DTOs are generated from them with `nestjs-zod`; Swagger/OpenAPI is generated from the DTOs per service at `/api/docs` (non-production) and exported to `apps/core-api/openapi.json` and `apps/billing-service/openapi.json` in CI; internal APIs get separate `openapi.internal.json` files.
 
 ---
 
@@ -10,7 +10,8 @@ Zod schemas and TS types for every request/response below live in `@nexuscore/co
 
 | Topic | Rule |
 |---|---|
-| Base path | `/api/v1` (REST). Better Auth handler: `/api/auth/*` (not versioned, owned by Better Auth) |
+| Base path | `/api/v1` (REST). Better Auth handler: `/api/auth/*` (core-api). Internal service APIs: `/internal/v1/*` on private ports only (§8) |
+| Service routing | **billing-service** serves `/api/v1/orgs/:orgId/billing/**`, `/api/v1/public/plans`, `/api/v1/admin/billing/**`, `/api/v1/webhooks/**`; **core-api** serves everything else (ARCHITECTURE §6.1). Same envelope, errors, pagination and auth semantics in both |
 | Tenant context | **Path-based**: `/api/v1/orgs/:orgId/...` (ADR-0003). No `X-Organization-Id` header is read anywhere. `orgId` is the organization UUID (never slug) |
 | Scopes of routes | Public: `/api/v1/public/*`, `/api/v1/webhooks/*`, `/health/*` · User: `/api/v1/me/*`, `/api/v1/invitations/*` · Tenant: `/api/v1/orgs/:orgId/*` · Module: `/api/v1/orgs/:orgId/m/:moduleKey/*` · Platform admin: `/api/v1/admin/*` |
 | Auth | Better Auth session cookie (`HttpOnly; Secure; SameSite=Lax`). No bearer tokens in MVP |
@@ -81,6 +82,8 @@ Zod schemas and TS types for every request/response below live in `@nexuscore/co
 | 422 | `PRIVILEGE_ESCALATION` | Granting a permission the actor does not hold |
 | 429 | `RATE_LIMITED` | Throttled |
 | 502 | `PAYMENT_PROVIDER_ERROR` | Provider failure/timeouts (safe message) |
+| 503 | `DEPENDENCY_UNAVAILABLE` | Another NexusCore service is unreachable and the operation fails closed (e.g. limit-gated create while billing is down; any billing route while core-api is down) (`meta.dependency`) |
+| 401 | `SERVICE_UNAUTHORIZED` | Internal APIs only: missing/invalid service token or scope |
 | 500 | `INTERNAL_ERROR` | Unhandled; message generic |
 
 ## 4. Pagination, filtering, sorting
@@ -115,7 +118,7 @@ Legend: **Perm** = required permission (`—` = authenticated user only; `public
 |---|---|---|---|---|
 | GET | `/health/live` | public | — | `{ status: "ok" }` |
 | GET | `/health/ready` | public | — | `{ status, checks: { db, redis } }` |
-| GET | `/api/v1/public/plans` | public | `?currency=` | `{ data: PublicPlan[] }` — plan + active prices + entitlement summary |
+| GET | `/api/v1/public/plans` **(billing)** | public | `?currency=` | `{ data: PublicPlan[] }` — plan + active prices + entitlement summary |
 | GET | `/api/v1/public/invitations/:token` | public | — | `{ data: InvitationPreview }` (org name, inviter name, email masked, expiresAt) or 410 |
 
 ### 6.2 Auth (Better Auth, `/api/auth/*`) — AuthModule
@@ -151,10 +154,10 @@ Provided by Better Auth (not re-implemented): `POST /sign-up/email`, `POST /sign
 |---|---|---|---|---|---|
 | POST | `/api/v1/orgs` | — (verified email) | — | `CreateOrganizationRequest { name, slug? }` | 201 `{ data: Organization }` (creator = owner; trial started if default plan has trial) |
 | GET | `/api/v1/orgs/:orgId` | `organization.read` | — | — | `{ data: Organization }` |
-| GET | `/api/v1/orgs/:orgId/context` | — (member) | — | — | `{ data: OrganizationContext }` = `{ organization, membership, permissions: string[], scopedPermissions: ScopedGrant[], entitlements: EntitlementSnapshot, subscription: SubscriptionSummary\|null, modules: InstalledModuleSummary[], navigation: NavigationItem[] }` |
+| GET | `/api/v1/orgs/:orgId/context` | — (member) | — | — | `{ data: OrganizationContext }` (entitlements/subscription from core's billing snapshot cache; `entitlementsDegraded` when last-known-good served) = `{ organization, membership, permissions: string[], scopedPermissions: ScopedGrant[], entitlements: EntitlementSnapshot, subscription: SubscriptionSummary\|null, modules: InstalledModuleSummary[], navigation: NavigationItem[] }` |
 | PATCH | `/api/v1/orgs/:orgId` | `organization.update` | — | `UpdateOrganizationRequest { name?, slug?, logoUrl? }` | `{ data: Organization }` |
 | POST | `/api/v1/orgs/:orgId/transfer-ownership` | `organization.transfer` (owner) | — | `{ membershipId }` | `{ data: Organization }` |
-| DELETE | `/api/v1/orgs/:orgId` | `organization.delete` (owner) | — | `{ confirmSlug }` | 202 (soft delete; 422 if live paid subscription / open invoices) |
+| DELETE | `/api/v1/orgs/:orgId` | `organization.delete` (owner) | — | `{ confirmSlug }` | 202 (soft delete; 422 if billing reports not eligible — live paid subscription / open invoices; 503 `DEPENDENCY_UNAVAILABLE` if billing unreachable) |
 | POST | `/api/v1/orgs/:orgId/leave` | — (member, not last owner) | — | — | 204 |
 
 ### 6.6 Members — MembershipsModule
@@ -195,52 +198,54 @@ Provided by Better Auth (not re-implemented): `POST /sign-up/email`, `POST /sign
 | PUT | `/api/v1/orgs/:orgId/members/:membershipId/overrides` | `roles.assign` | — | `UpsertOverrideRequest { permissionKey, effect: "allow"\|"deny", scope?, reason?, expiresAt? }` | `{ data: PermissionOverride }` (422 on owner memberships) |
 | DELETE | `/api/v1/orgs/:orgId/members/:membershipId/overrides/:overrideId` | `roles.assign` | — | — | 204 |
 
-### 6.9 Subscription & plans — SubscriptionsModule / BillingModule
+### 6.9 Subscription & plans — billing-service (SubscriptionsModule / BillingModule / AccountsModule)
+
+All routes in §6.9–§6.12 are served by **billing-service**; authentication and permission resolution via core-api `POST /internal/v1/authz/resolve` (AUTHORIZATION §10).
 
 | Method | Path | Perm | Request | Response |
 |---|---|---|---|---|
-| GET | `/api/v1/orgs/:orgId/plans` | `billing.read` | `?currency=` | `{ data: PlanWithPrices[] }` (public + plans visible to org) |
-| GET | `/api/v1/orgs/:orgId/subscription` | `billing.read` | — | `{ data: Subscription \| null }` = `{ id, status, plan, price, currentPeriodStart/End, trialEndsAt, cancelAtPeriodEnd, scheduledChange, version }` |
-| POST | `/api/v1/orgs/:orgId/subscription/checkout` [Idem] | `billing.manage` | `CheckoutRequest { planPriceId, provider: "stripe"\|"chapa"\|"arifpay", successUrl?, cancelUrl? }` (urls must be on APP_URL) | `{ data: CheckoutResponse { paymentId, invoiceId, checkoutUrl, expiresAt } }` · free plan → `{ data: { subscription } }` |
-| POST | `/api/v1/orgs/:orgId/subscription/trial` | `billing.manage` | `{ planPriceId }` | 201 `{ data: Subscription }` (once per org) |
-| POST | `/api/v1/orgs/:orgId/subscription/change-plan` [Idem] | `billing.manage` | `{ planPriceId, provider? }` | `{ data: { subscription, invoice?, checkoutUrl? } }` (upgrade: proration invoice; downgrade: scheduled; 422 `BUSINESS_RULE_VIOLATION` if over limits) |
-| POST | `/api/v1/orgs/:orgId/subscription/cancel` | `billing.manage` | `{ atPeriodEnd: boolean, reason? }` | `{ data: Subscription }` |
-| POST | `/api/v1/orgs/:orgId/subscription/resume` | `billing.manage` | — | `{ data: Subscription }` (clears `cancelAtPeriodEnd`) |
-| GET | `/api/v1/orgs/:orgId/subscription/history` [page] | `billing.read` | — | `{ data: SubscriptionEvent[] }` |
+| GET | `/api/v1/orgs/:orgId/billing/plans` | `billing.read` | `?currency=` | `{ data: PlanWithPrices[] }` (public + plans visible to org) |
+| GET | `/api/v1/orgs/:orgId/billing/subscription` | `billing.read` | — | `{ data: Subscription \| null }` = `{ id, status, plan, price, currentPeriodStart/End, trialEndsAt, cancelAtPeriodEnd, scheduledChange, version }` |
+| POST | `/api/v1/orgs/:orgId/billing/subscription/checkout` [Idem] | `billing.manage` | `CheckoutRequest { planPriceId, provider: "stripe"\|"chapa"\|"arifpay", successUrl?, cancelUrl? }` (urls must be on APP_URL) | `{ data: CheckoutResponse { paymentId, invoiceId, checkoutUrl, expiresAt } }` · free plan → `{ data: { subscription } }` |
+| POST | `/api/v1/orgs/:orgId/billing/subscription/trial` | `billing.manage` | `{ planPriceId }` | 201 `{ data: Subscription }` (once per org) |
+| POST | `/api/v1/orgs/:orgId/billing/subscription/change-plan` [Idem] | `billing.manage` | `{ planPriceId, provider? }` | `{ data: { subscription, invoice?, checkoutUrl? } }` (upgrade: proration invoice; downgrade: scheduled; 422 `BUSINESS_RULE_VIOLATION` if over limits) |
+| POST | `/api/v1/orgs/:orgId/billing/subscription/cancel` | `billing.manage` | `{ atPeriodEnd: boolean, reason? }` | `{ data: Subscription }` |
+| POST | `/api/v1/orgs/:orgId/billing/subscription/resume` | `billing.manage` | — | `{ data: Subscription }` (clears `cancelAtPeriodEnd`) |
+| GET | `/api/v1/orgs/:orgId/billing/subscription/history` [page] | `billing.read` | — | `{ data: SubscriptionEvent[] }` |
 | GET | `/api/v1/orgs/:orgId/billing/profile` | `billing.read` | — | `{ data: BillingProfile }` |
 | PUT | `/api/v1/orgs/:orgId/billing/profile` | `billing.manage` | `BillingProfileInput` | `{ data: BillingProfile }` |
 
-### 6.10 Payments & payment methods — PaymentsModule
+### 6.10 Payments & payment methods — billing-service PaymentsModule
 
 | Method | Path | Perm | Request | Response |
 |---|---|---|---|---|
-| GET | `/api/v1/orgs/:orgId/payments` [page] | `billing.read` | `?status=&invoiceId=` | `{ data: Payment[] }` |
-| GET | `/api/v1/orgs/:orgId/payments/:paymentId` | `billing.read` | — | `{ data: Payment }` |
-| POST | `/api/v1/orgs/:orgId/payments/:paymentId/verify` | `billing.read` | — | `{ data: Payment }` (server-to-server verify; used by the return page — redirect params ignored) |
-| GET | `/api/v1/orgs/:orgId/payment-methods` | `billing.read` | — | `{ data: PaymentMethod[] }` |
-| POST | `/api/v1/orgs/:orgId/payment-methods/setup` [Idem] | `billing.manage` | `{ provider: "stripe" }` | `{ data: { setupUrl \| clientSecret } }` |
-| POST | `/api/v1/orgs/:orgId/payment-methods/:id/default` | `billing.manage` | — | `{ data: PaymentMethod }` |
-| DELETE | `/api/v1/orgs/:orgId/payment-methods/:id` | `billing.manage` | — | 204 |
+| GET | `/api/v1/orgs/:orgId/billing/payments` [page] | `billing.read` | `?status=&invoiceId=` | `{ data: Payment[] }` |
+| GET | `/api/v1/orgs/:orgId/billing/payments/:paymentId` | `billing.read` | — | `{ data: Payment }` |
+| POST | `/api/v1/orgs/:orgId/billing/payments/:paymentId/verify` | `billing.read` | — | `{ data: Payment }` (server-to-server verify; used by the return page — redirect params ignored) |
+| GET | `/api/v1/orgs/:orgId/billing/payment-methods` | `billing.read` | — | `{ data: PaymentMethod[] }` |
+| POST | `/api/v1/orgs/:orgId/billing/payment-methods/setup` [Idem] | `billing.manage` | `{ provider: "stripe" }` | `{ data: { setupUrl \| clientSecret } }` |
+| POST | `/api/v1/orgs/:orgId/billing/payment-methods/:id/default` | `billing.manage` | — | `{ data: PaymentMethod }` |
+| DELETE | `/api/v1/orgs/:orgId/billing/payment-methods/:id` | `billing.manage` | — | 204 |
 | POST | `/api/v1/webhooks/:provider` | public (signature) | raw provider body | 200 `{ received: true }` (always 200 after durable insert; 400 invalid signature) |
 
-### 6.11 Invoices — InvoicesModule
+### 6.11 Invoices — billing-service InvoicesModule
 
 | Method | Path | Perm | Request | Response |
 |---|---|---|---|---|
-| GET | `/api/v1/orgs/:orgId/invoices` [page] | `billing.read` | `?status=&from=&to=` | `{ data: InvoiceSummary[] }` |
-| GET | `/api/v1/orgs/:orgId/invoices/:invoiceId` | `billing.read` | — | `{ data: Invoice }` (with items, payments) |
-| GET | `/api/v1/orgs/:orgId/invoices/:invoiceId/pdf` | `billing.read` | — | 302 to short-lived signed URL (202 if still rendering) |
-| POST | `/api/v1/orgs/:orgId/invoices/:invoiceId/pay` [Idem] | `billing.manage` | `{ provider }` | `{ data: CheckoutResponse }` |
+| GET | `/api/v1/orgs/:orgId/billing/invoices` [page] | `billing.read` | `?status=&from=&to=` | `{ data: InvoiceSummary[] }` |
+| GET | `/api/v1/orgs/:orgId/billing/invoices/:invoiceId` | `billing.read` | — | `{ data: Invoice }` (with items, payments) |
+| GET | `/api/v1/orgs/:orgId/billing/invoices/:invoiceId/pdf` | `billing.read` | — | 302 to short-lived signed URL (202 if still rendering) |
+| POST | `/api/v1/orgs/:orgId/billing/invoices/:invoiceId/pay` [Idem] | `billing.manage` | `{ provider }` | `{ data: CheckoutResponse }` |
 
-### 6.12 Entitlements & usage — EntitlementsModule / UsageModule
+### 6.12 Entitlements & usage — billing-service EntitlementsModule / UsageModule
 
 | Method | Path | Perm | Request | Response |
 |---|---|---|---|---|
-| GET | `/api/v1/orgs/:orgId/entitlements` | — (member) | — | `{ data: EntitlementSnapshot }` = `{ planKey, source, features: Record<featureKey, { type, enabled, limit: number\|null, used?: number }> }` |
-| GET | `/api/v1/orgs/:orgId/usage` | `billing.read` | `?featureKey=&periodStart=` | `{ data: UsageSummary[] }` |
-| GET | `/api/v1/orgs/:orgId/usage/records` [cursor] | `billing.read` | `?featureKey=` | `{ data: UsageRecord[] }` |
+| GET | `/api/v1/orgs/:orgId/billing/entitlements` | — (member) | — | `{ data: EntitlementSnapshot }` = `{ planKey, source, features: Record<featureKey, { type, enabled, limit: number\|null, used?: number }> }` |
+| GET | `/api/v1/orgs/:orgId/billing/usage` | `billing.read` | `?featureKey=&periodStart=` | `{ data: UsageSummary[] }` |
+| GET | `/api/v1/orgs/:orgId/billing/usage/records` [cursor] | `billing.read` | `?featureKey=` | `{ data: UsageRecord[] }` |
 
-Usage *recording* is internal (`UsageService.record()`), not a public endpoint.
+Usage *recording* is internal (Redis `UsageMeter` from service-kit + `UsageService`), not a public endpoint. Core features that need entitlements use the snapshot inside `GET /orgs/:orgId/context` (core) or the internal API — the frontend may also call `/billing/entitlements`.
 
 ### 6.13 Audit logs — AuditLogsModule
 
@@ -272,7 +277,9 @@ Usage *recording* is internal (`UsageService.record()`), not a public endpoint.
 | PUT | `/api/v1/orgs/:orgId/modules/:moduleKey/configuration` | `modules.manage` | — | `{ values }` (JSON Schema validated) | `{ data: { values } }` |
 | * | `/api/v1/orgs/:orgId/m/:moduleKey/*` | per module route | per module | module contracts | module contracts (see PLUGIN-ARCHITECTURE §8) |
 
-### 6.16 Platform admin — AdminModule (`/api/v1/admin/*`)
+### 6.16 Platform admin (`/api/v1/admin/*`)
+
+Core-domain admin routes are served by core-api; **billing admin routes live under `/api/v1/admin/billing/*` and are served by billing-service** (platform role resolved via core internal API). Paths below marked **(B)** are billing-service.
 
 `PLATFORM_SUPPORT` = read endpoints only; `PLATFORM_ADMIN` = all. Every call audited with `actor_type=PLATFORM_ADMIN`, `organization_id` set when acting on an org.
 
@@ -281,29 +288,31 @@ Usage *recording* is internal (`UsageService.record()`), not a public endpoint.
 | GET | `/admin/organizations` [page] | support | list/search orgs (`?q=&status=`) with plan & member count |
 | GET | `/admin/organizations/:orgId` | support | detail: subscription, usage, installs (no tenant business data) |
 | POST | `/admin/organizations/:orgId/suspend` · `/reactivate` | admin | platform suspension `{ reason }` |
-| PUT | `/admin/organizations/:orgId/entitlement-overrides` | admin | `{ featureKey, enabled, limitValue?, reason, expiresAt? }` |
-| DELETE | `/admin/organizations/:orgId/entitlement-overrides/:featureKey` | admin | remove override |
+| PUT | `/admin/billing/organizations/:orgId/entitlement-overrides` **(B)** | admin | `{ featureKey, enabled, limitValue?, reason, expiresAt? }` |
+| DELETE | `/admin/billing/organizations/:orgId/entitlement-overrides/:featureKey` **(B)** | admin | remove override |
 | GET | `/admin/users` [page] · `/admin/users/:userId` | support | users + memberships |
 | POST | `/admin/users/:userId/disable` · `/enable` | admin | disable revokes all sessions |
 | PATCH | `/admin/users/:userId/platform-role` | admin | `{ platformRole }` (cannot demote self) |
-| GET/POST | `/admin/plans` | support/admin | list / create plan |
-| PATCH | `/admin/plans/:planId` | admin | update plan metadata, visibility |
-| PUT | `/admin/plans/:planId/entitlements` | admin | replace entitlements `{ featureKey, enabled, limitValue }[]` |
-| POST | `/admin/plans/:planId/prices` | admin | add price (new immutable row) |
-| POST | `/admin/plan-prices/:priceId/deactivate` | admin | deactivate price |
-| GET | `/admin/features` | support | feature catalog |
-| GET | `/admin/subscriptions` [page] | support | filter by status/plan |
-| POST | `/admin/subscriptions/:id/transition` | admin | manual transition `{ to, reason }` (state machine enforced) |
-| GET | `/admin/payments` [page] · `/admin/payments/:id` | support | payments across tenants |
-| POST | `/admin/payments/:id/refund` [Idem] | admin | `{ amountMinor?, reason }` |
-| POST | `/admin/payments/:id/reconcile` | admin | force verify with provider |
-| POST | `/admin/invoices/:id/record-manual-payment` [Idem] | admin | `{ amountMinor, reference, paidAt }` (provider MANUAL) |
-| POST | `/admin/invoices/:id/void` · `/mark-uncollectible` | admin | invoice corrections |
-| GET | `/admin/webhook-events` [cursor] · POST `/admin/webhook-events/:id/retry` | support/admin | webhook inspection/replay |
+| GET/POST | `/admin/billing/plans` **(B)** | support/admin | list / create plan |
+| PATCH | `/admin/billing/plans/:planId` **(B)** | admin | update plan metadata, visibility |
+| PUT | `/admin/billing/plans/:planId/entitlements` **(B)** | admin | replace entitlements `{ featureKey, enabled, limitValue }[]` |
+| POST | `/admin/billing/plans/:planId/prices` **(B)** | admin | add price (new immutable row) |
+| POST | `/admin/billing/plan-prices/:priceId/deactivate` **(B)** | admin | deactivate price |
+| GET | `/admin/billing/features` **(B)** | support | feature catalog |
+| GET | `/admin/billing/subscriptions` [page] **(B)** | support | filter by status/plan |
+| POST | `/admin/billing/subscriptions/:id/transition` **(B)** | admin | manual transition `{ to, reason }` (state machine enforced) |
+| GET | `/admin/billing/payments` [page] · `/admin/billing/payments/:id` **(B)** | support | payments across tenants |
+| POST | `/admin/billing/payments/:id/refund` [Idem] **(B)** | admin | `{ amountMinor?, reason }` |
+| POST | `/admin/billing/payments/:id/reconcile` **(B)** | admin | force verify with provider |
+| POST | `/admin/billing/invoices/:id/record-manual-payment` [Idem] **(B)** | admin | `{ amountMinor, reference, paidAt }` (provider MANUAL) |
+| POST | `/admin/billing/invoices/:id/void` · `/mark-uncollectible` **(B)** | admin | invoice corrections |
+| GET | `/admin/billing/webhook-events` [cursor] · POST `/admin/billing/webhook-events/:id/retry` **(B)** | support/admin | webhook inspection/replay |
 | GET | `/admin/modules` · `/admin/modules/:moduleKey` | support | registry |
 | POST | `/admin/modules/sync` | admin | re-sync registry from bundled manifests |
 | PATCH | `/admin/modules/:moduleKey` | admin | `{ status: active\|deprecated\|disabled }` |
-| GET/PATCH | `/admin/settings` | support/admin | platform settings |
+| GET/PATCH | `/admin/settings` | support/admin | platform settings (core) |
+| GET/PATCH | `/admin/billing/settings` **(B)** | support/admin | billing settings (grace, suspension, tax, fallback/default plan, seller details) |
+| POST | `/admin/billing/accounts/:orgId/ensure` **(B)** | admin | re-run billing provisioning for an org |
 | GET | `/admin/audit-logs` [cursor] | support | platform-wide audit (`?organizationId=`) |
 | GET | `/admin/system/queues` | support | BullMQ queue stats |
 
@@ -322,4 +331,24 @@ Defined in `packages/contracts/src` (types/constants/Zod only):
 | `billing/money.ts` | `Money`, `CurrencyCode` |
 | `billing/features.ts` | `CORE_FEATURES`, `FeatureKey`, `EntitlementSnapshot` |
 | `modules/manifest.ts` | `ModuleManifest`, `NavigationItem`, `ModulePermissionDefinition` |
-| `events/index.ts` | domain event names and payload types |
+| `events/index.ts` | `IntegrationEvent` envelope, `EVENT_TYPES`, payload types, `EVENT_QUEUES`, `EVENT_SUBSCRIPTIONS` |
+| `internal/service-auth.ts` | `ServiceName`, ports, `INTERNAL_SCOPES`, `INTERNAL_SCOPE_MATRIX`, `ServiceTokenClaims`, timeouts |
+| `internal/core-internal.ts` | `ResolvePrincipalRequest/Response`, `CompiledPermissionSet`, org summary, usage gauges, billing contacts |
+| `internal/billing-internal.ts` | `EntitlementSnapshotResponse`, `DeletionEligibilityResponse`, `EnsureBillingAccount*` |
+| `internal/redis-keys.ts` | cross-service Redis key conventions and TTLs |
+
+## 8. Internal service APIs (`/internal/v1/*`)
+
+Private ports only (core-api `:4100`, billing-service `:4200`); never routed by ingress or Next.js. Every request: `Authorization: Service <JWT>` (ADR-0014), `X-Request-Id`, `traceparent`. Responses use the same envelope (`{ data }` / `{ error }`). Types in `packages/contracts/src/internal/*`.
+
+| Provider | Method & path | Scope | Callers | Request → Response |
+|---|---|---|---|---|
+| core-api | `POST /internal/v1/authz/resolve` | `authz:resolve` | billing-service | `ResolvePrincipalRequest { cookieHeader, organizationId? }` → `ResolvePrincipalResponse` (user, platformRole, sessionTokenHash, userVersion, org + membership + `CompiledPermissionSet` + authzVersion) |
+| core-api | `GET /internal/v1/organizations/:orgId` | `organizations:read` | billing-service, worker | → `InternalOrganizationSummary` |
+| core-api | `GET /internal/v1/organizations/:orgId/usage-gauges` | `organizations:read` | billing-service | → `UsageGaugesResponse` (for downgrade validation) |
+| core-api | `GET /internal/v1/organizations/:orgId/billing-contacts` | `organizations:read` | billing-service, worker | → `BillingContactsResponse` |
+| billing-service | `GET /internal/v1/entitlements/:orgId` | `entitlements:read` | core-api, worker | → `EntitlementSnapshotResponse` (fallback plan snapshot if account not yet provisioned) |
+| billing-service | `GET /internal/v1/accounts/:orgId/deletion-eligibility` | `accounts:read` | core-api | → `DeletionEligibilityResponse` |
+| billing-service | `POST /internal/v1/accounts/:orgId/ensure` | `accounts:write` | core-api, worker | `EnsureBillingAccountRequest` → `EnsureBillingAccountResponse` (idempotent) |
+
+Rules: internal endpoints are read-mostly and idempotent; no end-user business mutations are exposed internally (those go through events). Timeouts and circuit breakers per ADR-0014. Breaking changes require a new path version (`/internal/v2`) and both versions live for one release.

@@ -1,6 +1,6 @@
 # NexusCore — Authentication & Authorization
 
-Status: **Draft for review (Phase 1)** · Owner: System Architect · Implementer: Authentication & RBAC Engineer · Related: ADR-0004, ADR-0005
+Status: **Revision 2 — three services (2026-12-07)** · Owner: System Architect · Implementer: Authentication & RBAC Engineer · Related: ADR-0004, ADR-0005, ADR-0012, ADR-0014
 
 ---
 
@@ -10,8 +10,9 @@ Status: **Draft for review (Phase 1)** · Owner: System Architect · Implementer
 
 | Concern | Owner |
 |---|---|
-| Registration, login, logout, email verification, password reset, change email/password, session list/revoke | **Better Auth** (mounted in `AuthModule` at `/api/auth/*`) |
-| Organizations, memberships, invitations, roles, permissions, platform roles | **NexusCore** (Better Auth `organization`, `admin`, `access` plugins are **not** enabled — ADR-0004) |
+| Registration, login, logout, email verification, password reset, change email/password, session list/revoke | **Better Auth** (mounted in core-api `AuthModule` at `/api/auth/*`; billing-service never runs Better Auth) |
+| Organizations, memberships, invitations, roles, permissions, platform roles | **NexusCore core-api** (Better Auth `organization`, `admin`, `access` plugins are **not** enabled — ADR-0004) |
+| Authorization decisions for billing routes | billing-service, using the compiled permission set returned by core-api (§10) — same algorithm, same decorators |
 
 ### 1.2 Better Auth configuration (binding)
 
@@ -44,7 +45,7 @@ betterAuth({
 
 **Session storage decision:** the `sessions` table is the system of record (auditable, revocable by row); Redis secondary storage is a lookup cache. Cookie cache is disabled so revocation, user disabling and sign-out take effect on the next request. Exact option names are verified against the pinned Better Auth version during Phase 3; semantics above are binding.
 
-### 1.3 Session resolution in the API
+### 1.3 Session resolution in core-api
 
 `SessionGuard` calls `auth.api.getSession({ headers })`; on success sets `RequestContext.user = { id, email, emailVerified, platformRole }`. Users with `disabledAt` → 401 and their sessions are deleted. `@Public()` skips the guard. `@RequireVerifiedEmail()` (default on all org-creating and invitation-accepting routes) → 403 `EMAIL_NOT_VERIFIED`.
 
@@ -192,7 +193,9 @@ Enforced in Roles/Permissions services (in addition to the route permission):
 
 **Invalidation = version bump**: any change affecting authorization runs, in the same DB transaction, `UPDATE organizations SET authz_version = authz_version + 1 WHERE id = :orgId`. Triggers: role create/update/delete, role permission changes, role assignment changes, override changes, membership status change, module install/activate/deactivate/uninstall in that org, owner transfer. Global changes (system role grants, permission catalog sync) bump **all** orgs' versions (`UPDATE organizations SET authz_version = authz_version + 1`) — rare, platform-only.
 
-`TenantContextGuard` reads `authz_version` with the org/membership row on every request, so new keys are used immediately after commit; stale keys expire by TTL. No pub/sub required.
+`TenantContextGuard` reads `authz_version` with the org/membership row on every request, so new keys are used immediately after commit; stale keys expire by TTL.
+
+**Cross-service publication:** right after commit, core-api also writes `SET authz:ver:{orgId} <authzVersion>` (and on user-level changes — disable, revoke-all sessions, platform-role change — `INCR user:ver:{userId}`; on single session sign-out/revoke `SET sess:revoked:{sha256(token)} 1 EX 120`). billing-service includes these values in its principal cache key (§10), so changes are effective there on the next request. The `authorization.changed` event is a durable backup (if the Redis write failed, the consumer re-writes the key).
 
 ## 8. Guards & decorators (AuthorizationModule)
 
@@ -205,7 +208,7 @@ Enforced in Roles/Permissions services (in addition to the route permission):
 @RequireAnyPermission('billing.read', 'billing.manage')
 @RequirePermissions('project-management.projects.update',
   { resource: { type: 'project-management.project', idParam: 'projectId' } })  // scoped check
-@RequireFeature('flag.custom_roles')        // entitlement (EntitlementGuard)
+@RequireFeature('flag.custom_roles')        // entitlement (EntitlementGuard → core EntitlementsClient → billing snapshot)
 @RequireModule('project-management')        // ModuleActiveGuard (implicit on /m/:moduleKey)
 ```
 
@@ -215,4 +218,18 @@ Enforced in Roles/Permissions services (in addition to the route permission):
 
 ## 9. Testing requirements
 
-Unit (resolver, pure function over a compiled set): deny precedence across all scope combinations, default deny, expiry, owner computed grants, module-inactive filtering. Integration: guards on real routes, version-bump invalidation, removed member, escalation rules, last owner. These are release gates (QA).
+Unit (resolver, pure function over a compiled set — shared by core-api and billing-service): deny precedence across all scope combinations, default deny, expiry, owner computed grants, module-inactive filtering. Integration: guards on real routes, version-bump invalidation, removed member, escalation rules, last owner; billing-service principal resolution (cache hit/miss, revocation via Redis version keys, core down → 503). These are release gates (QA).
+
+## 10. Authorization in billing-service
+
+billing-service has no access to the `core` schema and does not run Better Auth. Its `PrincipalGuard` (PrincipalModule) does:
+
+1. Extract the Better Auth session cookie; compute `tokenHash = sha256(token)`. No cookie → 401.
+2. `MGET authz:ver:{orgId}, user:ver:{userId?}, sess:revoked:{tokenHash}` (userId known from a previous cache entry keyed by tokenHash; first request skips). Revoked marker → 401.
+3. Look up `bctx:v1:{tokenHash}:{orgId}:{authzVer}:{userVer}` (TTL 60 s, never beyond `CompiledPermissionSet.nextExpiry`).
+4. Miss → `POST core-api /internal/v1/authz/resolve { cookieHeader, organizationId }` (Service JWT, 500 ms timeout, breaker). core validates the session with Better Auth, checks org + ACTIVE membership, returns the compiled permission set and versions. Cache it.
+5. Apply the same decision rules as core: org not found → 404, not a member → 403 `NOT_A_MEMBER`, org SUSPENDED → 403 unless `@AllowSuspendedOrg()`; then `@RequirePermissions` evaluated by the shared pure resolver (published in `@nexuscore/service-kit` `authz-evaluator`, unit-tested once) against the compiled set → explicit deny precedence, default deny. Resource-scoped checks are not needed in billing (all billing permissions are org-wide).
+6. Platform admin routes (`/api/v1/admin/billing/*`): resolve without `organizationId`; require `platformRole` per §3.2.
+7. core-api unreachable and no cached principal → 503 `DEPENDENCY_UNAVAILABLE` (fail closed). Denials on `billing.manage` are reported via `audit.record_requested` with outcome `denied`.
+
+The compiled set never leaves the server side; the browser only receives `permissions` from core's `/context` for UI gating.

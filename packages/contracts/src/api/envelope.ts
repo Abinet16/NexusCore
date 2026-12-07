@@ -41,6 +41,8 @@ export const ERROR_CODES = [
   'PRIVILEGE_ESCALATION',
   'RATE_LIMITED',
   'PAYMENT_PROVIDER_ERROR',
+  'DEPENDENCY_UNAVAILABLE',
+  'SERVICE_UNAUTHORIZED',
   'INTERNAL_ERROR',
 ] as const;
 
@@ -72,6 +74,10 @@ export const ERROR_HTTP_STATUS = {
   PRIVILEGE_ESCALATION: 422,
   RATE_LIMITED: 429,
   PAYMENT_PROVIDER_ERROR: 502,
+  /** Another NexusCore service is unreachable and the operation must fail closed. */
+  DEPENDENCY_UNAVAILABLE: 503,
+  /** Internal API only: missing/invalid service token or scope. */
+  SERVICE_UNAUTHORIZED: 401,
   INTERNAL_ERROR: 500,
 } as const satisfies Record<ErrorCode, number>;
 
@@ -97,7 +103,18 @@ export const HEADERS = {
   IDEMPOTENCY_KEY: 'Idempotency-Key',
   IDEMPOTENT_REPLAYED: 'Idempotent-Replayed',
   IF_MATCH: 'If-Match',
+  TRACEPARENT: 'traceparent',
+  /** Internal APIs: `Authorization: Service <jwt>` (ADR-0014). */
+  SERVICE_AUTHORIZATION_SCHEME: 'Service',
 } as const;
 
 export const API_BASE_PATH = '/api/v1' as const;
 export const AUTH_BASE_PATH = '/api/auth' as const;
+export const INTERNAL_BASE_PATH = '/internal/v1' as const;
+/** Public paths routed to billing-service (ARCHITECTURE §6.1); everything else under /api goes to core-api. */
+export const BILLING_PUBLIC_ROUTE_PREFIXES = [
+  '/api/v1/orgs/:orgId/billing',
+  '/api/v1/public/plans',
+  '/api/v1/admin/billing',
+  '/api/v1/webhooks',
+] as const;

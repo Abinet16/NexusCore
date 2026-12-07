@@ -1,6 +1,6 @@
 # ADR-0002: Monorepo with pnpm workspaces + Turborepo
 
-- Status: Proposed (Phase 1) · Date: 2026-12-05
+- Status: Accepted (user approval 2026-12-07) · Date: 2026-12-05
 
 ## Context
 Web, API, worker, shared contracts, database package, plugin SDK, UI kit and plugins must evolve together with shared types.

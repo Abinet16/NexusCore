@@ -1,16 +1,19 @@
 # NexusCore — Billing, Subscriptions, Payments & Entitlements
 
-Status: **Draft for review (Phase 1)** · Owner: System Architect · Implementer: Billing & Subscription Engineer · Related: ADR-0006, [DATABASE §6–7](./DATABASE.md), [API-CONTRACTS §6.9–6.12](./API-CONTRACTS.md)
+Status: **Revision 2 — billing-service (2026-12-07)** · Owner: System Architect · Implementer: Billing & Subscription Engineer · Related: ADR-0006, ADR-0012–0015, [DATABASE §6](./DATABASE.md), [API-CONTRACTS §6.9–6.12, §8](./API-CONTRACTS.md)
+
+Everything in this document is implemented in **billing-service** (`apps/billing-service`, Postgres schema `billing`) and its jobs in the **worker**. core-api never reads billing tables; it consumes entitlement snapshots through the internal API and events (§11).
 
 ---
 
 ## 1. Principles
 
 1. **NexusCore owns the subscription lifecycle** for every provider (app-managed billing, ADR-0006). Providers only *collect money*. Stripe Billing subscriptions, Chapa/ArifPay recurring features are not used.
-2. **Provider logic lives only in `PaymentsModule/infrastructure/providers/*`.** Subscriptions, invoices and entitlements never import a provider SDK; they talk to `PaymentsService`, which talks to `PaymentProvider` adapters.
+2. **Provider logic lives only in billing-service `PaymentsModule/infrastructure/providers/*`.** Subscriptions, invoices and entitlements never import a provider SDK; they talk to `PaymentsService`, which talks to `PaymentProvider` adapters.
 3. **Money** = integer minor units + ISO-4217 currency. Conversion to provider formats (e.g. Chapa decimal strings) happens only in adapters via `toMajorUnitString(money)` using the currency exponent table in contracts.
 4. **Never trust the browser**: redirect/return parameters only trigger a server-side verification. Payment state changes come from verified webhooks or server-to-server verification.
-5. **Every money-moving operation is idempotent** (unique keys in DB) and **audited**.
+5. **Every money-moving operation is idempotent** (unique keys in DB) and **audited** (billing emits `audit.record_requested`; core persists it in `audit_logs`).
+6. **Decided defaults (user, 2026-12-07):** Stripe in **USD**, Chapa and ArifPay in **ETB**; platform tax rate **0 %** (configurable `billing.tax_rate_bps`); grace **7 days** past_due → suspended; **30 days** suspended → expired; organization deletion is **blocked** while invoices are unpaid or a paid subscription is live.
 
 ## 2. Domain overview
 
@@ -98,7 +101,7 @@ Anything else → `InvalidStateTransitionError` → 409 `INVALID_STATE_TRANSITIO
 | trialing, active | subscription plan (+ overrides) | allowed | allowed |
 | past_due | subscription plan (+ overrides) — grace | allowed; UI banner | allowed |
 | suspended | plan entitlements **read-only**: `EntitlementGuard` treats `@RequireFeature` on mutating routes as denied (`SUBSCRIPTION_INACTIVE`); limits frozen | blocked (403 `SUBSCRIPTION_INACTIVE`) | allowed (to pay) |
-| cancelled, expired, none | **fallback plan** (`platform_settings.billing.fallback_plan_key`, default `free`) (+ overrides) | per fallback plan | allowed |
+| cancelled, expired, none | **fallback plan** (`billing_settings` key `billing.fallback_plan_key`, default `free`) (+ overrides) | per fallback plan | allowed |
 
 Core tenancy functions (sign-in, members read, billing, settings read, data export) are never blocked by subscription state.
 
@@ -203,11 +206,11 @@ Exact endpoint paths/headers are verified against provider docs during Phase 6; 
 sequenceDiagram
   autonumber
   participant U as Browser
-  participant A as API (CheckoutService)
+  participant A as billing-service (CheckoutService)
   participant DB as Postgres
   participant P as Provider
   participant W as Worker
-  U->>A: POST /orgs/{o}/subscription/checkout (Idempotency-Key)
+  U->>A: POST /orgs/{o}/billing/subscription/checkout (Idempotency-Key) [billing-service; principal via core internal API]
   A->>DB: tx: create Invoice(OPEN, items, intent=new_subscription) + Payment(PENDING, idempotency_key)
   A->>P: createCheckoutSession(paymentId, amount, urls)
   P-->>A: providerReference, checkoutUrl
@@ -220,8 +223,9 @@ sequenceDiagram
   A->>W: enqueue webhook.process(jobId = webhookEventId)
   A-->>P: 200
   W->>P: verifyPayment(providerReference)
-  W->>DB: tx: payment SUCCEEDED (conditional) · invoice PAID · create/transition subscription → active · events · entitlements_version++ · audit · outbox
-  U->>A: return page → POST /orgs/{o}/payments/{id}/verify (server-to-server verify, same apply path)
+  W->>DB: tx: payment SUCCEEDED (conditional) · invoice PAID · create/transition subscription → active · events · billing_accounts.entitlements_version++ · outbox(entitlements.changed, audit.record_requested, notification.requested)
+  W->>W: post-commit SET ent:ver:{o} (core sees new entitlements immediately)
+  U->>A: return page → POST /orgs/{o}/billing/payments/{id}/verify (server-to-server verify, same apply path)
 ```
 
 The pending subscription is **not** created before payment: the invoice carries `metadata.intent = { kind: 'new_subscription', planPriceId }`, and the subscription is created when the payment succeeds. (Trials and free plans create the subscription directly.)
@@ -296,9 +300,11 @@ effective(org) =
   for each feature f: value = override(org, f) if present and not expired else base.entitlement(f) else { enabled: false }
   flags: suspended ⇒ mark snapshot.readOnly = true
 ```
-Cached at `ent:v1:{orgId}:{entitlementsVersion}` (TTL 10 min, or until earliest override expiry). `entitlements_version` bumps on: subscription transition or plan change, override change, plan entitlement change (bumps all orgs on that plan).
+`billing_accounts.entitlements_version` (authoritative) bumps in the same transaction as: subscription transition or plan change, override change/expiry, plan entitlement change (bumps all accounts on that plan). After commit billing-service writes Redis `ent:ver:{orgId}` and emits `entitlements.changed {version, lostFeatures, gainedFeatures}`. billing-service caches its computed snapshot internally; **core-api** caches the snapshot it fetched at `ent:v1:{orgId}:{version}` (10 min) plus last-known-good `ent:lkg:{orgId}` (24 h). Unknown organizations (provisioning not finished) get the fallback plan snapshot (`source: fallback_plan`).
 
-### 6.3 Enforcement API (`EntitlementsService`, also exposed as `EntitlementsPort` and via plugin SDK)
+### 6.3 Enforcement API
+
+In **billing-service**: `EntitlementsService` (source of truth). In **core-api**: `EntitlementsClient` implementing the same `EntitlementsPort` against the cached snapshot (also exposed to plugins via the SDK). Gauges for `limit.*` that are measured in core (members, installed modules, module gauges) are counted in core.
 
 ```ts
 hasFeature(orgId, key): Promise<boolean>
@@ -307,11 +313,11 @@ assertWithinLimit(tx, orgId, key, { adding: number }): Promise<void>  // 403 LIM
 consume(orgId, meterKey, quantity, idempotencyKey?): Promise<{ used, limit }>   // UsageService
 getSnapshot(orgId): Promise<EntitlementSnapshot>
 ```
-Limit checks run inside the creating transaction after `pg_advisory_xact_lock(hashtext('limit:'||orgId||':'||key))`. Downgrades are rejected (422) if current usage exceeds the target plan's limits, listing the violations.
+Limit checks run inside the creating transaction (in the service that owns the counted rows) after `pg_advisory_xact_lock(hashtext('limit:'||orgId||':'||key))`. **Fail-closed rule:** in core, limit and feature checks for *mutations* require a snapshot at the current `ent:ver` (fetched from billing on miss); if billing is unreachable they may use a cached current-version snapshot, otherwise they fail with 503 `DEPENDENCY_UNAVAILABLE`. Reads are never entitlement-gated (module routes check installation status in core). Downgrades are rejected (422) if current usage exceeds the target plan's limits: billing fetches gauges from core `GET /internal/v1/organizations/:orgId/usage-gauges` (core unreachable → 503).
 
 ### 6.4 Usage
 
-`UsageService.consume()` → Redis `INCRBY usage:{orgId}:{featureKey}:{periodStart}`; optional `usage_records` row when an idempotency key or audit-worthy source is given; `usage.flush-counters` upserts `usage_counters` every minute. Period start = subscription `current_period_start` for `BILLING_PERIOD` meters, calendar month otherwise.
+Any service records metered usage through `UsageMeter` (`@nexuscore/service-kit`) → Redis `INCRBY usage:{orgId}:{featureKey}:{periodStart}` (period from the snapshot's `meterPeriods`); billing's `UsageService.consume()` additionally writes optional `usage_records` row when an idempotency key or audit-worthy source is given; `usage.flush-counters` upserts `usage_counters` every minute. Period start = subscription `current_period_start` for `BILLING_PERIOD` meters, calendar month otherwise.
 
 ## 7. Renewals, plan changes, cancellation (worker jobs)
 
@@ -341,9 +347,24 @@ Cancellation: `atPeriodEnd=true` → flag; `false` → immediate `cancelled`, no
 
 * Webhook secrets per provider in env; signature failures alert after threshold.
 * No PAN/CVV ever touches NexusCore (hosted checkout only); `provider_metadata` sanitised by allow-list per adapter.
-* Audited actions: `billing.checkout_started`, `billing.plan_changed`, `billing.subscription_cancelled|resumed`, `subscription.status_changed`, `payment.succeeded|failed|refunded`, `invoice.finalized|voided|marked_uncollectible`, `payment_method.added|removed|default_changed`, `entitlement_override.set|removed`, admin manual payments.
+* Audited actions (emitted as `audit.record_requested` events, persisted by core): `billing.checkout_started`, `billing.plan_changed`, `billing.subscription_cancelled|resumed`, `subscription.status_changed`, `payment.succeeded|failed|refunded`, `invoice.finalized|voided|marked_uncollectible`, `payment_method.added|removed|default_changed`, `entitlement_override.set|removed`, admin manual payments.
 * Admin refunds require `platform.billing.manage` and idempotency.
 
 ## 10. Required tests (Billing agent + QA)
 
 Successful checkout per provider (sandbox/mocked HTTP), failed payment, duplicate webhook (same event twice, concurrently), out-of-order webhooks, amount mismatch, return-page spoofing (params ignored), renewal success/failure → past_due → suspended → expired, trial expiry (with/without method), cancellation now/at period end, resume, upgrade proration math, downgrade limits rejection, entitlement changes reflected immediately (version bump), provider timeout + reconciliation, invoice numbering under concurrency (no gaps/duplicates).
+
+## 11. Cross-service integration (billing-service ↔ core-api)
+
+| Concern | Mechanism |
+|---|---|
+| End-user auth on billing routes | core `POST /internal/v1/authz/resolve`, cached by versions (AUTHORIZATION §10) |
+| Billing account provisioning | `organization.created` → consumer `billing.org-provisioning`: ensure `billing_accounts`, start `billing.default_plan_key` (default `free`, `active`), `entitlements_version = 1`; repair via `ensure` + hourly `billing.provisioning-scan` |
+| Org name/status | mirrored from `organization.updated` / `organization.status_changed` |
+| Org deletion | core asks `GET /internal/v1/accounts/:orgId/deletion-eligibility` first (blocked if open invoices / live paid subscription / pending payments); after `organization.deleted` billing cancels the live (free) subscription with reason `organization_deleted` and sets `closed_at` |
+| Entitlements to core | Redis `ent:ver` + internal `GET /internal/v1/entitlements/:orgId` + `entitlements.changed` (core mirror + module re-evaluation) |
+| Downgrade validation | core `usage-gauges` internal API |
+| Notifications & audit | `notification.requested` (recipients `billing_contacts` resolved by core) and `audit.record_requested` |
+| Billing contacts for invoices | `billing_accounts.billing_email` if set, else core `billing-contacts` (users holding `billing.manage`) |
+
+**Failure modes**: core down → billing UI/API returns 503 (no principal), but webhooks, renewals, dunning and reconciliation continue; events to core queue until it recovers. Billing down → core keeps working with cached/last-known-good entitlements for reads; limit/feature-gated mutations without a current snapshot fail closed (503); billing pages show an outage banner.

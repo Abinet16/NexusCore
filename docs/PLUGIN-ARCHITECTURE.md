@@ -1,13 +1,13 @@
 # NexusCore — Plugin & Module Architecture
 
-Status: **Draft for review (Phase 1)** · Owner: System Architect · Implementer: Plugin & Integration Engineer · Related: ADR-0007, [AUTHORIZATION §3](./AUTHORIZATION.md), [BILLING §6](./BILLING.md)
+Status: **Revision 2 — three services (2026-12-07)** · Owner: System Architect · Implementer: Plugin & Integration Engineer · Related: ADR-0007, ADR-0012, [AUTHORIZATION §3](./AUTHORIZATION.md), [BILLING §6](./BILLING.md)
 
 ---
 
 ## 1. Model
 
 * A **module** is a versioned business capability (e.g. Project Management) packaged in `plugins/<module-key>/` with a **manifest**, a **server part** (NestJS module), and a **web part** (routes/components).
-* MVP supports only **trusted first-party modules**, compiled into the `api` and `web` builds (in-process). There is **no runtime upload or execution of third-party JavaScript** in the API (ADR-0007).
+* MVP supports only **trusted first-party modules**; their server parts are compiled into and hosted by **core-api** (in-process), their web parts into `web`. billing-service imports only the manifests (pure data) to register module features; the worker imports module lifecycle hooks via `@nexuscore/core-api/domain`. There is **no runtime upload or execution of third-party JavaScript** in the API (ADR-0007).
 * The **registry** (platform-level) knows which modules/versions exist; **installations** (tenant-level) record which org uses which module, in which state, with which configuration.
 * Modules extend the platform only through `@nexuscore/plugin-sdk`; they never import core module internals and never touch core tables.
 
@@ -98,15 +98,16 @@ export interface NavigationItem {
 
 ## 3. Registry sync (platform level)
 
-On API boot (and `POST /admin/modules/sync`), `ModuleRegistryService.sync()` iterates the statically bundled `plugins/*/manifest.ts` list (generated `modules.generated.ts`):
+On core-api boot (and `POST /admin/modules/sync`), `ModuleRegistryService.sync()` iterates the statically bundled `plugins/*/manifest.ts` list (generated `modules.generated.ts`):
 
 1. Validate manifest (§2.1); compute `manifest_checksum` (sha256 of canonical JSON).
 2. Upsert `modules` (by key) and insert `module_versions` (immutable; same version with a different checksum → boot error).
-3. Upsert `module_dependencies`, the module's `permissions` (with `module_id`, `scopable_resource_types`), module `features` (`module.<id>` gate + declared features), and system-role `role_permissions` for `defaultRoleGrants`.
+3. Upsert `module_dependencies`, the module's `permissions` (with `module_id`, `scopable_resource_types`), and system-role `role_permissions` for `defaultRoleGrants` (all in schema `core`).
+3b. **billing-service** performs its own idempotent `FeatureCatalogSync` on boot from the same bundled manifests: upserts `billing.features` for `module.<id>` and the manifest's declared `features` (with `module_key`). Both services read identical manifest data at build time, so no runtime coordination is needed; CI checks both syncs against the same manifest list.
 4. If any permission/grant changed → bump `authz_version` for orgs that have the module installed (or all, if system grants changed).
 5. Audit `modules.registry_synced` (platform-level).
 
-Seeding plan entitlements for new features is a platform-admin action (default: disabled on all plans until configured).
+Seeding plan entitlements for new features is a platform-admin action in billing admin (`/admin/billing/plans/:planId/entitlements`; default: disabled on all plans until configured).
 
 ## 4. Installation lifecycle (tenant level)
 
@@ -127,7 +128,7 @@ stateDiagram-v2
 
 * Unique `(organization_id, module_id)` → the same installation row is reused on reinstall.
 * Only `ACTIVE` installations make module permissions effective, navigation visible, and module routes reachable.
-* **Entitlement loss** (`subscription.status_changed` / plan change removing a `requiredFeature`): the `module.lifecycle` handler sets affected installations `INACTIVE` with `failure_reason='entitlement_lost'` (data retained) and notifies admins; re-activation is possible when entitlement returns.
+* **Entitlement loss** (`entitlements.changed` event from billing with `lostFeatures` containing a `requiredFeature`): the core consumer (`core.entitlements-mirror`, in the worker) sets affected installations `INACTIVE` with `failure_reason='entitlement_lost'` (data retained) and notifies admins; re-activation is possible when entitlement returns.
 * **Dependencies**: install/activate requires every dependency installation `ACTIVE` with a version satisfying the range. Deactivate/uninstall is refused (409) while an `ACTIVE` dependent exists.
 * Uninstall keeps module data for `uninstall.dataRetentionDays`; a purge job then calls the module's purge handler.
 
@@ -138,9 +139,9 @@ sequenceDiagram
   autonumber
   actor U as Org admin
   participant W as Web (marketplace)
-  participant A as API ModuleInstallationsService
+  participant A as core-api ModuleInstallationsService
   participant AZ as AuthorizationService
-  participant EN as EntitlementsService
+  participant EN as EntitlementsClient (core) → billing internal API
   participant REG as ModuleRegistryService
   participant DB as Postgres
   participant Q as Worker (module.lifecycle)
@@ -148,7 +149,7 @@ sequenceDiagram
   W->>A: POST /orgs/{o}/modules/project-management/install (Idempotency-Key)
   A->>AZ: assert modules.install (PermissionsGuard)
   A->>REG: resolve latest published version + manifest
-  A->>EN: assertFeature(requiredFeatures ∪ module.<id>)
+  A->>EN: assertFeature(requiredFeatures ∪ module.<id>) — current-version snapshot required, else 503 DEPENDENCY_UNAVAILABLE
   A->>A: validate dependencies ACTIVE & version ranges
   A->>A: validate configuration (or defaults) against configurationSchema
   A->>DB: BEGIN · advisory lock limit.installed_modules · assertWithinLimit
@@ -198,7 +199,7 @@ Injectable SDK services (provided by core, the only API surface modules may use)
 | Token | Methods |
 |---|---|
 | `PLUGIN_AUTHZ` | `assert(ctx, permission, resource?)`, `can(...)`, `resolveAccessibleScopes(...)` |
-| `PLUGIN_ENTITLEMENTS` | `assertFeature`, `assertWithinLimit`, `consume`, `getSnapshot` |
+| `PLUGIN_ENTITLEMENTS` | `assertFeature`, `assertWithinLimit`, `getSnapshot` (core `EntitlementsClient`, billing snapshot), `consume` (Redis `UsageMeter`) |
 | `PLUGIN_AUDIT` | `record({ action: '<moduleKey>.<verb>', resourceType, resourceId, metadata })` (action prefix enforced) |
 | `PLUGIN_NOTIFICATIONS` | `notify(userIds, { type: '<moduleKey>.<x>', … })` |
 | `PLUGIN_SETTINGS` | `getConfiguration(ctx)` (module config) |

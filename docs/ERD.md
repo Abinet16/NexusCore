@@ -1,32 +1,31 @@
 # NexusCore — Entity Relationship Diagrams
 
-Status: **Draft for review (Phase 1)** · Source of truth: [`schema.prisma`](../packages/database/prisma/schema.prisma) · Narrative: [DATABASE.md](./DATABASE.md)
+Status: **Revision 2 — schema per service (2026-12-07)** · Sources of truth: [`db-core/schema.prisma`](../packages/db-core/prisma/schema.prisma) (Postgres schema `core`) and [`db-billing/schema.prisma`](../packages/db-billing/prisma/schema.prisma) (Postgres schema `billing`) · Narrative: [DATABASE.md](./DATABASE.md)
 
-Split by domain for readability. Entities appearing in several diagrams are the same table. Columns shown are the keys and the most important attributes; see the schema for every column. `*_by_id` soft references (no FK) are omitted.
+Diagrams §2–§3 and §6–§7 are the **core** schema; §4–§5 are the **billing** schema. Relationships drawn are real foreign keys **within one schema only**. Cross-service references (no FK) are listed in §8 and drawn only in the overview with dotted labels. `*_by_id` soft references are omitted.
 
-## 1. Overview (domain level)
+## 1. Overview (two schemas)
 
 ```mermaid
-erDiagram
-  USERS ||--o{ MEMBERSHIPS : "belongs via"
-  ORGANIZATIONS ||--o{ MEMBERSHIPS : has
-  ORGANIZATIONS ||--o{ INVITATIONS : issues
-  ORGANIZATIONS ||--o{ ROLES : "custom roles"
-  MEMBERSHIPS ||--o{ MEMBERSHIP_ROLES : assigned
-  ROLES ||--o{ MEMBERSHIP_ROLES : "granted in"
-  ROLES ||--o{ ROLE_PERMISSIONS : grants
-  PERMISSIONS ||--o{ ROLE_PERMISSIONS : "part of"
-  MEMBERSHIPS ||--o{ MEMBERSHIP_PERMISSION_OVERRIDES : overrides
-  ORGANIZATIONS ||--o{ SUBSCRIPTIONS : subscribes
-  PLANS ||--o{ SUBSCRIPTIONS : "plan of"
-  ORGANIZATIONS ||--o{ INVOICES : billed
-  INVOICES ||--o{ PAYMENTS : "paid by"
-  ORGANIZATIONS ||--o{ MODULE_INSTALLATIONS : installs
-  MODULES ||--o{ MODULE_INSTALLATIONS : "installed as"
-  ORGANIZATIONS ||--o{ AUDIT_LOGS : records
+flowchart LR
+  subgraph core["schema core (core-api)"]
+    USERS --- MEMBERSHIPS --- ORGANIZATIONS
+    ORGANIZATIONS --- ROLES
+    MEMBERSHIPS --- MEMBERSHIP_ROLES
+    ORGANIZATIONS --- MODULE_INSTALLATIONS --- MODULES
+    ORGANIZATIONS --- AUDIT_LOGS
+  end
+  subgraph billing["schema billing (billing-service)"]
+    BILLING_ACCOUNTS --- SUBSCRIPTIONS --- PLANS
+    BILLING_ACCOUNTS --- INVOICES --- PAYMENTS
+    PLANS --- PLAN_ENTITLEMENTS --- FEATURES
+  end
+  ORGANIZATIONS -. "organization_id (by id, no FK)" .- BILLING_ACCOUNTS
+  MODULES -. "features.module_key (by key)" .- FEATURES
+  USERS -. "actor_user_id / *_by_id (by id)" .- SUBSCRIPTIONS
 ```
 
-## 2. Identity & tenancy
+## 2. Core schema — identity & tenancy
 
 ```mermaid
 erDiagram
@@ -106,7 +105,7 @@ erDiagram
 
 Unique: `memberships(organization_id, user_id)`; partial unique pending `invitations(organization_id, email)`.
 
-## 3. Authorization
+## 3. Core schema — authorization
 
 ```mermaid
 erDiagram
@@ -165,10 +164,21 @@ erDiagram
 
 Unique: `membership_roles(membership_id, role_id, scope_type, scope_id)`, `membership_permission_overrides(membership_id, permission_id, scope_type, scope_id)`.
 
-## 4. Plans, entitlements, subscriptions, usage
+## 4. Billing schema — accounts, plans, entitlements, subscriptions, usage
 
 ```mermaid
 erDiagram
+  BILLING_ACCOUNTS {
+    uuid id PK
+    uuid organization_id UK "= core.organizations.id (no FK)"
+    string organization_name "mirror"
+    organization_status_mirror organization_status "mirror"
+    int entitlements_version "authoritative"
+    string billing_email
+    char2 country
+    boolean tax_exempt
+    timestamp trial_used_at
+  }
   PLANS {
     uuid id PK
     string key UK
@@ -190,7 +200,7 @@ erDiagram
     string key UK "flag. limit. meter. module."
     feature_type type
     meter_reset_period reset_period
-    uuid module_id FK
+    string module_key "= core.modules.key (no FK)"
   }
   PLAN_ENTITLEMENTS {
     uuid id PK
@@ -250,33 +260,31 @@ erDiagram
   PLANS ||--o{ PLAN_ENTITLEMENTS : grants
   FEATURES ||--o{ PLAN_ENTITLEMENTS : "granted by"
   FEATURES ||--o{ ORGANIZATION_ENTITLEMENT_OVERRIDES : "overridden by"
-  ORGANIZATIONS ||--o{ ORGANIZATION_ENTITLEMENT_OVERRIDES : has
-  ORGANIZATIONS ||--o{ SUBSCRIPTIONS : has
+  BILLING_ACCOUNTS ||--o{ ORGANIZATION_ENTITLEMENT_OVERRIDES : has
+  BILLING_ACCOUNTS ||--o{ SUBSCRIPTIONS : has
   PLANS ||--o{ SUBSCRIPTIONS : "current plan"
   PLAN_PRICES ||--o{ SUBSCRIPTIONS : "current price"
   PLAN_PRICES |o--o{ SUBSCRIPTIONS : "scheduled price"
   SUBSCRIPTIONS ||--o{ SUBSCRIPTION_EVENTS : "history"
-  ORGANIZATIONS ||--o{ USAGE_RECORDS : records
+  BILLING_ACCOUNTS ||--o{ USAGE_RECORDS : records
   FEATURES ||--o{ USAGE_RECORDS : measures
-  ORGANIZATIONS ||--o{ USAGE_COUNTERS : aggregates
+  BILLING_ACCOUNTS ||--o{ USAGE_COUNTERS : aggregates
+  BILLING_ACCOUNTS ||--o{ SUBSCRIPTION_EVENTS : logs
   FEATURES ||--o{ USAGE_COUNTERS : measures
-  MODULES |o--o{ FEATURES : contributes
 ```
 
 Partial unique: one live subscription per org (status in TRIALING/ACTIVE/PAST_DUE/SUSPENDED).
 
-## 5. Billing, invoices, payments, webhooks
+## 5. Billing schema — customers, invoices, payments, webhooks
 
 ```mermaid
 erDiagram
-  BILLING_PROFILES {
-    uuid id PK
-    uuid organization_id FK,UK
-    string legal_name
-    string billing_email
-    char2 country
-    string tax_id
-    boolean tax_exempt
+  BILLING_ACCOUNTS {
+    uuid organization_id UK
+  }
+  BILLING_SETTINGS {
+    string key PK
+    jsonb value
   }
   BILLING_CUSTOMERS {
     uuid id PK
@@ -366,10 +374,9 @@ erDiagram
     int response_status
   }
 
-  ORGANIZATIONS ||--o| BILLING_PROFILES : has
-  ORGANIZATIONS ||--o{ BILLING_CUSTOMERS : has
-  ORGANIZATIONS ||--o{ PAYMENT_METHODS : has
-  ORGANIZATIONS ||--o{ INVOICES : billed
+  BILLING_ACCOUNTS ||--o{ BILLING_CUSTOMERS : has
+  BILLING_ACCOUNTS ||--o{ PAYMENT_METHODS : has
+  BILLING_ACCOUNTS ||--o{ INVOICES : billed
   SUBSCRIPTIONS |o--o{ INVOICES : generates
   INVOICES ||--o{ INVOICE_ITEMS : contains
   PLAN_PRICES |o--o{ INVOICE_ITEMS : "priced by"
@@ -378,11 +385,13 @@ erDiagram
   SUBSCRIPTIONS |o--o{ PAYMENTS : "for"
   PAYMENT_METHODS |o--o{ PAYMENTS : "charged"
   PAYMENT_METHODS |o--o{ SUBSCRIPTIONS : "default for"
+  BILLING_ACCOUNTS ||--o{ PAYMENTS : "paid by"
+  BILLING_ACCOUNTS ||--o{ REFUNDS : refunds
   PAYMENTS ||--o{ REFUNDS : refunded
   PAYMENTS |o--o{ WEBHOOK_EVENTS : "reported by"
 ```
 
-## 6. Audit, settings, notifications
+## 6. Core schema — audit, settings, notifications, infra
 
 ```mermaid
 erDiagram
@@ -437,8 +446,15 @@ erDiagram
     string aggregate_type
     string aggregate_id
     uuid organization_id
+    string traceparent
     outbox_status status
     timestamp available_at
+  }
+  INBOX_EVENTS {
+    uuid event_id PK
+    string consumer PK
+    string event_type
+    timestamp processed_at
   }
 
   ORGANIZATIONS |o--o{ AUDIT_LOGS : records
@@ -449,7 +465,7 @@ erDiagram
   NOTIFICATIONS ||--o{ NOTIFICATION_DELIVERIES : "delivered via"
 ```
 
-## 7. Modules
+## 7. Core schema — modules
 
 ```mermaid
 erDiagram
@@ -499,5 +515,17 @@ erDiagram
   MODULE_INSTALLATIONS ||--o| MODULE_CONFIGURATIONS : configured
   ORGANIZATIONS ||--o{ MODULE_CONFIGURATIONS : owns
   MODULES |o--o{ PERMISSIONS : contributes
-  MODULES |o--o{ FEATURES : contributes
 ```
+
+Both schemas also contain `OUTBOX_EVENTS`, `INBOX_EVENTS` and `IDEMPOTENCY_KEYS` (same shape).
+
+## 8. Cross-service references (no foreign keys)
+
+| Column(s) | Refers to | Integrity mechanism |
+|---|---|---|
+| `billing.billing_accounts.organization_id` and every billing `organization_id` | `core.organizations.id` | provisioning saga (`organization.created`), `ensure` repair, `organization.deleted` closes account |
+| `billing.billing_accounts.organization_name/organization_status` | `core.organizations.name/status` | mirrored by `organization.updated` / `organization.status_changed` |
+| `core.organizations.entitlements_version` | `billing.billing_accounts.entitlements_version` | mirrored by `entitlements.changed`; live value in Redis `ent:ver:{orgId}` |
+| `billing.features.module_key` | `core.modules.key` | both derive from the same bundled module manifests |
+| `billing.*.actor_user_id`, `*_by_id` | `core.users.id` | attribution only |
+| `core.audit_logs` rows with `metadata.source="billing-service"` | billing entities (`resource_type/resource_id`) | written from `audit.record_requested` events |

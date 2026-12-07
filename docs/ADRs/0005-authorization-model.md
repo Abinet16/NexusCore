@@ -1,6 +1,6 @@
 # ADR-0005: RBAC with scoped assignments, direct overrides and explicit deny precedence
 
-- Status: Proposed (Phase 1) · Date: 2026-12-05
+- Status: Accepted (user approval 2026-12-07) · Date: 2026-12-05
 
 ## Context
 Requirements: roles, permissions, role-permission mapping, membership-role assignment, resource-level scopes, direct permission overrides, explicit deny precedence, backend as source of truth, module-contributed permissions.

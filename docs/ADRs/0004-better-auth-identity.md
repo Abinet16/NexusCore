@@ -1,6 +1,6 @@
 # ADR-0004: Better Auth for identity; NexusCore owns tenancy
 
-- Status: Proposed (Phase 1) · Date: 2026-12-05
+- Status: Accepted (user approval 2026-12-07) · Date: 2026-12-05
 
 ## Context
 The approved stack mandates Better Auth. Better Auth offers organization/admin/access plugins that overlap with NexusCore's custom multi-tenant RBAC (scoped roles, overrides with deny precedence, module permissions).

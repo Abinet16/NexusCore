@@ -1,0 +1,719 @@
+// =============================================================================
+// NexusCore — core-api Prisma schema (PostgreSQL schema "core")
+// Owner service: core-api (worker uses it for core jobs). Changes require Architect + Orchestrator approval.
+// Reference: docs/DATABASE.md, docs/ERD.md, ADR-0012, ADR-0013
+//
+// Conventions
+//   * One PostgreSQL instance, one Postgres schema per service ("core", "billing").
+//     The schema is selected by the connection URL (`?schema=core`) and the service's
+//     DB role only has privileges on its own schema. NO cross-schema foreign keys:
+//     other services' entities are referenced by id (UUID) only, with indexes.
+//   * Prisma model names: PascalCase singular. Table names: snake_case plural (@@map).
+//   * Field names camelCase in Prisma, snake_case columns (@map).
+//   * Primary keys: UUID (v7) stored as native `uuid`.
+//   * Tenant-owned tables carry NOT NULL `organization_id`.
+//   * `*ById` columns without a relation are soft references to core.users.id.
+//   * Constraints Prisma cannot express are listed in docs/DATABASE.md §9 and MUST be
+//     added as raw SQL in this schema's initial migration.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("CORE_DATABASE_URL")
+}
+
+
+// -----------------------------------------------------------------------------
+// Enums
+// -----------------------------------------------------------------------------
+
+enum PlatformRole {
+  USER
+  PLATFORM_SUPPORT
+  PLATFORM_ADMIN
+
+  @@map("platform_role")
+}
+
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+
+  @@map("organization_status")
+}
+
+enum MembershipStatus {
+  ACTIVE
+  SUSPENDED
+  REMOVED
+
+  @@map("membership_status")
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+
+  @@map("invitation_status")
+}
+
+enum PermissionEffect {
+  ALLOW
+  DENY
+
+  @@map("permission_effect")
+}
+
+enum ActorType {
+  USER
+  PLATFORM_ADMIN
+  SYSTEM
+  WEBHOOK
+
+  @@map("actor_type")
+}
+
+enum AuditOutcome {
+  SUCCESS
+  DENIED
+  FAILURE
+
+  @@map("audit_outcome")
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+
+  @@map("notification_channel")
+}
+
+enum DeliveryStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED
+
+  @@map("delivery_status")
+}
+
+enum ModuleStatus {
+  ACTIVE
+  DEPRECATED
+  DISABLED
+
+  @@map("module_status")
+}
+
+enum ModuleInstallationStatus {
+  INSTALLING
+  ACTIVE
+  INACTIVE
+  FAILED
+  UNINSTALLING
+  UNINSTALLED
+
+  @@map("module_installation_status")
+}
+
+enum OutboxStatus {
+  PENDING
+  DISPATCHED
+  FAILED
+
+  @@map("outbox_status")
+}
+
+
+// -----------------------------------------------------------------------------
+// Identity (Better Auth core tables — field names MUST match Better Auth)
+// -----------------------------------------------------------------------------
+
+model User {
+  id            String       @id @default(uuid(7)) @db.Uuid
+  name          String
+  email         String       @unique
+  emailVerified Boolean      @default(false) @map("email_verified")
+  image         String?
+  // NexusCore additional fields (Better Auth `user.additionalFields`, input: false)
+  platformRole  PlatformRole @default(USER) @map("platform_role")
+  disabledAt    DateTime?    @map("disabled_at")
+  createdAt     DateTime     @default(now()) @map("created_at")
+  updatedAt     DateTime     @updatedAt @map("updated_at")
+
+  sessions      Session[]
+  accounts      Account[]
+  memberships   Membership[]
+  settings      UserSetting[]
+  notifications Notification[]
+  notificationPreferences NotificationPreference[]
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  token     String   @unique
+  expiresAt DateTime @map("expires_at")
+  ipAddress String?  @map("ip_address")
+  userAgent String?  @map("user_agent")
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model Account {
+  id                    String    @id @default(uuid(7)) @db.Uuid
+  accountId             String    @map("account_id")
+  providerId            String    @map("provider_id")
+  userId                String    @map("user_id") @db.Uuid
+  accessToken           String?   @map("access_token")
+  refreshToken          String?   @map("refresh_token")
+  idToken               String?   @map("id_token")
+  accessTokenExpiresAt  DateTime? @map("access_token_expires_at")
+  refreshTokenExpiresAt DateTime? @map("refresh_token_expires_at")
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Verification {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  identifier String
+  value      String
+  expiresAt  DateTime @map("expires_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@index([identifier])
+  @@map("verifications")
+}
+
+
+// -----------------------------------------------------------------------------
+// Tenancy
+// -----------------------------------------------------------------------------
+
+model Organization {
+  id                  String             @id @default(uuid(7)) @db.Uuid
+  name                String
+  slug                String             @unique
+  status              OrganizationStatus @default(ACTIVE)
+  logoUrl             String?            @map("logo_url")
+  createdById         String?            @map("created_by_id") @db.Uuid
+  /// Monotonic cache-busting counter for authorization (docs/AUTHORIZATION.md §7).
+  authzVersion        Int                @default(0) @map("authz_version")
+  /// MIRROR of billing.billing_accounts.entitlements_version, updated by the
+  /// `entitlements.changed` event consumer. Source of truth lives in billing-service.
+  entitlementsVersion Int                @default(0) @map("entitlements_version")
+  suspendedAt         DateTime?          @map("suspended_at")
+  suspendedReason     String?            @map("suspended_reason")
+  deletedAt           DateTime?          @map("deleted_at")
+  createdAt           DateTime           @default(now()) @map("created_at")
+  updatedAt           DateTime           @updatedAt @map("updated_at")
+
+  memberships          Membership[]
+  invitations          Invitation[]
+  roles                Role[]
+  membershipRoles      MembershipRole[]
+  permissionOverrides  MembershipPermissionOverride[]
+  auditLogs            AuditLog[]
+  settings             OrganizationSetting[]
+  notifications        Notification[]
+  moduleInstallations  ModuleInstallation[]
+  moduleConfigurations ModuleConfiguration[]
+
+  @@index([status])
+  @@map("organizations")
+}
+
+model Membership {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  userId         String           @map("user_id") @db.Uuid
+  status         MembershipStatus @default(ACTIVE)
+  joinedAt       DateTime         @default(now()) @map("joined_at")
+  invitedById    String?          @map("invited_by_id") @db.Uuid
+  suspendedAt    DateTime?        @map("suspended_at")
+  removedAt      DateTime?        @map("removed_at")
+  removedById    String?          @map("removed_by_id") @db.Uuid
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  organization Organization                   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User                           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roles        MembershipRole[]
+  overrides    MembershipPermissionOverride[]
+
+  @@unique([organizationId, userId])
+  @@index([userId, status])
+  @@index([organizationId, status])
+  @@map("memberships")
+}
+
+model Invitation {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  email          String // stored lower-cased
+  tokenHash      String           @unique @map("token_hash") // SHA-256 of the raw token; raw token never stored
+  status         InvitationStatus @default(PENDING)
+  message        String?
+  expiresAt      DateTime         @map("expires_at")
+  invitedById    String           @map("invited_by_id") @db.Uuid
+  acceptedById   String?          @map("accepted_by_id") @db.Uuid
+  acceptedAt     DateTime?        @map("accepted_at")
+  revokedById    String?          @map("revoked_by_id") @db.Uuid
+  revokedAt      DateTime?        @map("revoked_at")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  roles        InvitationRole[]
+
+  // Partial unique (raw SQL): one PENDING invitation per (organization_id, email)
+  @@index([organizationId, status])
+  @@index([email, status])
+  @@index([status, expiresAt])
+  @@map("invitations")
+}
+
+model InvitationRole {
+  invitationId String @map("invitation_id") @db.Uuid
+  roleId       String @map("role_id") @db.Uuid
+
+  invitation Invitation @relation(fields: [invitationId], references: [id], onDelete: Cascade)
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([invitationId, roleId])
+  @@index([roleId])
+  @@map("invitation_roles")
+}
+
+
+// -----------------------------------------------------------------------------
+// Authorization
+// -----------------------------------------------------------------------------
+
+/// organizationId NULL => platform-defined system role (owner/admin/billing_manager/member),
+/// shared by all organizations and immutable by tenants. Non-null => org custom role.
+model Role {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String?  @map("organization_id") @db.Uuid
+  key            String // slug, unique per organization; system keys are reserved
+  name           String
+  description    String?
+  isSystem       Boolean  @default(false) @map("is_system")
+  createdById    String?  @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization    Organization?    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  permissions     RolePermission[]
+  memberships     MembershipRole[]
+  invitationRoles InvitationRole[]
+
+  // Unique for custom roles; system-role uniqueness enforced by partial unique index (raw SQL)
+  @@unique([organizationId, key])
+  @@index([isSystem])
+  @@map("roles")
+}
+
+/// Global permission catalog. Core permissions are seeded; module permissions are
+/// upserted from module manifests when a module version is registered.
+model Permission {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  key           String   @unique // e.g. "members.read", "project-management.projects.update"
+  description   String
+  moduleId      String?  @map("module_id") @db.Uuid // NULL => core platform permission
+  /// Resource types this permission may be scoped to (besides "organization").
+  scopableResourceTypes String[] @default([]) @map("scopable_resource_types")
+  isDeprecated  Boolean  @default(false) @map("is_deprecated")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  module    Module?                        @relation(fields: [moduleId], references: [id], onDelete: Restrict)
+  roles     RolePermission[]
+  overrides MembershipPermissionOverride[]
+
+  @@index([moduleId])
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String   @map("role_id") @db.Uuid
+  permissionId String   @map("permission_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+/// Scope tuple (scopeType, scopeId): ("organization", <organizationId>) = org-wide,
+/// otherwise a resource, e.g. ("project-management.project", <projectId>).
+/// CHECK (raw SQL): scope_type <> 'organization' OR scope_id = organization_id::text
+model MembershipRole {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  membershipId   String   @map("membership_id") @db.Uuid
+  roleId         String   @map("role_id") @db.Uuid
+  scopeType      String   @default("organization") @map("scope_type")
+  scopeId        String   @map("scope_id")
+  assignedById   String?  @map("assigned_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  membership   Membership   @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  role         Role         @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([membershipId, roleId, scopeType, scopeId])
+  @@index([organizationId, roleId])
+  @@index([organizationId, scopeType, scopeId])
+  @@map("membership_roles")
+}
+
+model MembershipPermissionOverride {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  membershipId   String           @map("membership_id") @db.Uuid
+  permissionId   String           @map("permission_id") @db.Uuid
+  effect         PermissionEffect
+  scopeType      String           @default("organization") @map("scope_type")
+  scopeId        String           @map("scope_id")
+  reason         String?
+  expiresAt      DateTime?        @map("expires_at")
+  createdById    String?          @map("created_by_id") @db.Uuid
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  membership   Membership   @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  permission   Permission   @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([membershipId, permissionId, scopeType, scopeId])
+  @@index([organizationId, membershipId])
+  @@index([expiresAt])
+  @@map("membership_permission_overrides")
+}
+
+
+// -----------------------------------------------------------------------------
+// Audit logs (append-only; also receives billing audit events via the worker)
+// -----------------------------------------------------------------------------
+
+model AuditLog {
+  id                 String       @id @default(uuid(7)) @db.Uuid
+  organizationId     String?      @map("organization_id") @db.Uuid // NULL => platform-level event
+  actorType          ActorType    @map("actor_type")
+  actorUserId        String?      @map("actor_user_id") @db.Uuid
+  actorMembershipId  String?      @map("actor_membership_id") @db.Uuid
+  action             String // "<domain>.<verb>", e.g. "members.role_assigned"
+  outcome            AuditOutcome @default(SUCCESS)
+  resourceType       String?      @map("resource_type")
+  resourceId         String?      @map("resource_id")
+  metadata           Json? // { before?, after?, ...} — secrets redacted
+  ipAddress          String?      @map("ip_address")
+  userAgent          String?      @map("user_agent")
+  requestId          String?      @map("request_id")
+  createdAt          DateTime     @default(now()) @map("created_at")
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@index([organizationId, action, createdAt(sort: Desc)])
+  @@index([organizationId, resourceType, resourceId])
+  @@index([actorUserId, createdAt(sort: Desc)])
+  @@map("audit_logs")
+}
+
+
+// -----------------------------------------------------------------------------
+// Settings (billing.* platform settings live in billing.billing_settings)
+// -----------------------------------------------------------------------------
+
+/// Keys are namespaced and validated against the code-level settings registry,
+/// e.g. "general.timezone", "general.locale", "security.require_2fa".
+model OrganizationSetting {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  key            String
+  value          Json
+  updatedById    String?  @map("updated_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, key])
+  @@map("organization_settings")
+}
+
+model UserSetting {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  key       String // e.g. "ui.theme", "ui.last_organization_id", "locale"
+  value     Json
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key])
+  @@map("user_settings")
+}
+
+model PlatformSetting {
+  key         String   @id // e.g. "billing.fallback_plan_key", "billing.grace_period_days"
+  value       Json
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("platform_settings")
+}
+
+
+// -----------------------------------------------------------------------------
+// Notifications
+// -----------------------------------------------------------------------------
+
+model Notification {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  organizationId String?   @map("organization_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  type           String // e.g. "invitation.accepted", "billing.payment_failed"
+  title          String
+  body           String
+  data           Json?
+  actionUrl      String?   @map("action_url")
+  readAt         DateTime? @map("read_at")
+  archivedAt     DateTime? @map("archived_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  organization Organization?          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveries   NotificationDelivery[]
+
+  @@index([userId, readAt, createdAt(sort: Desc)])
+  @@index([userId, organizationId, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  id        String              @id @default(uuid(7)) @db.Uuid
+  userId    String              @map("user_id") @db.Uuid
+  type      String // notification type or "*" for channel default
+  channel   NotificationChannel
+  enabled   Boolean             @default(true)
+  createdAt DateTime            @default(now()) @map("created_at")
+  updatedAt DateTime            @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, type, channel])
+  @@map("notification_preferences")
+}
+
+model NotificationDelivery {
+  id             String              @id @default(uuid(7)) @db.Uuid
+  notificationId String              @map("notification_id") @db.Uuid
+  channel        NotificationChannel
+  status         DeliveryStatus      @default(PENDING)
+  attempts       Int                 @default(0)
+  lastError      String?             @map("last_error")
+  sentAt         DateTime?           @map("sent_at")
+  createdAt      DateTime            @default(now()) @map("created_at")
+  updatedAt      DateTime            @updatedAt @map("updated_at")
+
+  notification Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+
+  @@unique([notificationId, channel])
+  @@index([status, createdAt])
+  @@map("notification_deliveries")
+}
+
+
+// -----------------------------------------------------------------------------
+// Module registry & installations
+// -----------------------------------------------------------------------------
+
+model Module {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  key          String       @unique // manifest id, kebab-case, e.g. "project-management"
+  name         String
+  description  String
+  category     String?
+  isFirstParty Boolean      @default(true) @map("is_first_party")
+  status       ModuleStatus @default(ACTIVE)
+  createdAt    DateTime     @default(now()) @map("created_at")
+  updatedAt    DateTime     @updatedAt @map("updated_at")
+
+  versions      ModuleVersion[]
+  dependents    ModuleDependency[]
+  installations ModuleInstallation[]
+  permissions   Permission[]
+
+  @@map("modules")
+}
+
+model ModuleVersion {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  moduleId           String    @map("module_id") @db.Uuid
+  version            String // semver
+  manifest           Json // full validated ModuleManifest
+  manifestChecksum   String    @map("manifest_checksum") // sha256 of canonical JSON
+  minPlatformVersion String?   @map("min_platform_version")
+  isPublished        Boolean   @default(false) @map("is_published")
+  releasedAt         DateTime? @map("released_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+
+  module        Module               @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  dependencies  ModuleDependency[]
+  installations ModuleInstallation[]
+
+  @@unique([moduleId, version])
+  @@map("module_versions")
+}
+
+model ModuleDependency {
+  id                String @id @default(uuid(7)) @db.Uuid
+  moduleVersionId   String @map("module_version_id") @db.Uuid
+  dependsOnModuleId String @map("depends_on_module_id") @db.Uuid
+  versionRange      String @map("version_range") // semver range, e.g. "^1.2.0"
+
+  moduleVersion   ModuleVersion @relation(fields: [moduleVersionId], references: [id], onDelete: Cascade)
+  dependsOnModule Module        @relation(fields: [dependsOnModuleId], references: [id], onDelete: Restrict)
+
+  @@unique([moduleVersionId, dependsOnModuleId])
+  @@index([dependsOnModuleId])
+  @@map("module_dependencies")
+}
+
+model ModuleInstallation {
+  id              String                   @id @default(uuid(7)) @db.Uuid
+  organizationId  String                   @map("organization_id") @db.Uuid
+  moduleId        String                   @map("module_id") @db.Uuid
+  moduleVersionId String                   @map("module_version_id") @db.Uuid
+  status          ModuleInstallationStatus @default(INSTALLING)
+  installedById   String?                  @map("installed_by_id") @db.Uuid
+  installedAt     DateTime?                @map("installed_at")
+  activatedAt     DateTime?                @map("activated_at")
+  deactivatedAt   DateTime?                @map("deactivated_at")
+  uninstalledAt   DateTime?                @map("uninstalled_at")
+  failureReason   String?                  @map("failure_reason")
+  createdAt       DateTime                 @default(now()) @map("created_at")
+  updatedAt       DateTime                 @updatedAt @map("updated_at")
+
+  organization  Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  module        Module               @relation(fields: [moduleId], references: [id], onDelete: Restrict)
+  moduleVersion ModuleVersion        @relation(fields: [moduleVersionId], references: [id], onDelete: Restrict)
+  configuration ModuleConfiguration?
+
+  @@unique([organizationId, moduleId])
+  @@index([moduleId, status])
+  @@index([organizationId, status])
+  @@map("module_installations")
+}
+
+model ModuleConfiguration {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  installationId String   @unique @map("installation_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  values         Json // validated against manifest.configurationSchema
+  schemaVersion  String   @map("schema_version") // module version whose schema validated `values`
+  updatedById    String?  @map("updated_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  installation ModuleInstallation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("module_configurations")
+}
+
+
+// -----------------------------------------------------------------------------
+// Infrastructure: HTTP idempotency, outbox, inbox
+// -----------------------------------------------------------------------------
+
+/// HTTP Idempotency-Key storage for unsafe endpoints (checkout, payments, refunds).
+model IdempotencyKey {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  scope          String // "<userId>:<organizationId|->"
+  key            String
+  method         String
+  path           String
+  requestHash    String    @map("request_hash")
+  responseStatus Int?      @map("response_status")
+  responseBody   Json?     @map("response_body")
+  lockedUntil    DateTime? @map("locked_until")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  expiresAt      DateTime  @map("expires_at")
+
+  @@unique([scope, key])
+  @@index([expiresAt])
+  @@map("idempotency_keys")
+}
+
+/// Transactional outbox (ADR-0010/0012). Rows are written in the same transaction as the
+/// state change and relayed by the worker to BullMQ event queues.
+model OutboxEvent {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  type           String // e.g. "organization.created"
+  aggregateType  String       @map("aggregate_type")
+  aggregateId    String       @map("aggregate_id")
+  organizationId String?      @map("organization_id") @db.Uuid
+  payload        Json
+  traceparent    String? // W3C trace context of the producing request/job
+  status         OutboxStatus @default(PENDING)
+  attempts       Int          @default(0)
+  availableAt    DateTime     @default(now()) @map("available_at")
+  dispatchedAt   DateTime?    @map("dispatched_at")
+  lastError      String?      @map("last_error")
+  createdAt      DateTime     @default(now()) @map("created_at")
+
+  @@index([status, availableAt])
+  @@map("outbox_events")
+}
+
+/// Inbox: consumed event ids per consumer, for exactly-once *effects* of at-least-once delivery.
+model InboxEvent {
+  eventId     String   @map("event_id") @db.Uuid // OutboxEvent.id of the producing service
+  consumer    String // handler name, e.g. "core.entitlements-mirror"
+  eventType   String   @map("event_type")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@id([eventId, consumer])
+  @@index([processedAt])
+  @@map("inbox_events")
+}
+
+
+// -----------------------------------------------------------------------------
+// Plugin-owned models are appended below in delimited sections, one per module, with a table
+// prefix (e.g. "pm_") and NOT NULL organization_id. See docs/PLUGIN-ARCHITECTURE.md §9.
+// -----------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 # NexusCore — Multi-Tenancy
 
-Status: **Draft for review (Phase 1)** · Owner: System Architect · Related: ADR-0003, ADR-0011, [AUTHORIZATION](./AUTHORIZATION.md), [DATABASE §2.1](./DATABASE.md)
+Status: **Revision 2 — three services (2026-12-07)** · Owner: System Architect · Related: ADR-0003, ADR-0011, ADR-0012, ADR-0013, ADR-0014, [AUTHORIZATION](./AUTHORIZATION.md), [DATABASE §2.1](./DATABASE.md)
 
 ---
 
@@ -8,7 +8,8 @@ Status: **Draft for review (Phase 1)** · Owner: System Architect · Related: AD
 
 * **Tenant = Organization.** Every tenant-owned row carries NOT NULL `organization_id`.
 * **Users are global**; they join tenants through `memberships` (unique per org+user). One user ↔ many orgs.
-* **Shared database, shared schema** (pool model). Isolation is enforced by the application on every query, backed by constraints and tests; Postgres RLS is added as defence in depth in Phase 11 (ADR-0011).
+* **Shared database instance, schema per service, shared tables per tenant** (pool model): core data in Postgres schema `core`, billing data in `billing` (ADR-0013). Within each schema, tenant isolation is enforced by the owning service on every query, backed by constraints and tests; Postgres RLS is added in Phase 11 (ADR-0011).
+* **Both HTTP services enforce tenancy independently.** core-api resolves membership from its own DB; billing-service obtains it from core-api's internal `authz/resolve` endpoint (§9) and then scopes every billing query by `organization_id`.
 * **No ambient "active organization" on the server.** The org is explicit in every tenant request path (`/api/v1/orgs/:orgId/...`). The UI's "current org" is just the `o/[orgSlug]` route segment.
 
 ## 2. Tenant isolation diagram
@@ -58,13 +59,14 @@ flowchart TB
    ```
 4. Services receive `TenantContext` explicitly as the first argument for tenant operations (`membersService.list(ctx, query)`), rather than silently reading CLS — explicit is testable. CLS is used for logging, audit enrichment and the Prisma extension safety net.
 5. **Worker jobs** carry `organizationId` in the job payload and build a `SystemTenantContext { organizationId, actor: 'system' }`; there is no request to derive it from.
-6. **Webhooks** start un-tenanted; the tenant is resolved from our own records (payment → organization), never from provider-supplied metadata alone.
+6. **Webhooks** (billing-service) start un-tenanted; the tenant is resolved from our own records (payment → organization), never from provider-supplied metadata alone.
+7. **billing-service** builds its `TenantContext` from the `ResolvePrincipalResponse` returned by core-api for the path `:orgId` (membership must be non-null and ACTIVE; org not DELETED; SUSPENDED allowed only on `@AllowSuspendedOrg()` billing routes such as viewing/paying invoices).
 
 ## 4. Tenant-aware data access
 
-### 4.1 Prisma tenant extension (`@nexuscore/database`)
+### 4.1 Prisma tenant extension (`@nexuscore/db-core` and `@nexuscore/db-billing`)
 
-`createTenantClient(prisma, organizationId)` returns a Prisma client extended with a query extension for every model in `TENANT_MODELS` (generated list of models having `organizationId`):
+Each db package exports `createTenantClient(prisma, organizationId)`, which returns a Prisma client extended with a query extension for every model in `TENANT_MODELS` (generated list of models having `organizationId`):
 
 | Operation | Behaviour |
 |---|---|
@@ -100,7 +102,7 @@ abstract class TenantRepository<T> {
 | P2 Membership required | Every tenant request re-validates ACTIVE membership; removed/suspended members are rejected immediately |
 | P3 No existence oracle | Resources from another tenant are indistinguishable from non-existent (404) |
 | P4 Filter at the data layer | Tenant extension + repository contract; never rely on frontend filtering |
-| P5 Caches are tenant-keyed | Every Redis key containing tenant data starts with the orgId: `authz:v1:{orgId}:…`, `ent:v1:{orgId}:…`, `org:v1:{orgId}` |
+| P5 Caches are tenant-keyed | Every Redis key containing tenant data includes the orgId segment (`REDIS_KEYS` in contracts): `authz:v1:{orgId}:…`, `ent:v1:{orgId}:…`, `bctx:v1:{tokenHash}:{orgId}:…`, `usage:{orgId}:…` |
 | P6 Queries keys in UI | TanStack Query keys always include `orgId`; switching org clears org-scoped caches |
 | P7 Jobs carry tenant | Every tenant job payload has `organizationId`; processors use `createTenantClient` |
 | P8 Files | Object storage keys prefixed `orgs/{orgId}/…`; downloads only via short-lived signed URLs generated after authorization |
@@ -108,6 +110,9 @@ abstract class TenantRepository<T> {
 | P10 Logs | Logs include `organizationId`; no tenant data payloads in logs |
 | P11 Search/export | Exports run as tenant jobs with the same filters and permission checks as the API |
 | P12 Modules | Module tables carry `organization_id`; module code gets a tenant-scoped client from the SDK, never raw Prisma |
+| P13 Service boundary | A service never reads another service's schema (DB roles enforce it). Cross-service data is fetched through internal APIs that take the `organizationId` explicitly and return only that tenant's data |
+| P14 Events carry tenant | Integration events carry `organizationId`; consumers create tenant clients from it and never derive tenant from payload fields supplied by end users |
+| P15 Webhooks | billing resolves the tenant from its own `payments` row, never from provider metadata |
 
 ## 6. Cross-tenant access prevention — verification
 
@@ -119,6 +124,7 @@ Mandatory test suites (owned by QA, executed in CI, release blockers):
 4. **Body smuggling**: `organizationId` in body/query on tenant routes is rejected or ignored.
 5. **Job isolation**: a processor given org A never reads org B rows.
 6. **Lint gate**: no `PrismaService` injection outside allowed paths.
+7. **Service isolation**: billing routes with org B id for a member of org A → 403/404 (principal from core says not a member); `nexus_core` role cannot `SELECT` from `billing.*` and vice versa (CI DB test); internal endpoints reject calls without a valid service token.
 
 ## 7. Organization lifecycle
 
@@ -136,3 +142,27 @@ Subscription status (BILLING.md) is orthogonal: it changes **entitlements**, not
 * `createTenantClient` runs each operation inside a transaction that first executes `SELECT set_config('app.org_id', $1, true)`.
 * Platform/system jobs use a separate DB role with `BYPASSRLS`, restricted to the worker.
 * Gate: enabling RLS must not change any API test outcome.
+
+## 9. Tenant isolation across services
+
+```mermaid
+flowchart TB
+  REQ["/api/v1/orgs/{orgId}/billing/invoices"] --> BS[billing-service PrincipalGuard]
+  BS --> VK["Redis MGET authz:ver:{orgId}, user:ver:{uid}, sess:revoked:{hash}"]
+  VK --> C{"cached principal<br/>bctx:v1:{hash}:{orgId}:{ver}:{uver}?"}
+  C -- miss --> CORE["core-api /internal/v1/authz/resolve<br/>(Service JWT)"]
+  CORE --> M{"session valid · org exists ·<br/>membership ACTIVE?"}
+  M -- no --> E["401 / 404 / 403"]
+  M -- yes --> SET[cache principal 60 s]
+  C -- hit --> P
+  SET --> P{"billing.read in compiled set<br/>(deny precedence)"}
+  P -- no --> E2[403 PERMISSION_DENIED]
+  P -- yes --> TC["TenantContext { organizationId: orgId }"]
+  TC --> TP["billing tenant client<br/>WHERE organization_id = orgId<br/>(schema billing, role nexus_billing)"]
+  CORE -.->|"core role nexus_core<br/>schema core only"| PGc[(core)]
+  TP --> PGb[(billing)]
+```
+
+* The cache key includes the current `authz_version` and user version read from Redis on every request; core-api writes those keys right after committing any change, so membership removal, role changes, user disable and session revocation take effect on the next billing request.
+* If core-api is unreachable and no valid cached principal exists → 503 `DEPENDENCY_UNAVAILABLE` (fail closed).
+* The worker processes events for org X with a tenant client for X created from the event's `organizationId`.

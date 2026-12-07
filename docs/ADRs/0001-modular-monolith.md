@@ -1,6 +1,6 @@
 # ADR-0001: Modular monolith
 
-- Status: Proposed (Phase 1) · Date: 2026-12-05 · Deciders: System Architect, Orchestrator
+- Status: **Superseded by [ADR-0012](./0012-three-service-architecture.md)** (2026-12-07, user decision) · Original date: 2026-12-05 · Deciders: System Architect, Orchestrator
 
 ## Context
 NexusCore needs strong domain boundaries (identity, tenancy, authorization, billing, modules) but is built by a small agent team, needs transactional consistency across domains (e.g. payment success → invoice paid → subscription active → entitlements) and must avoid unnecessary microservices.

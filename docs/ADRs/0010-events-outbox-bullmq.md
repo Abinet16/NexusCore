@@ -1,6 +1,6 @@
 # ADR-0010: Domain events, transactional outbox, BullMQ
 
-- Status: Proposed (Phase 1) · Date: 2026-12-05
+- Status: Accepted · Date: 2026-12-05 · Extended by [ADR-0015](./0015-cross-service-consistency.md) (per-service outboxes, inbox, cross-service events)
 
 ## Decision
 - Synchronous in-process events (EventEmitter2) for same-transaction reactions.

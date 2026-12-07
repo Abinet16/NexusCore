@@ -1,6 +1,6 @@
 # ADR-0006: Provider-independent payments; app-managed subscriptions
 
-- Status: Proposed (Phase 1) · Date: 2026-12-05
+- Status: Accepted (user approval 2026-12-07) · Date: 2026-12-05
 
 ## Context
 Stripe supports native recurring billing; Chapa and ArifPay are primarily one-off hosted checkouts (ETB). Using Stripe Billing for some orgs and a home-grown scheduler for others would create two subscription models.

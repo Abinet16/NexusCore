@@ -32,10 +32,16 @@ export interface FeatureEntitlement {
 }
 
 export interface EntitlementSnapshot {
+  organizationId: string;
+  /** billing.billing_accounts.entitlements_version this snapshot was computed at. */
+  version: number;
+  computedAt: string;
   planKey: string;
   /** Where the base entitlements came from. */
   source: 'subscription' | 'fallback_plan';
   /** True while subscription is suspended: mutating feature routes are blocked. */
   readOnly: boolean;
   features: Record<string, FeatureEntitlement>;
+  /** Current period start per metered feature (ISO), used as Redis usage counter period key. */
+  meterPeriods: Record<string, string>;
 }

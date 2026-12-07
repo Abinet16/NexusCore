@@ -1,6 +1,6 @@
 /**
  * Provider-independent payment interface (ADR-0006). See docs/BILLING.md §4.
- * Implementations live only in apps/api PaymentsModule adapters.
+ * Implementations live only in billing-service PaymentsModule adapters (apps/billing-service).
  */
 import type { CurrencyCode, Money } from './money.js';
 

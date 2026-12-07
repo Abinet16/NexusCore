@@ -1,13 +1,13 @@
 # NexusCore — Development Progress
 
-Last updated: 2026-12-05 · Maintained by: Master Orchestrator
+Last updated: 2026-12-07 · Maintained by: Master Orchestrator
 
 ## Phase status
 
 | # | Phase | Status | Notes |
 |---|---|---|---|
-| 1 | Product requirements & architecture | **Complete — pending user approval** | All Phase 1 deliverables written (see below) |
-| 2 | Monorepo & infrastructure foundation | Not started (blocked on Phase 1 approval) | Week 1 plan in DEVELOPMENT-ROADMAP §4 |
+| 1 | Product requirements & architecture | **Complete — Revision 2 (three services) awaiting orchestrator review** | User reviewed revision 1 on 2026-12-07 and requested ≤ 3 backend services + Prisma 6; revision 2 applies this |
+| 2 | Monorepo & infrastructure foundation | Not started | Week 1 plan: DEVELOPMENT-ROADMAP §4 |
 | 3 | Authentication & multi-tenancy | Not started | |
 | 4 | Membership & authorization | Not started | |
 | 5 | Subscription & entitlement engine | Not started | |
@@ -23,46 +23,48 @@ Last updated: 2026-12-05 · Maintained by: Master Orchestrator
 
 | Deliverable | Path |
 |---|---|
-| Product requirements, MVP scope, risks, open questions | `docs/PRD.md` |
-| System architecture, monorepo, NestJS & Next.js structure | `docs/ARCHITECTURE.md` |
-| Database design | `docs/DATABASE.md` |
-| ERD (Mermaid) | `docs/ERD.md` |
-| Authoritative Prisma schema | `packages/database/prisma/schema.prisma` |
-| API contracts | `docs/API-CONTRACTS.md` |
+| Requirements, MVP scope, risks, **decisions** | `docs/PRD.md` |
+| Architecture (3 services, monorepo, NestJS & Next.js structure, inter-service comms, sagas, failure modes, Compose topology) | `docs/ARCHITECTURE.md` |
+| Database design (schemas `core` / `billing`) | `docs/DATABASE.md` |
+| ERDs (Mermaid) | `docs/ERD.md` |
+| Prisma 6 schema — core | `packages/db-core/prisma/schema.prisma` |
+| Prisma 6 schema — billing | `packages/db-billing/prisma/schema.prisma` |
+| API contracts (public + internal) | `docs/API-CONTRACTS.md` |
 | Multi-tenancy | `docs/MULTI-TENANCY.md` |
 | Authentication & authorization | `docs/AUTHORIZATION.md` |
-| Billing, subscriptions, payments, entitlements | `docs/BILLING.md` |
+| Billing | `docs/BILLING.md` |
 | Plugin architecture | `docs/PLUGIN-ARCHITECTURE.md` |
 | Security | `docs/SECURITY.md` |
-| Roadmap, backlog, ownership, milestones, Week 1 plan | `docs/DEVELOPMENT-ROADMAP.md` |
-| ADRs 0001–0011 | `docs/ADRs/` |
-| Shared TypeScript contracts (types/constants) | `packages/contracts/src/` |
+| Roadmap, backlog, ownership, milestones, Week 1 | `docs/DEVELOPMENT-ROADMAP.md` |
+| ADRs 0001–0015 (0001 superseded by 0012) | `docs/ADRs/` |
+| Shared contracts (types/constants, incl. internal APIs, events, Redis keys) | `packages/contracts/src/` |
 
-Diagrams: system context, module layers, request lifecycle (ARCHITECTURE); tenant isolation (MULTI-TENANCY); permission resolution (AUTHORIZATION); subscription lifecycle, billing domain, checkout sequence (BILLING); installation lifecycle, install workflow (PLUGIN-ARCHITECTURE); trust boundaries (SECURITY); ERDs (ERD).
+## Decisions recorded (user, 2026-12-07)
 
-## Verification actually performed (Phase 1)
+* **≤ 3 backend services**: core-api, billing-service, worker (ADR-0012); one Postgres instance with schemas `core` and `billing`, separate Prisma projects and DB roles, no cross-service FKs (ADR-0013); internal REST with Ed25519 service tokens, mTLS-ready (ADR-0014); outbox/inbox events and choreographed sagas (ADR-0015).
+* **Prisma 6.**
+* Defaults adopted: Stripe USD; Chapa & ArifPay ETB; platform tax 0 % (configurable); grace 7 days / suspension 30 days; audit retention 400 days; SMTP email; no admin impersonation; API keys post-MVP; org deletion blocked with unpaid invoices; container + Docker Compose hosting. (PRD §7)
+
+## Verification actually performed
 
 | Check | Tool | Result |
 |---|---|---|
-| Prisma schema validity | Cached Prisma CLI **7.8.0** on a scratch copy with the datasource `url` line removed (Prisma 7 moves it to `prisma.config.ts`). `npx prisma@6` could not be downloaded (npm network timeouts) | **Valid** (re-run after adding `Invoice.metadata`) |
-| Contracts typecheck | Cached TypeScript **7.0.2** `tsc --noEmit -p packages/contracts/tsconfig.json` (strict, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`) | **Pass** (exit 0) |
-| Migrations | — | Not run (Phase 2) |
-| Tests | — | None exist yet |
+| `packages/db-core/prisma/schema.prisma` validity | Cached Prisma CLI **7.8.0** (no network; `npx prisma@6` unavailable) on a scratch copy with the datasource `url` line removed (Prisma 7 requires URLs in `prisma.config.ts`) | **Valid** |
+| `packages/db-billing/prisma/schema.prisma` validity | same method | **Valid** |
+| Contracts typecheck (incl. new internal/events files) | Cached TypeScript **7.0.2**, `tsc --noEmit -p packages/contracts/tsconfig.json` (strict) | **Pass** (exit 0) |
+| Validation with Prisma 6 itself | — | **Not run** (npm registry unreachable); first Phase 2 task re-validates with the pinned Prisma 6 |
+| Migrations / tests | — | Not applicable yet |
 
 ## Database changes
-- Initial authoritative schema created (not migrated). `Invoice.metadata Json?` added during batch 2 review (accepted).
 
-## Open questions requiring user decision
-See PRD §7 (Q1–Q10). Highest priority before Phase 2:
-1. **Prisma major version**: Prisma 6 (current schema syntax) vs Prisma 7 (`prisma.config.ts`, datasource URL moved out of schema). Architect recommends Prisma 6.x for Week 1 stability with a planned upgrade, unless the user prefers starting on 7.
-2. Supported currencies per provider (default: Stripe USD; Chapa/ArifPay ETB).
-3. Tax regime (default: single platform rate, 0%).
-4. Grace/suspension periods (default 7 / 30 days).
-5. Hosting target (default: containers + Compose reference).
+* Revision 2: single `packages/database` schema **removed** and split into `db-core` (28 models) and `db-billing` (22 models). New: `billing_accounts` (replaces `billing_profiles`; holds authoritative `entitlements_version`, org mirrors, `trial_used_at`), `billing_settings`, `inbox_events` (both), `outbox_events.traceparent` (both); `features.module_id` → `features.module_key`; `core.organizations.entitlements_version` is now a mirror. No migrations exist yet.
+
+## Open items for the orchestrator/user
+
+1. Confirm revision 2 (three-service split as specified; no deviations from the requested split were needed).
+2. Re-validate both schemas with Prisma 6 when the registry is reachable (Week 1, Day 2).
 
 ## Blockers
-- Phase 2 blocked on user approval of Phase 1 architecture.
-- npm registry access was unreliable in the agent environment (affects Week 1 installs).
 
-## Technical debt / deferred
-- Postgres RLS (Phase 11), Prisma multi-file schema for modules, third-party out-of-process modules, ABAC conditions — all documented as Post-MVP/hardening.
+* Phase 2 waits for approval of revision 2.
+* npm registry access unreliable in the agent environment.

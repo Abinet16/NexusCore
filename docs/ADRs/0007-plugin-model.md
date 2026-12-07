@@ -1,6 +1,6 @@
 # ADR-0007: First-party, in-process, manifest-driven modules
 
-- Status: Proposed (Phase 1) · Date: 2026-12-05
+- Status: Accepted (user approval 2026-12-07) · Date: 2026-12-05
 
 ## Context
 NexusCore must support independent business modules without compromising the core. Arbitrary third-party JavaScript must not run inside the API.

@@ -1,6 +1,6 @@
 # ADR-0011: Application-level tenant isolation now, Postgres RLS as hardening
 
-- Status: Proposed (Phase 1) · Date: 2026-12-05
+- Status: Accepted (user approval 2026-12-07) · Date: 2026-12-05
 
 ## Context
 Shared-schema multi-tenancy needs reliable isolation. Postgres RLS gives database-enforced isolation but complicates Prisma usage (per-transaction `set_config`, pooled connections, system jobs needing bypass).

@@ -1,6 +1,6 @@
 # ADR-0008: PostgreSQL + Prisma, UUIDv7 keys, BigInt minor-unit money
 
-- Status: Proposed (Phase 1) · Date: 2026-12-05
+- Status: Accepted · Date: 2026-12-05 · Schema/Prisma-project split per service: [ADR-0013](./0013-database-schema-per-service.md); Prisma **6** confirmed by user (2026-12-07)
 
 ## Decision
 - PostgreSQL 16 as the single system of record; Prisma ORM and migrations; constraints Prisma cannot express added as raw SQL in migrations (DATABASE §9).

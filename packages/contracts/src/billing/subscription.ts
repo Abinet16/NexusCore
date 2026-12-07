@@ -53,6 +53,7 @@ export const SUBSCRIPTION_TRANSITION_REASONS = [
   'cancelled_immediately',
   'period_end_with_cancel_at_period_end',
   'admin_manual_transition',
+  'organization_deleted',
 ] as const;
 
 export type SubscriptionTransitionReason = (typeof SUBSCRIPTION_TRANSITION_REASONS)[number];
@@ -77,6 +78,8 @@ export const BILLING_SETTING_DEFAULTS = {
   'billing.suspension_days': 30,
   'billing.payment_terms_days': 0,
   'billing.fallback_plan_key': 'free',
+  /** Plan started for a new organization by the provisioning saga. */
+  'billing.default_plan_key': 'free',
   'billing.tax_rate_bps': 0,
   'billing.trial_reminder_days': 3,
 } as const;

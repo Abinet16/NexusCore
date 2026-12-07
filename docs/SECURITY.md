@@ -1,6 +1,6 @@
 # NexusCore — Security Architecture
 
-Status: **Draft for review (Phase 1)** · Owner: System Architect · Verifier: QA, Security & DevOps Engineer
+Status: **Revision 2 — three services (2026-12-07)** · Owner: System Architect · Verifier: QA, Security & DevOps Engineer
 
 Baseline: OWASP ASVS 4.0 Level 2, OWASP API Security Top 10 (2023). Related: [MULTI-TENANCY](./MULTI-TENANCY.md), [AUTHORIZATION](./AUTHORIZATION.md), [BILLING §9](./BILLING.md), [PLUGIN-ARCHITECTURE §10](./PLUGIN-ARCHITECTURE.md).
 
@@ -21,20 +21,23 @@ Baseline: OWASP ASVS 4.0 Level 2, OWASP API Security Top 10 (2023). Related: [MU
 
 ```mermaid
 flowchart LR
-  U[Browser - untrusted] -->|TB1 HTTPS| WEB[Next.js]
-  WEB -->|TB2 same-origin rewrite| API[NestJS API]
-  PROV[Payment providers - semi-trusted] -->|TB3 webhooks| API
-  API -->|TB4| DB[(Postgres)]
-  API --> RD[(Redis)]
-  WRK[Worker] --> DB
+  U[Browser - untrusted] -->|TB1 HTTPS| WEB[web Next.js]
+  WEB -->|TB2 same-origin rewrite| CORE[core-api]
+  WEB -->|TB2| BILL[billing-service]
+  PROV[Payment providers - semi-trusted] -->|TB3 webhooks| BILL
+  BILL <-->|TB6 internal REST<br/>Service JWT, mTLS-ready| CORE
+  CORE -->|TB4 role nexus_core| DBc[(schema core)]
+  BILL -->|TB4 role nexus_billing| DBb[(schema billing)]
+  CORE & BILL & WRK --> RD[(Redis)]
+  WRK[worker] --> DBc & DBb
   WRK -->|TB5 outbound| PROV
   ADM[Platform admin - privileged] -->|TB1| WEB
-  MOD[First-party module code - trusted, in-process] -.-> API
+  MOD[First-party module code - trusted, in-process in core-api] -.-> CORE
 ```
 
 | Threat | Example | Primary controls |
 |---|---|---|
-| **S**poofing | Session theft, forged webhook, invitation token guessing | HttpOnly/Secure/SameSite cookies, Better Auth sessions with DB revocation, webhook signatures + server-side verify, 256-bit hashed single-use invitation tokens |
+| **S**poofing | Session theft, forged webhook, invitation token guessing, forged internal service call | HttpOnly/Secure/SameSite cookies, Better Auth sessions with DB revocation, webhook signatures + server-side verify, 256-bit hashed single-use invitation tokens, Ed25519 service tokens on private ports |
 | **T**ampering | Client sends `organizationId`, price, permission claims; webhook replay | Org from path + membership check, prices only from DB, permissions computed server-side, webhook dedupe by `(provider, event id)`, conditional state updates |
 | **R**epudiation | Admin denies changing roles/refunding | Append-only `audit_logs` (DB trigger), `request_id`, actor type, before/after |
 | **I**nformation disclosure | Cross-tenant read, verbose errors, secrets in logs | Tenant extension + repository contract, 404 for foreign ids, error filter hides internals, pino redaction, signed short-lived file URLs |
@@ -96,6 +99,14 @@ First-party only, compiled in; manifest validation; permission namespace enforce
 * CI secrets scoped to environments; production deploy requires approval.
 * DB roles: app role without DDL rights in prod; migration role separate; audit purge role separate.
 
+### 3.10a Service-to-service security (ADR-0014)
+* Internal APIs only on private ports and the `internal` network; ingress and Next.js never route `/internal/*` (tested).
+* Every internal call: `Authorization: Service <JWT>` (Ed25519, ≤ 60 s, `aud` checked, `jti` replay cache, scope matrix `INTERNAL_SCOPE_MATRIX`). mTLS enabled by config in staging/prod; token check always on.
+* billing-service never trusts identity headers; it re-resolves the principal from the session cookie via core-api (cache keyed by Redis version keys so revocation is immediate).
+* Least privilege data access: DB role per service (`nexus_core` → schema `core`, `nexus_billing` → schema `billing`), migrator roles separate; CI test proves cross-schema `SELECT` fails.
+* Secrets segregation: provider keys and webhook secrets only in billing-service and worker; `BETTER_AUTH_SECRET` only in core-api; each service has its own Ed25519 private key; trusted public keys per caller with `kid` rotation.
+* Internal endpoints are read-mostly/idempotent and return only data for the explicit `organizationId`; they are rate-limited per caller and logged with caller identity.
+
 ### 3.11 Logging, monitoring, incident response
 * Security-relevant metrics/alerts: auth failure spikes, `authz_decisions_total{decision="deny"}` spikes per org, webhook signature failures, amount mismatches, admin actions outside business hours (Phase 11).
 * Incident runbook and postmortem template (Phase 12).
@@ -104,15 +115,16 @@ First-party only, compiled in; manifest validation; permission namespace enforce
 
 | # | QA critical test | Controls under test | Test design (minimum) |
 |---|---|---|---|
-| 1 | Cross-tenant data access | Path org + membership guard, tenant Prisma extension, 404 policy | Route matrix: user A × every tenant route with org B id → 403/404; A's org with B's resource ids → 404; repository two-org tests |
+| 1 | Cross-tenant data access | Path org + membership guard (core) / principal resolution (billing), tenant Prisma extensions, 404 policy, per-service DB roles | Route matrix over **both** services: user A × every tenant route with org B id → 403/404; A's org with B's resource ids → 404; repository two-org tests; cross-schema SELECT denied |
 | 2 | Unauthorized organization switching | `TenantContextGuard` membership check; no server-side "active org" | Non-member uses another org's id/slug; tampered `ui.last_organization_id` setting; `/context` for foreign org → 403/404 |
 | 3 | Privilege escalation | Grant ceiling, owner-only rules, self-modification ban, system roles immutable | Admin without `billing.manage` creates role with it → 422; member assigns self role → 403/422; non-owner assigns owner → 422; edit system role → 409 |
 | 4 | Direct API access without permission | Default deny, `@RequirePermissions` boot check, PermissionsGuard | For every route, member lacking the permission → 403 `PERMISSION_DENIED`; DENY override beats role grant; boot fails on undecorated tenant route (unit) |
-| 5 | Removed member retaining access | Membership re-validation per request, `authz_version` bump | Remove member mid-session → next request 403; suspended member → 403; cached permission set not reused (version changed) |
+| 5 | Removed member retaining access | Membership re-validation per request, `authz_version` bump | Remove member mid-session → next core **and billing** request 403 (billing principal cache bypassed via `authz:ver`); suspended member → 403; sign-out → billing 401 (`sess:revoked`); cached permission set not reused |
 | 6 | Expired invitation reuse | Hashed single-use tokens, expiry, email binding, resend rotation | Accept after expiry → 410; accept twice → 410; old token after resend → 410; different verified email → 403 |
 | 7 | Duplicate payment webhooks | Unique `(provider, provider_event_id)`, conditional updates, BullMQ jobId | Same webhook ×2 sequential and concurrent → one payment success, one invoice payment, one subscription transition, one audit entry |
 | 8 | Subscription bypass | Backend entitlement checks, limits under advisory lock, prices from DB, redirect params ignored | Exceed `limit.members` via concurrent invites → only allowed count succeeds; call feature route without entitlement → 403; spoof success redirect → no state change; tamper `planPriceId` amount impossible |
 | 9 | Unauthorized module installation | `modules.install` permission, entitlement + dependency checks, platform-disabled modules | Member without permission → 403; plan lacking `module.<id>` → 403 `ENTITLEMENT_REQUIRED`; missing dependency → 422; module routes when INACTIVE → 403 `MODULE_NOT_ACTIVE` |
 | 10 | Sensitive information exposure | Error filter, log redaction, DTO allow-listing, token hashing | Responses never include `token_hash`, password hashes, provider secrets, stack traces; 500s generic; log snapshot test with redaction; invitation list omits tokens |
+| 11 | Internal API abuse (service boundary) | Service tokens, scopes, private ports | Call `/internal/*` via public ingress → 404; no/expired/wrong-`aud`/replayed token → 401 `SERVICE_UNAUTHORIZED`; out-of-scope caller → 401 |
 
-Each row must have automated tests in CI before Phase 11 sign-off; a failing row blocks release (QA release gate).
+Each row (1–11) must have automated tests in CI before Phase 11 sign-off; a failing row blocks release (QA release gate).

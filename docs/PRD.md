@@ -1,6 +1,6 @@
 # NexusCore — Product Requirements Document (PRD)
 
-Status: **Draft for review (Phase 1)** · Owner: System Architect · Approver: Master Orchestrator
+Status: **Approved with changes (user, 2026-12-07) — Revision 2** · Owner: System Architect · Approver: Master Orchestrator
 
 Related: [ARCHITECTURE](./ARCHITECTURE.md) · [DATABASE](./DATABASE.md) · [DEVELOPMENT-ROADMAP](./DEVELOPMENT-ROADMAP.md)
 
@@ -165,6 +165,7 @@ Public pages (landing, pricing, login, register, password recovery, invitation a
 6. **Stripe is the only provider with saved payment methods / off-session renewal**; Chapa and ArifPay renewals send a payment link (hosted checkout per invoice).
 7. **Org context in URL path** (`/api/v1/orgs/:orgId/...`). See ADR-0003.
 8. **Application-level tenant isolation** (Prisma extension + repository contract + tests); Postgres RLS is Phase 11 hardening. See ADR-0011.
+9. **Three backend services** (user decision): `core-api`, `billing-service`, `worker` — never more than three (ADR-0012), one Postgres instance with per-service schemas and Prisma 6 projects (ADR-0013).
 
 **Out (Post-MVP):** OAuth, 2FA, SSO/SCIM, ABAC conditions, coupons, metered overage billing, seats pricing, tax engine, push notifications, third-party/sandboxed modules, module version migrations, custom domains, public API keys / personal access tokens.
 
@@ -179,23 +180,28 @@ Public pages (landing, pricing, login, register, password recovery, invitation a
 | R5 | Chapa/ArifPay lack native recurring billing and robust webhook signing | Missed renewals, spoofed callbacks | App-managed renewals; always verify via provider API before applying a payment |
 | R6 | Permission cache staleness after role/membership change | Removed user keeps access | `organizations.authz_version` bump in the same transaction as the change; cache key includes version; membership status checked on every request |
 | R7 | Entitlement limit races (two concurrent invites exceed `limit.members`) | Plan bypass | Limit checks inside a transaction holding a per-org advisory lock |
-| R8 | In-process modules can access everything in the API process | Module bug compromises core | Only first-party reviewed modules; modules consume core only through `@nexuscore/plugin-sdk` services; module data access via tenant-scoped client; lint boundaries |
+| R8 | In-process modules can access everything in the core-api process | Module bug compromises core | Only first-party reviewed modules; modules consume core only through `@nexuscore/plugin-sdk` services; module data access via tenant-scoped client; lint boundaries |
 | R9 | Single Prisma schema shared by core and modules | Schema ownership conflicts | Delimited per-module sections with table prefixes; Architect owns merges; consider Prisma multi-file schema later |
 | R10 | Money precision / BigInt JSON serialization | Rounding bugs, serializer crashes | BigInt in DB, `number` in API guarded by `Number.isSafeInteger`, single serializer in contracts |
 | R11 | Platform admins accessing tenant data | Privacy/compliance issue | Admin APIs are separate (`/api/v1/admin/*`), read-only views of tenant metadata, every admin action audited; no implicit tenant membership |
 | R12 | Scope creep from 22 backend modules + full UI | Schedule slip | Strict phase gates; MVP simplifications above |
+| R13 | Distributed-system failure modes between core-api and billing-service | Stale entitlements, stuck provisioning, outage coupling | Version keys in Redis, outbox/inbox, choreographed sagas with repair jobs, fail-closed rules, circuit breakers (ARCHITECTURE §6.5, §7) |
+| R14 | Internal API exposure | Bypass of tenant/authz checks | Private ports, Ed25519 service tokens, scope matrix, mTLS-ready (ADR-0014) |
+| R15 | Two migration histories drift | Deploy failures | Per-schema CI migration + drift checks; no cross-schema FKs (ADR-0013) |
 
-## 7. Missing requirements / open questions (need product decisions)
+## 7. Decisions on previously open questions (user, 2026-12-07)
 
-| # | Question | Architect default (used until decided) |
+| # | Question | **Decision** |
 |---|---|---|
-| Q1 | Target tax regimes (Ethiopia VAT 15%? EU VAT?) | Single platform tax rate in `platform_settings.billing.tax_rate_bps`, default 0 |
-| Q2 | Supported currencies per provider | Stripe: USD (+ any Stripe-supported); Chapa & ArifPay: ETB only |
-| Q3 | Grace/suspension durations | `past_due` → `suspended` after 7 days; `suspended` → `expired` after 30 days (platform settings) |
-| Q4 | Data retention (audit logs, deleted orgs) | Audit 400 days (plan-limited view window), deleted orgs purged after 30 days |
-| Q5 | Email provider | SMTP abstraction (`Mailer` port); Resend/SES adapters later; Mailpit in dev |
-| Q6 | Is org deletion allowed with unpaid invoices? | No — must settle or have admin write off (mark UNCOLLECTIBLE) |
-| Q7 | Hosting target (k8s vs. Docker Compose/VM) | Container images + Compose reference; k8s manifests Post-MVP |
-| Q8 | Do platform admins need "impersonate member" for support? | Not in MVP |
-| Q9 | Invoice legal requirements (e.g. Ethiopian e-invoicing) | Generic invoice with configurable seller details in platform settings |
-| Q10 | Public developer API / API keys for orgs | Post-MVP; `meter.api_requests` counts authenticated API calls already |
+| Q1 | Tax regime | Single platform tax rate `billing.tax_rate_bps`, **default 0 %**, configurable by platform admin; per-org `tax_exempt` |
+| Q2 | Currencies per provider | **Stripe: USD; Chapa: ETB; ArifPay: ETB** |
+| Q3 | Grace/suspension | **7 days** past_due → suspended; **30 days** suspended → expired |
+| Q4 | Retention | Audit logs **400 days**; deleted orgs purged after 30 days |
+| Q5 | Email provider | **SMTP** abstraction (Mailpit in dev); provider adapters later |
+| Q6 | Org deletion with unpaid invoices | **Blocked** (billing deletion-eligibility check) |
+| Q7 | Hosting | **Container images + Docker Compose** reference deployment |
+| Q8 | Platform admin impersonation | **Not supported** |
+| Q9 | Invoice legal requirements | Generic invoice with configurable seller details (`billing.seller_details`) |
+| Q10 | Public API keys | **Post-MVP** |
+| Q11 | Architecture | **Max 3 backend services**: core-api, billing-service, worker (ADR-0012) |
+| Q12 | Prisma version | **Prisma 6** |
