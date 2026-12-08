@@ -1,124 +1,67 @@
 /**
- * Data access of the org-provisioning saga step (ADR-0015, BILLING §10). Tenant tables go through the
- * tenant-scoped client of the event's organization; the plan catalog and billing settings are global.
+ * Data access of billing-account provisioning (ADR-0015, BILLING §11): the org-provisioning saga step,
+ * the `ensure` internal API and the provisioning-scan repair job. Tenant tables go through the tenant-scoped
+ * client of the organization; the plan catalog is global.
  */
-import { BILLING_SETTING_DEFAULTS } from '@nexuscore/contracts';
-import type { BillingInterval, SubscriptionStatus } from '@nexuscore/db-billing';
+import { Inject, Injectable } from '@nestjs/common';
 
 import { createTenantClient } from '../../../database/tenant-client.js';
 import type { BillingDbTransaction } from '../../../domain/billing-event-handler.js';
+import { BILLING_DB, type BillingDbClient } from '../../../domain/tokens.js';
+import {
+  type PriceWithPlan,
+  priceWithPlanSelect,
+} from '../../subscriptions/infrastructure/subscriptions.repository.js';
 
-export const LIVE_STATUSES: SubscriptionStatus[] = ['TRIALING', 'ACTIVE', 'PAST_DUE', 'SUSPENDED'];
+const accountSelect = { id: true, entitlementsVersion: true, trialUsedAt: true, closedAt: true } as const;
 
-export interface DefaultPlan {
+export interface AccountRow {
   id: string;
-  key: string;
-  trialDays: number;
-  price: { id: string; currency: string; interval: BillingInterval; intervalCount: number };
-  enabledFeatureKeys: string[];
+  entitlementsVersion: number;
+  trialUsedAt: Date | null;
+  closedAt: Date | null;
 }
 
+@Injectable()
 export class ProvisioningRepository {
-  constructor(
-    private readonly tx: BillingDbTransaction,
-    private readonly organizationId: string,
-  ) {}
+  constructor(@Inject(BILLING_DB) private readonly db: BillingDbClient) {}
 
-  private get tenant() {
-    return createTenantClient(this.tx, this.organizationId);
-  }
-
-  async findAccount() {
-    return this.tenant.billingAccount.findUnique({
-      where: { organizationId: this.organizationId },
-      select: { id: true, entitlementsVersion: true, trialUsedAt: true },
+  findAccount(tx: BillingDbTransaction, organizationId: string): Promise<AccountRow | null> {
+    return createTenantClient(tx, organizationId).billingAccount.findUnique({
+      where: { organizationId },
+      select: accountSelect,
     });
   }
 
-  async createAccount(organizationName: string) {
-    return this.tenant.billingAccount.create({
-      data: { organizationId: this.organizationId, organizationName },
-      select: { id: true, entitlementsVersion: true, trialUsedAt: true },
+  createAccount(tx: BillingDbTransaction, organizationId: string, organizationName: string): Promise<AccountRow> {
+    return createTenantClient(tx, organizationId).billingAccount.create({
+      data: { organizationId, organizationName },
+      select: accountSelect,
     });
   }
 
-  async hasLiveSubscription(): Promise<boolean> {
-    return (await this.tenant.subscription.count({ where: { status: { in: LIVE_STATUSES } } })) > 0;
+  /** Active monthly price of an active plan, preferring `currency` (BILLING §1.6: USD default). */
+  async monthlyPrice(tx: BillingDbTransaction, planKey: string, currency: string): Promise<PriceWithPlan | null> {
+    const prices = await tx.planPrice.findMany({
+      where: { isActive: true, interval: 'MONTH', intervalCount: 1, plan: { key: planKey, isActive: true } },
+      select: priceWithPlanSelect,
+      orderBy: { createdAt: 'asc' },
+    });
+    return prices.find((p) => p.currency === currency) ?? prices[0] ?? null;
   }
 
-  /** `billing.default_plan_key` (billing_settings, default `free`) with its active monthly price. */
-  async findDefaultPlan(preferredCurrency: string): Promise<DefaultPlan | null> {
-    const setting = await this.tx.billingSetting.findUnique({ where: { key: 'billing.default_plan_key' } });
-    const planKey =
-      typeof setting?.value === 'string' ? setting.value : BILLING_SETTING_DEFAULTS['billing.default_plan_key'];
-    const plan = await this.tx.plan.findFirst({
-      where: { key: planKey, isActive: true },
-      select: {
-        id: true,
-        key: true,
-        trialDays: true,
-        prices: {
-          where: { isActive: true, interval: 'MONTH', intervalCount: 1 },
-          select: { id: true, currency: true, interval: true, intervalCount: true },
-        },
-        entitlements: { where: { enabled: true }, select: { feature: { select: { key: true } } } },
-      },
+  /** Mirror of the organization name (organization.updated consumer, ensure). */
+  async renameAccount(tx: BillingDbTransaction, organizationId: string, organizationName: string) {
+    await createTenantClient(tx, organizationId).billingAccount.update({
+      where: { organizationId },
+      data: { organizationName },
     });
-    if (!plan) return null;
-    const price = plan.prices.find((p) => p.currency === preferredCurrency) ?? plan.prices[0];
-    if (!price) return null;
-    return {
-      id: plan.id,
-      key: plan.key,
-      trialDays: plan.trialDays,
-      price,
-      enabledFeatureKeys: plan.entitlements.map((e) => e.feature.key).sort(),
-    };
   }
 
-  async startSubscription(input: {
-    plan: DefaultPlan;
-    status: 'TRIALING' | 'ACTIVE';
-    reason: 'trial_started' | 'free_plan_selected';
-    now: Date;
-    periodEnd: Date;
-    trialEndsAt: Date | null;
-  }) {
-    const db = this.tenant;
-    const subscription = await db.subscription.create({
-      data: {
-        organizationId: this.organizationId,
-        planId: input.plan.id,
-        planPriceId: input.plan.price.id,
-        status: input.status,
-        currency: input.plan.price.currency,
-        currentPeriodStart: input.now,
-        currentPeriodEnd: input.periodEnd,
-        trialStartsAt: input.trialEndsAt ? input.now : null,
-        trialEndsAt: input.trialEndsAt,
-      },
-      select: { id: true },
-    });
-    await db.subscriptionEvent.create({
-      data: {
-        organizationId: this.organizationId,
-        subscriptionId: subscription.id,
-        fromStatus: null,
-        toStatus: input.status,
-        reason: input.reason,
-        actorType: 'SYSTEM',
-      },
-    });
-    return subscription;
-  }
-
-  /** Bumps the authoritative entitlements version (and records the trial) — returns the new version. */
-  async bumpEntitlementsVersion(accountId: string, trialStarted: Date | null): Promise<number> {
-    const account = await this.tenant.billingAccount.update({
-      where: { id: accountId },
-      data: { entitlementsVersion: { increment: 1 }, ...(trialStarted ? { trialUsedAt: trialStarted } : {}) },
+  accountVersion(organizationId: string): Promise<{ entitlementsVersion: number } | null> {
+    return this.db.billingAccount.findUnique({
+      where: { organizationId },
       select: { entitlementsVersion: true },
     });
-    return account.entitlementsVersion;
   }
 }
