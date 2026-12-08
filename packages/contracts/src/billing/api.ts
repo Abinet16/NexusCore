@@ -1,0 +1,334 @@
+/**
+ * billing-service public / tenant / admin API contracts (docs/API-CONTRACTS.md §6.9, §6.12, §6.16 (B);
+ * docs/BILLING.md §3, §6, §7). Phase 5: catalog, subscriptions without payment, entitlements, usage.
+ * Request objects are strict (unknown keys → 400), so a client can never smuggle prices, amounts, plan
+ * keys or entitlements into a request — everything is read from the billing database (SECURITY §4 #8).
+ */
+import { z } from 'zod';
+
+import { CURSOR_LIMIT_DEFAULT, CURSOR_LIMIT_MAX, PAGE_SIZE_DEFAULT, PAGE_SIZE_MAX } from '../api/pagination.js';
+import type { FeatureType, MeterResetPeriod } from './features.js';
+import {
+  type BillingInterval,
+  SUBSCRIPTION_STATUSES,
+  SUBSCRIPTION_TRANSITION_REASONS,
+  type SubscriptionStatus,
+  type SubscriptionTransitionReason,
+} from './subscription.js';
+
+// ---- views ---------------------------------------------------------------------------------------------
+
+export interface PlanPriceView {
+  id: string;
+  currency: string;
+  amountMinor: number;
+  interval: BillingInterval;
+  intervalCount: number;
+  isActive: boolean;
+}
+
+export interface PlanEntitlementView {
+  featureKey: string;
+  featureName: string;
+  type: FeatureType;
+  enabled: boolean;
+  /** null with enabled = unlimited. */
+  limit: number | null;
+  /** Metered feature with a hard cap (plan metadata `hardMeters`). */
+  hard?: boolean;
+}
+
+/** GET /api/v1/public/plans — public, active plans with their active prices. */
+export interface PublicPlan {
+  id: string;
+  key: string;
+  name: string;
+  description: string | null;
+  trialDays: number;
+  sortOrder: number;
+  prices: PlanPriceView[];
+  entitlements: PlanEntitlementView[];
+}
+
+/** GET /api/v1/orgs/:orgId/billing/plans */
+export interface PlanWithPrices extends PublicPlan {
+  isCurrent: boolean;
+}
+
+/** Admin view (inactive prices and private plans included). */
+export interface AdminPlan extends PublicPlan {
+  isPublic: boolean;
+  isActive: boolean;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FeatureView {
+  id: string;
+  key: string;
+  name: string;
+  description: string | null;
+  type: FeatureType;
+  unit: string | null;
+  resetPeriod: MeterResetPeriod | null;
+  moduleKey: string | null;
+}
+
+export interface SubscriptionView {
+  id: string;
+  organizationId: string;
+  status: SubscriptionStatus;
+  plan: { id: string; key: string; name: string };
+  price: PlanPriceView;
+  currency: string;
+  currentPeriodStart: string;
+  currentPeriodEnd: string;
+  trialStartsAt: string | null;
+  trialEndsAt: string | null;
+  cancelAtPeriodEnd: boolean;
+  cancelledAt: string | null;
+  endedAt: string | null;
+  scheduledChange: { planPriceId: string; planKey: string; effectiveAt: string } | null;
+  version: number;
+  createdAt: string;
+}
+
+export interface SubscriptionEventView {
+  id: string;
+  subscriptionId: string;
+  fromStatus: SubscriptionStatus | null;
+  toStatus: SubscriptionStatus;
+  reason: SubscriptionTransitionReason | (string & {});
+  actorType: 'user' | 'platform_admin' | 'system' | 'webhook';
+  actorUserId: string | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+/** POST …/billing/subscription/change-plan — Phase 5: changes that need no payment only. */
+export interface ChangePlanResponse {
+  subscription: SubscriptionView;
+  effective: 'immediate' | 'period_end';
+  /** Proration / first invoice — Phase 6 (always null in Phase 5). */
+  invoice: null;
+  /** Hosted checkout — Phase 6 (always null in Phase 5). */
+  checkoutUrl: null;
+}
+
+export interface UsageSummary {
+  featureKey: string;
+  type: FeatureType;
+  enabled: boolean;
+  limit: number | null;
+  /** null when the gauge could not be measured (e.g. core-api unreachable). */
+  used: number | null;
+  /** Metered features only. */
+  periodStart: string | null;
+  periodEnd: string | null;
+}
+
+export interface UsageRecordView {
+  id: string;
+  featureKey: string;
+  quantity: number;
+  periodStart: string;
+  occurredAt: string;
+  source: string | null;
+}
+
+export interface EntitlementOverrideView {
+  featureKey: string;
+  enabled: boolean;
+  limit: number | null;
+  reason: string;
+  expiresAt: string | null;
+  createdById: string | null;
+  updatedAt: string;
+}
+
+export interface AdminSubscriptionView extends SubscriptionView {
+  organizationName: string;
+}
+
+/** `meta.rule` values of billing 409/422 answers. */
+export const BILLING_RULES = {
+  /** The requested change needs a payment (new paid subscription, upgrade) — checkout arrives in Phase 6. */
+  PAYMENT_REQUIRED: 'payment_required',
+  TRIAL_ALREADY_USED: 'trial_already_used',
+  TRIAL_NOT_AVAILABLE: 'trial_not_available',
+  /** A trial can only replace a free (or no) subscription. */
+  PAID_SUBSCRIPTION_LIVE: 'paid_subscription_live',
+  NO_LIVE_SUBSCRIPTION: 'no_live_subscription',
+  SAME_PLAN: 'same_plan',
+  PRICE_NOT_AVAILABLE: 'price_not_available',
+  /** Downgrade rejected: current usage exceeds the target plan's limits (`meta.feature`, `meta.limit`, `meta.current`). */
+  OVER_LIMIT: 'over_limit',
+  NOT_CANCELLABLE_AT_PERIOD_END: 'not_cancellable_at_period_end',
+  NOTHING_TO_RESUME: 'nothing_to_resume',
+  PRICE_IMMUTABLE: 'price_immutable',
+  UNKNOWN_FEATURE: 'unknown_feature',
+  FEATURE_TYPE_MISMATCH: 'feature_type_mismatch',
+  PLAN_IN_USE: 'plan_in_use',
+} as const;
+export type BillingRule = (typeof BILLING_RULES)[keyof typeof BILLING_RULES];
+
+// ---- request schemas --------------------------------------------------------------------------------------
+
+const currencySchema = z.string().regex(/^[A-Z]{3}$/, 'must be an ISO-4217 code (upper-case)');
+const pageQuery = {
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(PAGE_SIZE_MAX).default(PAGE_SIZE_DEFAULT),
+};
+const featureKeySchema = z
+  .string()
+  .max(128)
+  .regex(/^(flag|limit|meter|module)\.[a-z0-9][a-z0-9._-]*$/, 'is not a feature key');
+const planKeySchema = z
+  .string()
+  .min(2)
+  .max(48)
+  .regex(/^[a-z0-9][a-z0-9_-]*[a-z0-9]$/, 'must be lower-case letters, digits, "_" or "-"');
+const safeLimit = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+
+/** GET /public/plans and GET /orgs/:orgId/billing/plans */
+export const listPlansQuerySchema = z.strictObject({ currency: currencySchema.optional() });
+export type ListPlansQuery = z.infer<typeof listPlansQuerySchema>;
+
+/** POST /orgs/:orgId/billing/subscription/trial */
+export const startTrialRequestSchema = z.strictObject({ planPriceId: z.uuid() });
+export type StartTrialRequest = z.infer<typeof startTrialRequestSchema>;
+
+/** POST /orgs/:orgId/billing/subscription/change-plan (provider accepted for Phase 6, ignored in Phase 5). */
+export const changePlanRequestSchema = z.strictObject({
+  planPriceId: z.uuid(),
+  provider: z.enum(['stripe', 'chapa', 'arifpay']).optional(),
+});
+export type ChangePlanRequest = z.infer<typeof changePlanRequestSchema>;
+
+/** POST /orgs/:orgId/billing/subscription/cancel */
+export const cancelSubscriptionRequestSchema = z.strictObject({
+  atPeriodEnd: z.boolean(),
+  reason: z.string().trim().min(1).max(500).optional(),
+});
+export type CancelSubscriptionRequest = z.infer<typeof cancelSubscriptionRequestSchema>;
+
+/** GET /orgs/:orgId/billing/subscription/history [page] */
+export const subscriptionHistoryQuerySchema = z.strictObject({ ...pageQuery });
+export type SubscriptionHistoryQuery = z.infer<typeof subscriptionHistoryQuerySchema>;
+
+/** GET /orgs/:orgId/billing/usage */
+export const usageQuerySchema = z.strictObject({
+  featureKey: featureKeySchema.optional(),
+  periodStart: z.iso.datetime().optional(),
+});
+export type UsageQuery = z.infer<typeof usageQuerySchema>;
+
+/** GET /orgs/:orgId/billing/usage/records [cursor] */
+export const usageRecordsQuerySchema = z.strictObject({
+  featureKey: featureKeySchema.optional(),
+  limit: z.coerce.number().int().min(1).max(CURSOR_LIMIT_MAX).default(CURSOR_LIMIT_DEFAULT),
+  cursor: z.string().max(512).optional(),
+});
+export type UsageRecordsQuery = z.infer<typeof usageRecordsQuerySchema>;
+
+// ---- platform admin (/admin/billing/*) ---------------------------------------------------------------------
+
+/** GET /admin/billing/plans */
+export const adminListPlansQuerySchema = z.strictObject({ includeInactive: z.enum(['true', 'false']).optional() });
+export type AdminListPlansQuery = z.infer<typeof adminListPlansQuerySchema>;
+
+const planMetadataSchema = z
+  .strictObject({
+    /** Metered feature keys whose limit is a hard cap (over-limit → LIMIT_EXCEEDED). */
+    hardMeters: z.array(featureKeySchema).max(50).optional(),
+  })
+  .nullable();
+
+/** POST /admin/billing/plans */
+export const createPlanRequestSchema = z.strictObject({
+  key: planKeySchema,
+  name: z.string().trim().min(1).max(100),
+  description: z.string().trim().max(500).nullable().optional(),
+  isPublic: z.boolean().default(true),
+  trialDays: z.number().int().min(0).max(365).default(0),
+  sortOrder: z.number().int().min(0).max(10_000).default(0),
+  metadata: planMetadataSchema.optional(),
+});
+export type CreatePlanRequest = z.infer<typeof createPlanRequestSchema>;
+
+/** PATCH /admin/billing/plans/:planId */
+export const updatePlanRequestSchema = z
+  .strictObject({
+    name: z.string().trim().min(1).max(100).optional(),
+    description: z.string().trim().max(500).nullable().optional(),
+    isPublic: z.boolean().optional(),
+    isActive: z.boolean().optional(),
+    trialDays: z.number().int().min(0).max(365).optional(),
+    sortOrder: z.number().int().min(0).max(10_000).optional(),
+    metadata: planMetadataSchema.optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, 'at least one field is required');
+export type UpdatePlanRequest = z.infer<typeof updatePlanRequestSchema>;
+
+/** PUT /admin/billing/plans/:planId/entitlements — full replacement. */
+export const setPlanEntitlementsRequestSchema = z.strictObject({
+  entitlements: z
+    .array(
+      z.strictObject({
+        featureKey: featureKeySchema,
+        enabled: z.boolean(),
+        limitValue: safeLimit.nullable().optional(),
+      }),
+    )
+    .max(500)
+    .refine((list) => new Set(list.map((e) => e.featureKey)).size === list.length, 'duplicate featureKey'),
+});
+export type SetPlanEntitlementsRequest = z.infer<typeof setPlanEntitlementsRequestSchema>;
+
+/** POST /admin/billing/plans/:planId/prices — new immutable row; replaces the active price of the same kind. */
+export const addPlanPriceRequestSchema = z.strictObject({
+  currency: currencySchema,
+  amountMinor: safeLimit,
+  interval: z.enum(['month', 'year']),
+  intervalCount: z.number().int().min(1).max(36).default(1),
+});
+export type AddPlanPriceRequest = z.infer<typeof addPlanPriceRequestSchema>;
+
+/** PUT /admin/billing/organizations/:orgId/entitlement-overrides */
+export const upsertEntitlementOverrideRequestSchema = z.strictObject({
+  featureKey: featureKeySchema,
+  enabled: z.boolean(),
+  limitValue: safeLimit.nullable().optional(),
+  reason: z.string().trim().min(1).max(500),
+  expiresAt: z.iso.datetime().nullable().optional(),
+});
+export type UpsertEntitlementOverrideRequest = z.infer<typeof upsertEntitlementOverrideRequestSchema>;
+
+/** GET /admin/billing/subscriptions [page] */
+export const adminListSubscriptionsQuerySchema = z.strictObject({
+  ...pageQuery,
+  status: z.enum(SUBSCRIPTION_STATUSES).optional(),
+  planKey: planKeySchema.optional(),
+  organizationId: z.uuid().optional(),
+});
+export type AdminListSubscriptionsQuery = z.infer<typeof adminListSubscriptionsQuerySchema>;
+
+/** POST /admin/billing/subscriptions/:id/transition — state machine enforced. */
+export const adminTransitionRequestSchema = z.strictObject({
+  to: z.enum(SUBSCRIPTION_STATUSES),
+  reason: z.enum(SUBSCRIPTION_TRANSITION_REASONS).default('admin_manual_transition'),
+  note: z.string().trim().max(500).optional(),
+});
+export type AdminTransitionRequest = z.infer<typeof adminTransitionRequestSchema>;
+
+/** POST /admin/billing/accounts/:orgId/ensure */
+export const adminEnsureAccountRequestSchema = z.strictObject({
+  organizationName: z.string().trim().min(1).max(200),
+});
+export type AdminEnsureAccountRequest = z.infer<typeof adminEnsureAccountRequestSchema>;
+
+/** POST /internal/v1/accounts/:orgId/ensure */
+export const ensureBillingAccountRequestSchema = z.strictObject({
+  organizationName: z.string().trim().min(1).max(200),
+});
