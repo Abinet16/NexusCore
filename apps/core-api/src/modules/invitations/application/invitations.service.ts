@@ -34,6 +34,7 @@ import type { AuthPrincipal, RequestTenant } from '../../auth/auth.types.js';
 import { AccessPolicy } from '../../authorization/application/access-policy.service.js';
 import { AuthorizationService } from '../../authorization/application/authorization.service.js';
 import { AuthzChangeService } from '../../authorization/application/authz-change.service.js';
+import { EntitlementsClient } from '../../entitlements/application/entitlements.client.js';
 import { rbacErrors } from '../../authorization/domain/rbac-errors.js';
 import { AuthorizationRepository } from '../../authorization/infrastructure/authorization.repository.js';
 import { enqueueEmail } from '../../notifications/application/email-requests.js';
@@ -81,6 +82,7 @@ export class InvitationsService {
     private readonly transactions: TransactionHost,
     private readonly changes: AuthzChangeService,
     private readonly audit: AuditService,
+    private readonly entitlements: EntitlementsClient,
   ) {}
 
   // ---- admin side ---------------------------------------------------------------------------------------
@@ -104,7 +106,11 @@ export class InvitationsService {
     if (roles.some((r) => !(r.isSystem && r.key === SYSTEM_ROLES.MEMBER)))
       await this.authz.assert(actor, 'roles.assign');
     await this.policy.assertCanGrantRoles(actor, roles);
-    // limit.members (pending invitations count) is enforced here once the EntitlementsClient exists (P5-4).
+    // limit.members (BILLING §6.1): current snapshot first (fail closed), then lock + count inside the tx
+    const { response: ent } = await this.entitlements.resolve(actor.organizationId, {
+      mode: 'write',
+      mirrorVersion: actor.entitlementsVersion,
+    });
 
     const token = generateInvitationToken();
     try {
@@ -113,6 +119,7 @@ export class InvitationsService {
           throw new AppException('CONFLICT', 'This person is already a member.', {
             meta: { rule: RBAC_RULES.ALREADY_MEMBER },
           });
+        await this.entitlements.assertMemberSeat(tx, ent.snapshot);
         const invitation = await this.invitations.create(
           actor,
           {
@@ -259,7 +266,7 @@ export class InvitationsService {
     const { org } = await this.invitations.displayInfo(invitation.organizationId, invitation.invitedById);
     if (!org || org.status === 'DELETED') throw gone();
     if (org.status === 'SUSPENDED') throw new AppException('ORGANIZATION_SUSPENDED', 'This organization is suspended.');
-    // limit.members is enforced here (advisory lock + entitlement snapshot) once P5-4 lands.
+    const { response: ent } = await this.entitlements.resolve(invitation.organizationId, { mode: 'write' });
 
     const membershipId = await this.changes.run(invitation.organizationId, async ({ tx }) => {
       const now = new Date();
@@ -272,6 +279,8 @@ export class InvitationsService {
         tx,
       );
       if (!claimed) throw gone();
+      // limit.members: the claimed invitation no longer counts, the new membership does (advisory lock)
+      await this.entitlements.assertMemberSeat(tx, ent.snapshot);
       const existing = await this.invitations.findMembershipOfUser(ctx, principal.userId, tx);
       if (existing && existing.status !== 'REMOVED')
         throw new AppException('CONFLICT', 'You are already a member of this organization.', {

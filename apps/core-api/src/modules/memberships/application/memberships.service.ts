@@ -25,6 +25,7 @@ import type { RequestTenant } from '../../auth/auth.types.js';
 import { AccessPolicy, type Actor } from '../../authorization/application/access-policy.service.js';
 import { AuthorizationService } from '../../authorization/application/authorization.service.js';
 import { AuthzChangeService } from '../../authorization/application/authz-change.service.js';
+import { EntitlementsClient } from '../../entitlements/application/entitlements.client.js';
 import { rbacErrors } from '../../authorization/domain/rbac-errors.js';
 import { type MemberRecord, toMember, toMemberDetail } from '../domain/member.mapper.js';
 import { MembersRepository } from '../infrastructure/members.repository.js';
@@ -47,6 +48,7 @@ export class MembershipsService {
     private readonly authz: AuthorizationService,
     private readonly changes: AuthzChangeService,
     private readonly audit: AuditService,
+    private readonly entitlements: EntitlementsClient,
   ) {}
 
   async list(tenant: RequestTenant, query: ListMembersQuery): Promise<PaginatedResult<Member>> {
@@ -103,10 +105,15 @@ export class MembershipsService {
   }
 
   async reactivate(actor: RequestTenant, membershipId: string): Promise<Member> {
-    // limit.members (entitlement) is enforced here once the EntitlementsClient exists (P5-4).
+    // limit.members (BILLING §6.1): a reactivated member takes a seat again (current snapshot, fail closed)
+    const { response: ent } = await this.entitlements.resolve(actor.organizationId, {
+      mode: 'write',
+      mirrorVersion: actor.entitlementsVersion,
+    });
     return this.changes.run(actor.organizationId, async ({ tx }) => {
       const before = await this.target(actor, membershipId, tx);
       if (before.status !== 'SUSPENDED') throw transition(before.status, 'active');
+      await this.entitlements.assertMemberSeat(tx, ent.snapshot);
       const after = await this.members.updateStatus(actor, membershipId, { status: 'ACTIVE', suspendedAt: null }, tx);
       await this.record(tx, actor, 'membership.reactivated', membershipId, {
         before: snapshot(before),

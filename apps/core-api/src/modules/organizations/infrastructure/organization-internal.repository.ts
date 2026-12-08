@@ -24,11 +24,11 @@ export class OrganizationInternalRepository extends TenantRepository {
     });
   }
 
-  /** Gauges measured in core: members (ACTIVE + SUSPENDED + live PENDING invitations) and installed modules. */
+  /** Gauges measured in core: members (ACTIVE + live PENDING invitations, BILLING §6.1) and installed modules. */
   async gauges(organizationId: string): Promise<{ members: number; installedModules: number }> {
     const db = this.db({ organizationId });
     const [members, invitations, installedModules] = await Promise.all([
-      db.membership.count({ where: { status: { in: ['ACTIVE', 'SUSPENDED'] } } }),
+      db.membership.count({ where: { status: 'ACTIVE' } }),
       db.invitation.count({ where: { status: 'PENDING', expiresAt: { gt: new Date() } } }),
       db.moduleInstallation.count({ where: { status: { notIn: ['UNINSTALLED', 'FAILED'] } } }),
     ]);
