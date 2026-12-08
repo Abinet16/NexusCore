@@ -69,6 +69,25 @@ test('M2: invite → accept → custom role → permission-gated UI and API → 
     }
   });
 
+  await test.step('owner starts the Starter trial (custom roles need flag.custom_roles, not in Free)', async () => {
+    // Phase 5: no billing UI yet (P5-7) — use the same-origin billing API with the owner's session
+    const plans = await owner.request.get('/api/v1/public/plans?currency=USD');
+    expect(plans.status()).toBe(200);
+    const starter = ((await plans.json()) as { data: { key: string; prices: { id: string }[] }[] }).data.find(
+      (p) => p.key === 'starter',
+    );
+    const orgs = await owner.request.get('/api/v1/me/organizations');
+    const orgId = ((await orgs.json()) as { data: { id: string; slug: string }[] }).data.find(
+      (o) => o.slug === slug,
+    )!.id;
+    await expect(async () => {
+      const trial = await owner.request.post(`/api/v1/orgs/${orgId}/billing/subscription/trial`, {
+        data: { planPriceId: starter!.prices[0]!.id },
+      });
+      expect(trial.status()).toBe(201);
+    }).toPass({ timeout: 20_000 });
+  });
+
   await test.step('owner creates a custom role with limited permissions', async () => {
     await nav(owner).getByRole('link', { name: 'Roles & permissions' }).click();
     await expect(owner).toHaveURL(new RegExp(`/o/${slug}/roles$`));
