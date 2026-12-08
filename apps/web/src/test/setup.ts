@@ -33,6 +33,9 @@ if (typeof window !== 'undefined') {
     }
     Object.defineProperty(globalThis, 'MessageChannel', { writable: true, value: MessageChannelStub });
   }
+  // jsdom does not implement pseudo-element styles (used by Ant Design's scroll locking in drawers/modals)
+  const getComputedStyle = window.getComputedStyle.bind(window);
+  window.getComputedStyle = (element: Element, _pseudo?: string | null) => getComputedStyle(element);
   if (!('ResizeObserver' in window)) {
     class ResizeObserverStub {
       observe() {}

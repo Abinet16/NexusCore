@@ -24,6 +24,17 @@ async function fillAndSubmit(email: string, password: string) {
 describe('LoginForm', () => {
   beforeEach(() => window.localStorage.clear());
 
+  it('links to sign-up, carrying an invitation ?next= only', () => {
+    const { unmount } = renderWithProviders(<LoginForm next="/invitations/t1" />);
+    expect(screen.getByRole('link', { name: 'Create an account' })).toHaveAttribute(
+      'href',
+      '/register?next=%2Finvitations%2Ft1',
+    );
+    unmount();
+    renderWithProviders(<LoginForm next="/select-organization" />);
+    expect(screen.getByRole('link', { name: 'Create an account' })).toHaveAttribute('href', '/register');
+  });
+
   it('validates with the shared schema before calling the API', async () => {
     renderWithProviders(<LoginForm />);
     await fillAndSubmit('not-an-email', 'x');

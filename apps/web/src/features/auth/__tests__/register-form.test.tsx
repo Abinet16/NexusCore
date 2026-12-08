@@ -46,6 +46,23 @@ describe('RegisterForm', () => {
     });
   });
 
+  it('keeps ?next= (invitation) through verification and the sign-in link', async () => {
+    renderWithProviders(<RegisterForm next="/invitations/t1" />);
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login?next=%2Finvitations%2Ft1');
+    await fill({
+      name: 'Ada',
+      email: 'ada@example.test',
+      password: 'correct-horse-battery',
+      confirm: 'correct-horse-battery',
+    });
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith('/verify-email?email=ada%40example.test&next=%2Finvitations%2Ft1'),
+    );
+    expect(authClientMock.signUp.email).toHaveBeenCalledWith(
+      expect.objectContaining({ callbackURL: '/verify-email?status=verified&next=%2Finvitations%2Ft1' }),
+    );
+  });
+
   it('shows server-side rejections', async () => {
     authClientMock.signUp.email.mockResolvedValueOnce(authError(400, 'PASSWORD_TOO_SHORT'));
     renderWithProviders(<RegisterForm />);

@@ -5,7 +5,7 @@
 #   integration   Postgres 16 + Redis 7 service containers → role/schema init script → migrations
 #                 (migrator roles) → prisma drift check → seed (runtime roles) → integration tests
 #                 (per service, cross-schema isolation, worker outbox→inbox) → dev keys → internal e2e
-#   e2e-web       same services → build, migrate, seed, dev keys → Playwright M1 flow through the web UI
+#   e2e-web       same services → build, migrate, seed, dev keys → Playwright M1 + M2 flows through the web UI
 #                 (core-api, billing-service, worker and `next start` started by Playwright)
 #   security      gitleaks (secrets in history), pnpm audit + osv-scanner (dependencies)
 #   docker        build every image (BuildKit + GHA cache) and scan it with Trivy
@@ -139,7 +139,7 @@ jobs:
         run: pnpm test:e2e:internal
 
   e2e-web:
-    name: Web E2E (Playwright, milestone M1)
+    name: Web E2E (Playwright, milestones M1 + M2)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
@@ -211,7 +211,7 @@ jobs:
       - name: Install Chromium system dependencies (cached browser)
         if: steps.playwright-cache.outputs.cache-hit == 'true'
         run: pnpm --filter @nexuscore/web exec playwright install-deps chromium
-      - name: Playwright M1 flow (register → verify → login → create org → workspace → logout)
+      - name: Playwright M1 (register → verify → org → workspace) + M2 (invite → accept → roles → gated UI → remove)
         run: pnpm --filter @nexuscore/web test:e2e
       - name: Upload Playwright report
         if: failure()

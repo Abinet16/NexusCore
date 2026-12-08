@@ -9,5 +9,12 @@ const first = (value: string | string[] | undefined) => (Array.isArray(value) ? 
 /** "Check your inbox" after sign-up, and landing page of the verification link (`callbackURL`). */
 export default async function VerifyEmailPage({ searchParams }: PageProps<'/verify-email'>) {
   const params = await searchParams;
-  return <VerifyEmailStatus status={first(params.status)} error={first(params.error)} email={first(params.email)} />;
+  return (
+    <VerifyEmailStatus
+      status={first(params.status)}
+      error={first(params.error)}
+      email={first(params.email)}
+      next={first(params.next)}
+    />
+  );
 }

@@ -1,6 +1,6 @@
 # NexusCore — Development Progress
 
-Last updated: 2026-12-08 (Phase 4 chunk A) · Maintained by: Master Orchestrator
+Last updated: 2026-12-08 (Phase 4 chunk B) · Maintained by: Master Orchestrator
 
 ## Phase status
 
@@ -9,7 +9,7 @@ Last updated: 2026-12-08 (Phase 4 chunk A) · Maintained by: Master Orchestrator
 | 1 | Product requirements & architecture | **Complete (revision 2, three services)** | User reviewed revision 1 on 2026-12-07 and requested ≤ 3 backend services + Prisma 6; revision 2 applies this |
 | 2 | Monorepo & infrastructure foundation | **Implemented (chunks A–D); M0 verified locally — CI not yet run on GitHub; 2 HIGH dependency findings need a decision** | See “Phase 2 — Week 1 status” below |
 | 3 | Authentication & multi-tenancy | **Implemented (chunks A + B, P3-1…P3-8); M1 verified locally end-to-end through the web UI — CI not yet run on GitHub** | See “Phase 3 — chunk A status” and “Phase 3 — chunk B status” below |
-| 4 | Membership & authorization | **Backend implemented (chunk A: P4-1…P4-7, P4-9, P4-10)** — web (P4-8, chunk B) pending; M2 not yet complete | See “Phase 4 — chunk A status” below |
+| 4 | Membership & authorization | **Implemented (chunks A + B, P4-1…P4-10); M2 verified locally end-to-end through the web UI — CI not yet run on GitHub** | See “Phase 4 — chunk A status” and “Phase 4 — chunk B status” below |
 | 5 | Subscription & entitlement engine | Not started | |
 | 6 | Payment integrations & invoicing | Not started | |
 | 7 | Audit logs, settings & notifications | Not started | |
@@ -222,7 +222,7 @@ Integration coverage (all against real Postgres/Redis/Mailpit): register → ver
 | P4-7 `GET /orgs/:orgId/context` (permissions part) + `GET …/members/:membershipId/effective-permissions` explain view | Done | `organizations.service.ts`, `memberships.controller.ts` |
 | P4-9 SECURITY §4 #2–#6 integration tests; cross-tenant harness extended to all 27 tenant routes with org-B resources of every kind | Done | `apps/core-api/src/__tests__/rbac-security.int.test.ts`, `cross-tenant.int.test.ts` |
 | P4-10 core internal APIs `authz/resolve`, organization summary, usage gauges, billing contacts (scopes per `INTERNAL_SCOPE_MATRIX`); Redis `authz:ver` / `user:ver` / `sess:revoked` (writers existed since P3; `authz:ver` now on every RBAC change); **billing-service `PrincipalModule`** (global default-deny `PrincipalGuard`, 60 s version-keyed principal cache, fail-closed 503, `billing.manage` denial → `audit.record_requested`) | Done | `apps/core-api/src/internal/core-internal.controller.ts`, `organizations/application/organization-internal.service.ts`, `apps/billing-service/src/modules/principal/**` |
-| P4-8 Web (members, invitations, roles, permission matrix, acceptance page, PermissionGate) | **Not in chunk A** (chunk B) | — |
+| P4-8 Web (members, invitations, roles, permission matrix, acceptance page, PermissionGate) | Done in chunk B | see “Phase 4 — chunk B status” |
 
 ### Verification actually performed (chunk A, 2026-12-08, macOS arm64, Node 22, Compose infra: postgres, redis, mailpit)
 
@@ -253,11 +253,66 @@ SECURITY §4 coverage (all against real Postgres/Redis): **#2** member of A → 
 
 ### Open items from chunk A
 
-1. P4-8 web (chunk B), then M2 sign-off (“Invite → accept → assign roles/overrides → permission-gated UI and API”).
+1. ~~P4-8 web (chunk B), then M2 sign-off~~ — done in chunk B (local); CI sign-off pending.
 2. billing-service platform-admin principal path (§10 step 6) and real billing routes (P5-0+); the PrincipalGuard is proven with a probe controller + a stub core that verifies service tokens — no cross-process core↔billing authorization e2e yet.
 3. `override.expire-scan` job (ARCHITECTURE §9) not implemented — expired overrides are already ignored by the resolver and caches never outlive `nextExpiry`; the job would only clean rows.
 4. Module install/activate `authz_version` bumps and module permissions in the catalog arrive with P8 (catalog query already includes permissions of ACTIVE modules).
 5. CI not run on GitHub (unchanged).
+
+## Phase 4 — chunk B status (2026-12-08, web P4-8)
+
+| Item | Status | Where |
+|---|---|---|
+| Workspace bootstrap switched to `GET /orgs/:orgId/context` (slug → id still via `GET /me/organizations`; context revalidated on every workspace mount); `useWorkspace()` exposes `{ organization, context }` (membership, effective `permissions`, `scopedPermissions`); lost membership (403 `NOT_A_MEMBER` / 404) renders “Organization not found” | Done | `src/features/workspace/{workspace-shell,workspace-context}.tsx`, `features/organizations/api.ts` (`useOrganizationContext`, `useLeaveOrganization`) |
+| `checkPermission` (all / any / resource-scoped), `usePermission`, `<PermissionGate>` (hide, fallback, or render-prop to disable), `<RequirePermission>` page gate (403 result before any query runs) — UX only, API enforces | Done | `src/features/authorization/**` |
+| Sider navigation (Overview, Members `members.read`, Invitations `members.read`, Roles & permissions `roles.read`) generated from the effective permissions (full navigation: P9) | Done | `features/workspace/workspace-nav.tsx` |
+| Members page `/o/[slug]/members`: paged table (server pagination + sort on name / joined), search `q`, status and role filters, suspend (optional reason) / reactivate / remove with confirmation, leave organization; actions hidden without `members.update` / `members.delete`, never on the caller's own row, owners protected from non-owners; RBAC errors (last owner, owner-only, self-modification, …) surfaced | Done | `features/members/members-page.tsx` |
+| Member access drawer (`roles.read`): role assignments (assign incl. resource scope when the role's permissions declare scopable types; unassign), ALLOW / DENY overrides with scope, reason and expiry (`datetime-local` → ISO), effective-permissions **explain view** (org-wide keys, scoped grants/denies, sources); read-only for self, without `roles.assign`, for owner targets of non-owners; no overrides on owners | Done | `features/members/member-access-drawer.tsx` |
+| Invitations page `/o/[slug]/invitations`: list (status filter, default `pending`, paged), invite modal (email, roles — `member` preselected, `owner` only for owners, non-member roles need `roles.assign`, optional message), resend (old link dies), revoke | Done | `features/invitations/invitations-page.tsx` |
+| Public acceptance page **`/invitations/[token]`** (the email link `${APP_URL}/invitations/{token}`): preview (org, inviter, masked email, expiry) · anonymous → “Sign in to accept” / “Create an account” with `?next=` back to the invitation, carried **through the email-verification link** (`callbackURL=/verify-email?status=verified&next=…`, resend keeps it) · signed in → accept (→ new workspace) / decline · `invitation_email_mismatch` → explanation + “Switch account” (sign out → login with `next`) · `already_member`, 410 expired/revoked/used states · `referrer: no-referrer` | Done | `features/invitations/accept-invitation.tsx`, `app/(auth)/invitations/[token]/page.tsx`, `features/auth/*` |
+| Roles page `/o/[slug]/roles`: system roles view-only, custom role create / edit (name, description via PATCH; permissions via PUT — only changed parts sent) / delete with optional `reassignToRoleId`; permission matrix grouped by catalog group with namespace badges and per-group select-all; keys the editor does not hold cannot be **added** (tooltip; removing is always possible) | Done | `features/roles/{roles-page,role-editor,permission-matrix}.tsx` |
+| Error codes → messages: `meta.rule` first (`last_owner`, `owner_only`, `self_modification`, `owner_override`, `system_role_immutable`, `unknown_permission`, `unknown_role`, `invalid_scope`, `invitation_email_mismatch`, `already_member`), then codes (`PRIVILEGE_ESCALATION` incl. `meta.permission`, `BUSINESS_RULE_VIOLATION`, `INVITATION_EXPIRED`, `INVALID_STATE_TRANSITION`, `NOT_FOUND`, `LIMIT_EXCEEDED`, `ENTITLEMENT_REQUIRED`); per-call wording overrides (e.g. CONFLICT on invite / role key) | Done | `src/lib/error-messages.ts` |
+| Mutations on `/orgs/:orgId/**` invalidate the org's whole query prefix (incl. the caller's own `/context`) after success and after 403/404 | Done | `features/workspace/use-tenant-mutation.ts`, `lib/query-keys.ts` (`tenant.*`) |
+| Playwright **M2** spec + CI `e2e-web` runs M1 + M2 (job renamed) | Done (CI not executed on GitHub) | `apps/web/e2e/m2-team-rbac.spec.ts`, `.github/workflows/ci.yml` |
+
+### Verification actually performed (chunk B, 2026-12-08, macOS arm64, Node 22, Compose infra: postgres, redis, mailpit)
+
+| Check | Command | Result |
+|---|---|---|
+| Lint / typecheck / unit tests / build (no cache) | `pnpm turbo run lint typecheck test build --force` | **40/40 tasks successful**. Unit: ui 2, observability 8, service-kit 78, billing-service 2, core-api 18, worker 15, **web 142** (+48; 23 suites — new: permission checks, PermissionGate / RequirePermission, workspace shell from `/context` + gated nav + lost membership, members page (actions by permission, filters, suspend, remove, leave + last-owner), member access drawer (assign, escalation message, override with expiry, self read-only, explain view), invitations page (invitable roles, create, duplicate, resend/revoke, read-only), acceptance page (anonymous links with `next`, accept → workspace, email mismatch → switch account, decline, 410), permission matrix (grouping, select-all, grant ceiling, read-only), roles page (system view-only, create, partial save + escalation, delete with reassignment, no `roles.manage`), `next` through sign-up / verification / login, rule messages) |
+| Format | `pnpm format:check` | clean |
+| Boundary lint | probe file in web importing `@prisma/client`, `@nexuscore/db-core`, `@nexuscore/core-api/domain` | 3 × `no-restricted-imports` errors (rules hold); probe removed; web source imports none of them |
+| **Playwright M1 + M2** | `pnpm test:e2e:web` (builds web, core-api, billing-service, worker), then `pnpm --filter @nexuscore/web test:e2e` repeatedly | **2/2 passed** — 4 passing runs of the M1+M2 suite before the 390 px step was added, and 3 consecutive passing runs of the final spec (M1 ≈ 4–5 s, M2 ≈ 10 s). Earlier iterations: (1) M1 failed because the login page carried `?next=/select-organization` into sign-up → fixed by carrying only invitation targets (`registrationNextPath`); (2) the new phone-width check caught a transient overflow while the sider collapses after hydration → the check now waits for the layout to settle. All servers stopped afterwards (ports 3100/4000/4100/4200/4300/4400 free); test users/orgs (`m1-e2e-*`, `m2-owner-*`, `m2-invitee-*@example.test`) remain in the dev DB |
+| Workflow lint | `docker run rhysd/actionlint:1.7.7` | no findings |
+| Seed | `pnpm db:seed` | `permissions=19 systemRoles=4 rolePermissions=57 changed=0 orgAuthzBumped=0` (dev DB migrated + seeded) |
+
+M2 Playwright flow (two browser contexts, real services): owner registers → verifies (Mailpit link) → creates org → all four nav entries → creates custom role “Support <id>” (`organization.read`, `members.read`, `members.create`, `roles.read`; key auto-derived) → invites the invitee (member role preselected) → invitation email delivered by the worker (link `/invitations/<token>` on the web origin) → invitee opens it anonymously (preview with inviter) → “Create an account” → register → verification email → link → “Continue” returns to the invitation → accept → lands in `/o/<slug>` → gated UI: Members + Invitations visible, Roles hidden, no Suspend/Remove/Access buttons, no “Invite member”; API `POST …/invitations` → **403 `PERMISSION_DENIED`** → owner assigns the custom role in the access drawer, explain view shows `members.create` + `roles.read` → invitee reloads: Roles nav + “Invite member” appear, roles view-only (no “Create role”), “Access” offered but no “Remove”; API `POST …/roles` → **403 `PERMISSION_DENIED`** → members / invitations / roles pages have no horizontal scroll at 390 px → owner removes the invitee → invitee reload shows “Organization not found”, `GET …/context` → **403 `NOT_A_MEMBER`**.
+
+### M2 checklist (ROADMAP §3: invite → accept → assign roles/overrides → permission-gated UI and API; security tests #2–#6 green)
+
+| Criterion | Result | Evidence |
+|---|---|---|
+| Invite → accept → assign roles → permission-gated UI and API (UI) | **Pass (local)** | Playwright M2 above |
+| Overrides (allow/deny, scope, expiry) through the UI | **Pass (unit / component)**; API side covered by chunk A integration tests | `member-access-drawer.test.tsx`; `rbac-flows.int.test.ts` |
+| SECURITY §4 #2–#6 | **Pass (local)** | chunk A `rbac-security.int.test.ts`, `cross-tenant.int.test.ts` (not re-run in chunk B — no backend change) |
+| CI green | **Not verified** | workflow not yet run on GitHub |
+
+### Chunk B design notes / deviations
+
+* **No backend, contract, schema or dependency change.** Only web code, the M2 spec, the CI job name/step and this file.
+* Acceptance route is **`/invitations/[token]`** (matches the link core-api already sends, AUTHORIZATION §1.4), not `/invite/[token]`. It is public (not in the proxy matcher) and lives in the `(auth)` group.
+* Sign-up keeps a safe `next` only when it comes from an invitation page (`registrationNextPath`); other `next` targets stay on the login page (keeps M1 behaviour: new accounts land on the picker).
+* Overview no longer calls `GET /orgs/:orgId` without `organization.read` (falls back to the context's organization summary).
+* Inviting requires `roles.read` in the UI as well (to list roles for `roleIds`); the button is disabled with a tooltip otherwise.
+* Override expiry uses a native `datetime-local` input (no direct `dayjs` dependency in web).
+* Role lists are loaded as one page of 100 (`PAGE_SIZE_MAX`) for selects and the roles table — fine for MVP custom-role counts; paging the roles table is a P9 item if needed.
+* Entitlement gating (`flag.custom_roles`, `limit.members`) is not reflected in the UI yet (`/context.entitlements` is `null` until P5-3); API answers `ENTITLEMENT_REQUIRED` / `LIMIT_EXCEEDED` already have messages.
+* jsdom test setup gains a `getComputedStyle(el, pseudo)` shim (Ant Design drawers/modals).
+
+### Open items from chunk B
+
+1. Run CI on GitHub (`e2e-web` now runs M1 + M2) and record the result.
+2. P9: full navigation (modules + org configuration), member detail page, paging of the roles table, entitlement-aware gating once `/context.entitlements` is populated (P5-3).
 
 ## Database changes
 

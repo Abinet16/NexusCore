@@ -32,6 +32,21 @@ describe('authApi (Better Auth client wrapper)', () => {
     expect(authClientMock.resetPassword).toHaveBeenCalledWith({ token: 'tok', newPassword: 'new-password-123' });
   });
 
+  it('carries a safe ?next= through the verification callback (and drops unsafe ones)', async () => {
+    await authApi.signUp(
+      { name: 'Ada', email: 'ada@example.test', password: 'correct-horse-battery' },
+      '/invitations/t1',
+    );
+    expect(authClientMock.signUp.email).toHaveBeenLastCalledWith(
+      expect.objectContaining({ callbackURL: '/verify-email?status=verified&next=%2Finvitations%2Ft1' }),
+    );
+    await authApi.resendVerification('ada@example.test', '//evil.example');
+    expect(authClientMock.sendVerificationEmail).toHaveBeenLastCalledWith({
+      email: 'ada@example.test',
+      callbackURL: VERIFY_EMAIL_CALLBACK_PATH,
+    });
+  });
+
   it('throws AuthRequestError with the Better Auth code', async () => {
     authClientMock.signIn.email.mockResolvedValueOnce(authError(403, 'EMAIL_NOT_VERIFIED', 'Email not verified'));
     const error = await authApi.signIn({ email: 'a@b.co', password: 'x' }).catch((e: unknown) => e);

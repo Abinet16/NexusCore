@@ -11,24 +11,28 @@ import { authApi } from '../auth/auth-api';
 
 /**
  * Signs out (Better Auth revokes the session server-side), drops every cached query of the previous user
- * and returns to the login page. Navigation happens even if the session had already ended.
+ * and returns to the login page (or `redirectTo`, e.g. `/login?next=…`). Navigation happens even if the
+ * session had already ended.
  */
 export function useSignOut() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [pending, setPending] = useState(false);
-  const signOut = useCallback(async () => {
-    setPending(true);
-    try {
-      await authApi.signOut();
-    } catch {
-      // already signed out / session expired — the cookie is gone or invalid either way
-    } finally {
-      queryClient.clear();
-      router.replace('/login');
-      router.refresh();
-    }
-  }, [queryClient, router]);
+  const signOut = useCallback(
+    async (redirectTo = '/login') => {
+      setPending(true);
+      try {
+        await authApi.signOut();
+      } catch {
+        // already signed out / session expired — the cookie is gone or invalid either way
+      } finally {
+        queryClient.clear();
+        router.replace(redirectTo);
+        router.refresh();
+      }
+    },
+    [queryClient, router],
+  );
   return { signOut, pending };
 }
 

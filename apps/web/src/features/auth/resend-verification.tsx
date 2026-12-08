@@ -15,8 +15,17 @@ const SENT = 'If the account exists and is not verified yet, a new verification 
  * Resends the verification email. With a known `email` it is a single button; otherwise it asks for the
  * address. The response is deliberately generic (no account enumeration, SECURITY §3.1).
  */
-export function ResendVerification({ email, compact = false }: { email?: string | null; compact?: boolean }) {
-  const resend = useMutation({ mutationFn: (address: string) => authApi.resendVerification(address) });
+export function ResendVerification({
+  email,
+  compact = false,
+  next,
+}: {
+  email?: string | null;
+  compact?: boolean;
+  /** Safe path to continue to after verification (kept in the new link's callback). */
+  next?: string | null;
+}) {
+  const resend = useMutation({ mutationFn: (address: string) => authApi.resendVerification(address, next) });
   const [form] = Form.useForm<EmailOnlyForm>();
 
   if (resend.isSuccess) {

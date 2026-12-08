@@ -9,6 +9,7 @@ import { useRouter } from 'next/navigation';
 import { errorMessage, isAuthErrorCode } from '@/lib/error-messages';
 import { zodRule } from '@/lib/form-rules';
 import { readLastOrganization } from '@/lib/last-organization';
+import { registrationNextPath } from '@/lib/safe-redirect';
 
 import { myOrganizationsQueryOptions } from '../organizations/api';
 import { resolvePostLoginPath } from '../session/post-login';
@@ -91,7 +92,14 @@ export function LoginForm({ next, notice }: { next?: string | null; notice?: str
       </Form>
       <Typography.Text type="secondary" className="text-center">
         New to NexusCore?{' '}
-        <Link href="/register" className="text-[var(--color-brand)] hover:underline">
+        <Link
+          href={
+            registrationNextPath(next)
+              ? `/register?next=${encodeURIComponent(registrationNextPath(next)!)}`
+              : '/register'
+          }
+          className="text-[var(--color-brand)] hover:underline"
+        >
           Create an account
         </Link>
       </Typography.Text>

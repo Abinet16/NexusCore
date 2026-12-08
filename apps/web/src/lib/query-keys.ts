@@ -13,4 +13,23 @@ export const queryKeys = {
     all: ['organizations'] as const,
     detail: (orgId: string) => ['organizations', orgId] as const,
   },
+  /**
+   * Everything scoped to one organization (`/orgs/:orgId/**` except the profile above). RBAC mutations
+   * invalidate the whole prefix: any of them can change the caller's own effective permissions.
+   */
+  tenant: {
+    all: (orgId: string) => ['tenant', orgId] as const,
+    context: (orgId: string) => ['tenant', orgId, 'context'] as const,
+    members: (orgId: string) => ['tenant', orgId, 'members'] as const,
+    memberList: (orgId: string, query: object) => ['tenant', orgId, 'members', 'list', query] as const,
+    member: (orgId: string, membershipId: string) => ['tenant', orgId, 'members', 'detail', membershipId] as const,
+    effectivePermissions: (orgId: string, membershipId: string) =>
+      ['tenant', orgId, 'members', 'effective', membershipId] as const,
+    invitations: (orgId: string, query: object) => ['tenant', orgId, 'invitations', query] as const,
+    roles: (orgId: string, query: object) => ['tenant', orgId, 'roles', query] as const,
+    permissionCatalog: (orgId: string) => ['tenant', orgId, 'permissions'] as const,
+  },
+  invitations: {
+    preview: (token: string) => ['invitations', 'preview', token] as const,
+  },
 } as const;

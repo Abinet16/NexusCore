@@ -62,6 +62,16 @@ describe('VerifyEmailStatus', () => {
     expect(screen.getByRole('link', { name: 'Continue' })).toHaveAttribute('href', '/select-organization');
   });
 
+  it('continues to a safe ?next= (e.g. back to an invitation) after verification', () => {
+    renderWithProviders(<VerifyEmailStatus status="verified" next="/invitations/t1" />);
+    expect(screen.getByRole('link', { name: 'Continue' })).toHaveAttribute('href', '/invitations/t1');
+  });
+
+  it('ignores an unsafe ?next=', () => {
+    renderWithProviders(<VerifyEmailStatus status="verified" next="https://evil.example" />);
+    expect(screen.getByRole('link', { name: 'Continue' })).toHaveAttribute('href', '/select-organization');
+  });
+
   it('renders link errors with a resend form', async () => {
     renderWithProviders(<VerifyEmailStatus error="TOKEN_EXPIRED" />);
     expect(screen.getByText('This verification link has expired.')).toBeInTheDocument();

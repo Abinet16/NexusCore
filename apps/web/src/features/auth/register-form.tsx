@@ -8,20 +8,26 @@ import { useRouter } from 'next/navigation';
 
 import { errorMessage } from '@/lib/error-messages';
 import { zodRule } from '@/lib/form-rules';
+import { loginPath, safeNextPath } from '@/lib/safe-redirect';
 
 import { authApi } from './auth-api';
 
 type RegisterValues = SignUpForm & { confirmPassword: string };
 
-/** Sign-up (email + password). Verification is required before sign-in (SECURITY §3.1). */
-export function RegisterForm() {
+/**
+ * Sign-up (email + password). Verification is required before sign-in (SECURITY §3.1). A safe `next`
+ * (e.g. an invitation page) is carried through the verification link and back to sign-in.
+ */
+export function RegisterForm({ next }: { next?: string | null } = {}) {
+  const safeNext = safeNextPath(next);
   const [form] = Form.useForm<RegisterValues>();
   const router = useRouter();
 
   const signUp = useMutation({
-    mutationFn: (values: SignUpForm) => authApi.signUp(values),
+    mutationFn: (values: SignUpForm) => authApi.signUp(values, safeNext),
     onSuccess: (_data, values) => {
-      router.push(`/verify-email?email=${encodeURIComponent(values.email)}`);
+      const params = new URLSearchParams({ email: values.email, ...(safeNext ? { next: safeNext } : {}) });
+      router.push(`/verify-email?${params.toString()}`);
     },
   });
 
@@ -81,7 +87,7 @@ export function RegisterForm() {
       </Form>
       <Typography.Text type="secondary" className="text-center">
         Already have an account?{' '}
-        <Link href="/login" className="text-[var(--color-brand)] hover:underline">
+        <Link href={loginPath(safeNext)} className="text-[var(--color-brand)] hover:underline">
           Sign in
         </Link>
       </Typography.Text>

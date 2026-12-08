@@ -8,9 +8,19 @@ import type { SignInForm, SignUpForm } from '@nexuscore/contracts';
 
 import { authClient } from '@/lib/auth-client';
 import { AuthRequestError } from '@/lib/error-messages';
+import { safeNextPath } from '@/lib/safe-redirect';
 
 /** Landing page after the verification link (Better Auth appends `?error=…` on failure). */
 export const VERIFY_EMAIL_CALLBACK_PATH = '/verify-email?status=verified';
+
+/**
+ * Verification callback carrying a safe `next` target (e.g. back to an invitation): the landing page
+ * offers "Continue" to it. Unsafe targets are dropped (open-redirect protection).
+ */
+export function verifyEmailCallbackPath(next?: string | null): string {
+  const safe = safeNextPath(next);
+  return safe ? `${VERIFY_EMAIL_CALLBACK_PATH}&next=${encodeURIComponent(safe)}` : VERIFY_EMAIL_CALLBACK_PATH;
+}
 /** Reset-password page; Better Auth appends `?token=…` (valid) or `?error=INVALID_TOKEN`. */
 export const RESET_PASSWORD_REDIRECT_PATH = '/reset-password';
 
@@ -34,20 +44,20 @@ async function unwrap<T>(call: () => Promise<AuthResult<T>>): Promise<T | null> 
 }
 
 export const authApi = {
-  signUp: (input: SignUpForm) =>
+  signUp: (input: SignUpForm, next?: string | null) =>
     unwrap(() =>
       authClient.signUp.email({
         name: input.name,
         email: input.email,
         password: input.password,
-        callbackURL: VERIFY_EMAIL_CALLBACK_PATH,
+        callbackURL: verifyEmailCallbackPath(next),
       }),
     ),
   signIn: (input: SignInForm) =>
     unwrap(() => authClient.signIn.email({ email: input.email, password: input.password })),
   signOut: () => unwrap(() => authClient.signOut()),
-  resendVerification: (email: string) =>
-    unwrap(() => authClient.sendVerificationEmail({ email, callbackURL: VERIFY_EMAIL_CALLBACK_PATH })),
+  resendVerification: (email: string, next?: string | null) =>
+    unwrap(() => authClient.sendVerificationEmail({ email, callbackURL: verifyEmailCallbackPath(next) })),
   requestPasswordReset: (email: string) =>
     unwrap(() => authClient.requestPasswordReset({ email, redirectTo: RESET_PASSWORD_REDIRECT_PATH })),
   resetPassword: (token: string, newPassword: string) => unwrap(() => authClient.resetPassword({ token, newPassword })),

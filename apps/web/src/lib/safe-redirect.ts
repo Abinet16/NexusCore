@@ -28,3 +28,12 @@ export function loginPath(next?: string | null): string {
   const safe = safeNextPath(next);
   return safe ? `/login?next=${encodeURIComponent(safe)}` : '/login';
 }
+
+/**
+ * `next` worth carrying from sign-in into sign-up: only an invitation page (a brand-new account has no
+ * workspace yet, so any other target would just end on the organization picker anyway).
+ */
+export function registrationNextPath(raw: string | null | undefined): string | null {
+  const safe = safeNextPath(raw);
+  return safe?.startsWith('/invitations/') ? safe : null;
+}

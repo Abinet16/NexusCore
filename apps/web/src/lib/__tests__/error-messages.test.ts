@@ -1,5 +1,12 @@
 import { ApiError } from '../api-client';
-import { AuthRequestError, errorMessage, fieldErrorsFrom, isApiErrorCode, isAuthErrorCode } from '../error-messages';
+import {
+  apiErrorRule,
+  AuthRequestError,
+  errorMessage,
+  fieldErrorsFrom,
+  isApiErrorCode,
+  isAuthErrorCode,
+} from '../error-messages';
 
 describe('error messages (contract codes → UI text)', () => {
   it('maps Better Auth codes', () => {
@@ -20,6 +27,34 @@ describe('error messages (contract codes → UI text)', () => {
     expect(errorMessage(new ApiError(403, 'EMAIL_NOT_VERIFIED', 'x'))).toMatch(/verify your email/);
     expect(errorMessage(new ApiError(500, 'INTERNAL_ERROR', 'x', 'req-1'))).toMatch(/reference req-1/);
     expect(errorMessage(new Error('boom'))).toBe('Something went wrong. Please try again.');
+  });
+
+  it('maps RBAC answers (meta.rule first, then the code) and accepts per-call wording', () => {
+    expect(errorMessage(new ApiError(422, 'BUSINESS_RULE_VIOLATION', 'x', null, [], { rule: 'last_owner' }))).toMatch(
+      /at least one active owner/,
+    );
+    expect(errorMessage(new ApiError(422, 'PRIVILEGE_ESCALATION', 'x', null, [], { rule: 'owner_only' }))).toBe(
+      'Only an owner can do this.',
+    );
+    expect(
+      errorMessage(new ApiError(422, 'BUSINESS_RULE_VIOLATION', 'x', null, [], { rule: 'self_modification' })),
+    ).toMatch(/your own access/);
+    expect(errorMessage(new ApiError(409, 'CONFLICT', 'x', null, [], { rule: 'system_role_immutable' }))).toBe(
+      'System roles cannot be changed.',
+    );
+    expect(
+      errorMessage(new ApiError(403, 'PERMISSION_DENIED', 'x', null, [], { rule: 'invitation_email_mismatch' })),
+    ).toMatch(/different email address/);
+    expect(
+      errorMessage(new ApiError(422, 'PRIVILEGE_ESCALATION', 'x', null, [], { permission: 'billing.manage' })),
+    ).toBe('You cannot grant “billing.manage” because you do not hold it yourself.');
+    expect(errorMessage(new ApiError(422, 'PRIVILEGE_ESCALATION', 'x'))).toMatch(/do not have yourself/);
+    expect(errorMessage(new ApiError(410, 'INVITATION_EXPIRED', 'x'))).toMatch(/no longer valid/);
+    expect(errorMessage(new ApiError(409, 'CONFLICT', 'x'), { CONFLICT: 'Custom.' })).toBe('Custom.');
+    expect(apiErrorRule(new ApiError(422, 'BUSINESS_RULE_VIOLATION', 'x', null, [], { rule: 'last_owner' }))).toBe(
+      'last_owner',
+    );
+    expect(apiErrorRule(new Error('x'))).toBeNull();
   });
 
   it('turns VALIDATION_FAILED details into form field errors (known fields only)', () => {

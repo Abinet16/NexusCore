@@ -1,4 +1,4 @@
-import { loginPath, safeNextPath } from '../safe-redirect';
+import { loginPath, registrationNextPath, safeNextPath } from '../safe-redirect';
 
 describe('safeNextPath (open-redirect protection)', () => {
   it.each([
@@ -33,5 +33,14 @@ describe('safeNextPath (open-redirect protection)', () => {
     expect(loginPath('/o/acme?x=1')).toBe('/login?next=%2Fo%2Facme%3Fx%3D1');
     expect(loginPath('//evil')).toBe('/login');
     expect(loginPath(undefined)).toBe('/login');
+  });
+});
+
+describe('registrationNextPath', () => {
+  it('only carries invitation pages from sign-in to sign-up', () => {
+    expect(registrationNextPath('/invitations/abc')).toBe('/invitations/abc');
+    expect(registrationNextPath('/select-organization')).toBeNull();
+    expect(registrationNextPath('//evil.example/invitations/x')).toBeNull();
+    expect(registrationNextPath(null)).toBeNull();
   });
 });

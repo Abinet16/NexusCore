@@ -4,6 +4,8 @@ import { AUTH_ERROR_CODES } from '@nexuscore/contracts';
 import { Button, Result, Typography } from 'antd';
 import Link from 'next/link';
 
+import { loginPath, safeNextPath } from '@/lib/safe-redirect';
+
 import { ORGANIZATION_PICKER_PATH } from '../session/post-login';
 import { ResendVerification } from './resend-verification';
 
@@ -18,16 +20,21 @@ const LINK_ERRORS: Record<string, string> = {
  *   * `?status=verified` — landing page of the email link (Better Auth verified the email and signed in);
  *   * `?error=<code>`    — the link was rejected (expired / invalid) → resend;
  *   * otherwise          — "check your inbox" after sign-up (`?email=` pre-fills the resend action).
+ * A safe `?next=` (e.g. `/invitations/<token>`) is where "Continue" leads and is kept in resent links.
  */
 export function VerifyEmailStatus({
   status,
   error,
   email,
+  next,
 }: {
   status?: string | null;
   error?: string | null;
   email?: string | null;
+  next?: string | null;
 }) {
+  const safeNext = safeNextPath(next);
+  const signIn = loginPath(safeNext);
   if (error) {
     return (
       <Result
@@ -36,8 +43,8 @@ export function VerifyEmailStatus({
         subTitle={LINK_ERRORS[error] ?? 'This verification link is invalid or has already been used.'}
         extra={
           <div className="mx-auto flex max-w-sm flex-col gap-3 text-left">
-            <ResendVerification email={email ?? null} />
-            <Link href="/login" className="text-center text-[var(--color-brand)] hover:underline">
+            <ResendVerification email={email ?? null} next={safeNext} />
+            <Link href={signIn} className="text-center text-[var(--color-brand)] hover:underline">
               Back to sign in
             </Link>
           </div>
@@ -53,7 +60,7 @@ export function VerifyEmailStatus({
         title="Email verified"
         subTitle="Your email address is confirmed and you are signed in."
         extra={
-          <Button type="primary" href={ORGANIZATION_PICKER_PATH}>
+          <Button type="primary" href={safeNext ?? ORGANIZATION_PICKER_PATH}>
             Continue
           </Button>
         }
@@ -77,8 +84,8 @@ export function VerifyEmailStatus({
           <Typography.Text type="secondary">
             Didn&apos;t get it? Check your spam folder or send it again.
           </Typography.Text>
-          <ResendVerification email={email ?? null} />
-          <Link href="/login" className="text-center text-[var(--color-brand)] hover:underline">
+          <ResendVerification email={email ?? null} next={safeNext} />
+          <Link href={signIn} className="text-center text-[var(--color-brand)] hover:underline">
             Back to sign in
           </Link>
         </div>
