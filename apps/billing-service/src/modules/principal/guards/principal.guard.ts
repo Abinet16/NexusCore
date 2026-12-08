@@ -8,7 +8,7 @@
  */
 import { type CanActivate, type ExecutionContext, Inject, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import type { ResourceRef } from '@nexuscore/contracts';
+import type { PlatformRole, ResourceRef } from '@nexuscore/contracts';
 import type { Logger } from '@nexuscore/observability';
 import {
   ALLOW_SUSPENDED_ORG_KEY,
@@ -25,7 +25,10 @@ import {
 
 import { PrincipalService } from '../application/principal.service.js';
 import { PrincipalAuditAdapter } from '../infrastructure/principal-audit.adapter.js';
+import { PLATFORM_ROLES_KEY } from '../platform-roles.decorator.js';
 import type { BillingRequest } from '../principal.types.js';
+
+const ADMIN_PATH = /^\/api\/v1\/admin(\/|$)/;
 
 const denied = (permission?: string) =>
   new AppException('PERMISSION_DENIED', 'You do not have permission to perform this action.', {
@@ -48,7 +51,8 @@ export class PrincipalGuard implements CanActivate {
 
     const req = context.switchToHttp().getRequest<BillingRequest>();
     const orgId = (req.params as Record<string, string | undefined> | undefined)?.[TENANT_ROUTE_PARAM];
-    const resolved = await this.principals.resolve(req.headers.cookie, orgId);
+    const isAdmin = ADMIN_PATH.test(req.path);
+    const resolved = await this.principals.resolve(req.headers.cookie, isAdmin ? undefined : orgId);
     req.principal = {
       userId: resolved.user.id,
       email: resolved.user.email,
@@ -58,7 +62,14 @@ export class PrincipalGuard implements CanActivate {
       sessionTokenHash: resolved.sessionTokenHash,
     };
     RequestContext.set('userId', resolved.user.id);
-    if (orgId === undefined) return true; // user-level route (platform-admin routes add their own guard, P5)
+    const platformRoles = this.reflector.getAllAndOverride<PlatformRole[] | undefined>(PLATFORM_ROLES_KEY, targets);
+    if (platformRoles?.length || ADMIN_PATH.test(req.path)) {
+      // §10 step 6: platform routes never grant tenant access; the role comes from core's answer only
+      if (!platformRoles?.length || !platformRoles.includes(resolved.user.platformRole))
+        throw new AppException('PLATFORM_ROLE_REQUIRED', 'A platform role is required for this action.');
+      return true;
+    }
+    if (orgId === undefined) return true; // user-level route
 
     const org = resolved.organization;
     if (!org) throw new AppException('ORGANIZATION_NOT_FOUND', 'Organization not found.');
