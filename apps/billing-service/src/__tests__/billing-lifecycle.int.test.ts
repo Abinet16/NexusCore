@@ -1,0 +1,389 @@
+/**
+ * P5-0…P5-3, P5-6, P5-8 — billing-service against the dev billing DB (migrated + seeded) and Redis, with
+ * core-api's internal API played by a stub (principal resolution, org summary, usage gauges).
+ * Covers: provisioning / ensure idempotency, internal entitlements API (signed, fallback for unknown orgs),
+ * `ent:ver` publication, trial start (once), plan change without payment (free ↔ paid → payment_required),
+ * cancel at period end / resume / immediate cancel, lifecycle scans (trial expiry, grace → suspended →
+ * expired, cancel at period end, free renewal), suspended → snapshot readOnly, platform-admin routes
+ * (role required, overrides bump the version), and core down → user API 503 while lifecycle jobs continue.
+ */
+import { createPrivateKey, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { Writable } from 'node:stream';
+
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { Test } from '@nestjs/testing';
+import { type EntitlementSnapshotResponse, REDIS_KEYS, type ResolvePrincipalResponse } from '@nexuscore/contracts';
+import { createLogger } from '@nexuscore/observability';
+import {
+  configureServiceApp,
+  hashSessionToken,
+  keyIdFor,
+  type Listeners,
+  REDIS_CLIENT,
+  type Redis,
+  ServiceTokenSigner,
+  startServiceListeners,
+} from '@nexuscore/service-kit';
+
+import { AppModule } from '../app.module.js';
+import { loadBillingServiceConfig } from '../config/billing-service.config.js';
+import { PrismaService } from '../database/prisma.service.js';
+import { AccountProvisioningService } from '../modules/accounts/application/account-provisioning.service.js';
+import { SubscriptionLifecycleService } from '../modules/subscriptions/application/subscription-lifecycle.service.js';
+
+const silent = createLogger({ service: 'billing-service', destination: new Writable({ write: (_c, _e, cb) => cb() }) });
+const key = () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  return {
+    privatePem: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+    publicPem: publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+    kid: keyIdFor(privateKey),
+  };
+};
+const billingKey = key();
+const coreKey = key();
+const DAY = 86_400_000;
+
+type Body = {
+  data?: Record<string, unknown> & { status?: string };
+  error?: { code: string; meta?: Record<string, unknown> };
+};
+
+describe('billing-service subscriptions, entitlements and lifecycle (Phase 5)', () => {
+  let listeners: Listeners;
+  let base: string;
+  let internal: string;
+  let redis: Redis;
+  let prisma: PrismaService;
+  let stub: Server;
+  let coreUp = true;
+  let lifecycle: SubscriptionLifecycleService;
+  let provisioning: AccountProvisioningService;
+  let coreSigner: ServiceTokenSigner;
+  const sessions = new Map<string, { userId: string; orgId: string; platformRole: 'user' | 'platform_admin' }>();
+  const orgIds: string[] = [];
+
+  beforeAll(async () => {
+    stub = createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c: Buffer) => (raw += c.toString()));
+      req.on('end', () => {
+        if (!coreUp) {
+          res.writeHead(503).end();
+          return;
+        }
+        const json = (data: unknown) =>
+          res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data }));
+        if (req.url === '/internal/v1/authz/resolve') {
+          const body = JSON.parse(raw) as { cookieHeader: string; organizationId?: string };
+          const token = /session_token=([^.;]+)/.exec(body.cookieHeader)?.[1] ?? '';
+          const s = sessions.get(token);
+          if (!s) return json({ authenticated: false });
+          const answer: ResolvePrincipalResponse = {
+            authenticated: true,
+            user: {
+              id: s.userId,
+              email: 'b@example.test',
+              name: 'B',
+              emailVerified: true,
+              platformRole: s.platformRole,
+            },
+            sessionTokenHash: hashSessionToken(token),
+            userVersion: 0,
+            ...(body.organizationId === undefined
+              ? {}
+              : {
+                  organization:
+                    body.organizationId === s.orgId
+                      ? {
+                          id: s.orgId,
+                          status: 'active',
+                          authzVersion: 1,
+                          membership: { id: randomUUID(), status: 'active', roleKeys: ['owner'], isOwner: true },
+                          permissions: {
+                            orgGrants: ['billing.read', 'billing.manage'],
+                            orgDenies: [],
+                            scopedGrants: [],
+                            scopedDenies: [],
+                            nextExpiry: null,
+                          },
+                        }
+                      : null,
+                }),
+          };
+          return json(answer);
+        }
+        const gauges = /^\/internal\/v1\/organizations\/([0-9a-f-]{36})\/usage-gauges$/.exec(req.url ?? '');
+        if (gauges)
+          return json({
+            organizationId: gauges[1],
+            measuredAt: new Date().toISOString(),
+            gauges: { 'limit.members': 5, 'limit.installed_modules': 0 },
+          });
+        const summary = /^\/internal\/v1\/organizations\/([0-9a-f-]{36})$/.exec(req.url ?? '');
+        if (summary)
+          return json({
+            id: summary[1],
+            name: 'Lazy Org',
+            slug: 'lazy',
+            status: 'active',
+            createdAt: new Date().toISOString(),
+          });
+        res.writeHead(404).end();
+        return;
+      });
+    });
+    await new Promise<void>((r) => stub.listen(0, '127.0.0.1', r));
+    const config = loadBillingServiceConfig({
+      ...process.env,
+      PORT: '0',
+      INTERNAL_PORT: '0',
+      HOST: '127.0.0.1',
+      SERVICE_PRIVATE_KEY: billingKey.privatePem,
+      SERVICE_TRUSTED_KEYS: JSON.stringify({ 'core-api': { [coreKey.kid]: coreKey.publicPem } }),
+      CORE_INTERNAL_URL: `http://127.0.0.1:${(stub.address() as AddressInfo).port}`,
+    });
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule.forRoot(config, silent)] }).compile();
+    const app = moduleRef.createNestApplication<NestExpressApplication>({ logger: false });
+    configureServiceApp(app, { config: { NODE_ENV: 'test', SWAGGER_ENABLED: 'false' }, logger: silent });
+    listeners = await startServiceListeners(app, { host: '127.0.0.1', port: 0, internalPort: 0 });
+    base = `http://127.0.0.1:${listeners.publicPort}/api/v1`;
+    internal = `http://127.0.0.1:${listeners.internalPort}/internal/v1`;
+    redis = app.get<Redis>(REDIS_CLIENT);
+    prisma = app.get(PrismaService);
+    lifecycle = app.get(SubscriptionLifecycleService);
+    provisioning = app.get(AccountProvisioningService);
+    coreSigner = new ServiceTokenSigner('core-api', createPrivateKey(coreKey.privatePem));
+  });
+
+  afterAll(async () => {
+    await prisma.outboxEvent.deleteMany({ where: { organizationId: { in: orgIds } } });
+    await listeners?.close();
+    stub.closeAllConnections();
+    await new Promise((r) => stub.close(r));
+  });
+
+  /** Provisioned org (free plan) + an owner session. */
+  async function org(opts: { provision?: boolean; platformRole?: 'user' | 'platform_admin' } = {}) {
+    const orgId = randomUUID();
+    orgIds.push(orgId);
+    const token = randomBytes(16).toString('hex');
+    sessions.set(token, { userId: randomUUID(), orgId, platformRole: opts.platformRole ?? 'user' });
+    if (opts.provision !== false) await provisioning.ensure(orgId, `Org ${orgId.slice(0, 6)}`, { type: 'system' });
+    const call = async (method: string, path: string, body?: unknown) => {
+      const res = await fetch(
+        `${base}${path.startsWith('/admin') || path.startsWith('/public') ? path : `/orgs/${orgId}/billing${path}`}`,
+        {
+          method,
+          headers: { cookie: `better-auth.session_token=${token}.sig`, 'content-type': 'application/json' },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        },
+      );
+      return { status: res.status, body: (await res.json().catch(() => ({}))) as Body };
+    };
+    return { orgId, call };
+  }
+
+  const priceOf = async (planKey: string) =>
+    (await prisma.planPrice.findFirstOrThrow({ where: { plan: { key: planKey }, currency: 'USD', isActive: true } }))
+      .id;
+
+  const snapshot = async (orgId: string) => {
+    const res = await fetch(`${internal}/entitlements/${orgId}`, {
+      headers: {
+        authorization: `Service ${coreSigner.sign({ aud: 'billing-service', scope: ['entitlements:read'] })}`,
+      },
+    });
+    return { status: res.status, body: (await res.json()) as { data: EntitlementSnapshotResponse } };
+  };
+
+  it('P5-0 ensure is idempotent; internal entitlements API is signed and serves the fallback plan for unknown orgs', async () => {
+    const o = await org();
+    const again = await provisioning.ensure(o.orgId, 'x', { type: 'system' });
+    expect(again).toMatchObject({ created: false, entitlementsVersion: 1 });
+    expect(await prisma.subscription.count({ where: { organizationId: o.orgId } })).toBe(1);
+    expect(await redis.get(REDIS_KEYS.entitlementsVersion(o.orgId))).toBe('1');
+    const snap = await snapshot(o.orgId);
+    expect(snap.status).toBe(200);
+    expect(snap.body.data).toMatchObject({
+      accountProvisioned: true,
+      subscription: { status: 'active', planKey: 'free' },
+    });
+    expect(snap.body.data.snapshot.features['limit.members']).toEqual({ type: 'limit', enabled: true, limit: 3 });
+    const unknown = await snapshot(randomUUID());
+    expect(unknown.body.data).toMatchObject({
+      accountProvisioned: false,
+      subscription: null,
+      snapshot: { source: 'fallback_plan', planKey: 'free', version: 0 },
+    });
+    expect((await fetch(`${internal}/entitlements/${o.orgId}`)).status).toBe(401); // unsigned
+    expect((await fetch(`${base.replace('/api/v1', '')}/internal/v1/entitlements/${o.orgId}`)).status).toBe(404); // public port
+  });
+
+  it('P5-1 public plans list active plans with prices and entitlements (no session)', async () => {
+    const res = await fetch(`${base}/public/plans?currency=USD`);
+    const plans = ((await res.json()) as { data: { key: string; prices: { currency: string }[] }[] }).data;
+    expect(plans.map((p) => p.key)).toEqual(expect.arrayContaining(['free', 'starter', 'business']));
+    expect(plans.every((p) => p.prices.every((x) => x.currency === 'USD'))).toBe(true);
+  });
+
+  it('P5-6 free → paid needs payment; trial once; cancel at period end / resume; trial → free downgrade', async () => {
+    const o = await org();
+    const starter = await priceOf('starter');
+    const pay = await o.call('POST', '/subscription/change-plan', { planPriceId: starter });
+    expect(pay.status).toBe(422);
+    expect(pay.body.error).toMatchObject({
+      code: 'BUSINESS_RULE_VIOLATION',
+      meta: { rule: 'payment_required', trialAvailable: true },
+    });
+    // a smuggled amount is rejected, never interpreted
+    expect((await o.call('POST', '/subscription/change-plan', { planPriceId: starter, amountMinor: 0 })).status).toBe(
+      400,
+    );
+
+    const trial = await o.call('POST', '/subscription/trial', { planPriceId: starter });
+    expect(trial.status).toBe(201);
+    expect(trial.body.data).toMatchObject({ status: 'trialing', plan: { key: 'starter' } });
+    expect((await o.call('POST', '/subscription/trial', { planPriceId: starter })).body.error?.meta?.rule).toBe(
+      'trial_already_used',
+    );
+    expect((await snapshot(o.orgId)).body.data.snapshot.features['flag.custom_roles']!.enabled).toBe(true);
+    expect(Number(await redis.get(REDIS_KEYS.entitlementsVersion(o.orgId)))).toBe(2);
+
+    expect((await o.call('POST', '/subscription/cancel', { atPeriodEnd: true })).body.data).toMatchObject({
+      cancelAtPeriodEnd: true,
+    });
+    expect((await o.call('POST', '/subscription/resume', {})).body.data).toMatchObject({ cancelAtPeriodEnd: false });
+    expect((await o.call('POST', '/subscription/resume', {})).body.error?.meta?.rule).toBe('nothing_to_resume');
+
+    // gauges (5 members) exceed free (3) → downgrade refused
+    const down = await o.call('POST', '/subscription/change-plan', { planPriceId: await priceOf('free') });
+    expect(down.body.error).toMatchObject({
+      meta: { rule: 'over_limit', feature: 'limit.members', limit: 3, current: 5 },
+    });
+    const history = await o.call('GET', '/subscription/history');
+    expect((history.body.data as unknown as { toStatus: string }[]).map((e) => e.toStatus)).toEqual([
+      'trialing',
+      'cancelled',
+      'active',
+    ]);
+  });
+
+  it('P5-6 lifecycle: trial expiry → expired (fallback plan); past_due → suspended (readOnly) → expired; cancel at period end; free renewal', async () => {
+    const trialOrg = await org();
+    await trialOrg.call('POST', '/subscription/trial', { planPriceId: await priceOf('starter') });
+    await prisma.subscription.updateMany({
+      where: { organizationId: trialOrg.orgId, status: 'TRIALING' },
+      data: { trialEndsAt: new Date(Date.now() - 1000) },
+    });
+    await lifecycle.trialExpiryScan();
+    const afterTrial = (await snapshot(trialOrg.orgId)).body.data;
+    expect(afterTrial.subscription).toBeNull();
+    expect(afterTrial.snapshot).toMatchObject({ source: 'fallback_plan', planKey: 'free' });
+
+    const dunning = await org();
+    const sub = await prisma.subscription.findFirstOrThrow({ where: { organizationId: dunning.orgId } });
+    await prisma.subscription.update({
+      where: { id: sub.id },
+      data: { status: 'PAST_DUE', pastDueAt: new Date(Date.now() - 8 * DAY) },
+    });
+    coreUp = false; // lifecycle jobs never need core
+    try {
+      await lifecycle.graceScan();
+    } finally {
+      coreUp = true;
+    }
+    const suspended = (await snapshot(dunning.orgId)).body.data;
+    expect(suspended.subscription?.status).toBe('suspended');
+    expect(suspended.snapshot.readOnly).toBe(true);
+    await prisma.subscription.update({ where: { id: sub.id }, data: { suspendedAt: new Date(Date.now() - 31 * DAY) } });
+    await lifecycle.suspensionScan();
+    expect((await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } })).status).toBe('EXPIRED');
+    expect(
+      (
+        await prisma.subscriptionEvent.findMany({ where: { subscriptionId: sub.id }, orderBy: { createdAt: 'asc' } })
+      ).map((e) => e.reason),
+    ).toEqual(['free_plan_selected', 'grace_period_elapsed', 'suspension_period_elapsed']);
+
+    const renew = await org();
+    const free = await prisma.subscription.findFirstOrThrow({ where: { organizationId: renew.orgId } });
+    await prisma.subscription.update({
+      where: { id: free.id },
+      data: { currentPeriodEnd: new Date(Date.now() - 1000) },
+    });
+    await lifecycle.periodEndScan();
+    const renewed = await prisma.subscription.findUniqueOrThrow({ where: { id: free.id } });
+    expect(renewed.status).toBe('ACTIVE');
+    expect(renewed.currentPeriodEnd.getTime()).toBeGreaterThan(Date.now());
+
+    const cancel = await org();
+    await cancel.call('POST', '/subscription/cancel', { atPeriodEnd: true });
+    await prisma.subscription.updateMany({
+      where: { organizationId: cancel.orgId },
+      data: { currentPeriodEnd: new Date(Date.now() - 1000) },
+    });
+    await lifecycle.periodEndScan();
+    expect((await prisma.subscription.findFirstOrThrow({ where: { organizationId: cancel.orgId } })).status).toBe(
+      'CANCELLED',
+    );
+    // every status change produced subscription.status_changed + audit.record_requested outbox events
+    const types = await prisma.outboxEvent.findMany({
+      where: { organizationId: cancel.orgId },
+      select: { type: true },
+    });
+    expect(new Set(types.map((t) => t.type))).toEqual(
+      new Set(['subscription.status_changed', 'entitlements.changed', 'audit.record_requested']),
+    );
+  });
+
+  it('P5-2 invalid transitions are refused by the state machine (409)', async () => {
+    const admin = await org({ platformRole: 'platform_admin' });
+    const sub = await prisma.subscription.findFirstOrThrow({ where: { organizationId: admin.orgId } });
+    const res = await admin.call('POST', `/admin/billing/subscriptions/${sub.id}/transition`, { to: 'suspended' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatchObject({
+      code: 'INVALID_STATE_TRANSITION',
+      meta: { from: 'active', to: 'suspended' },
+    });
+  });
+
+  it('platform-admin routes: role required (403), overrides change entitlements and bump the version', async () => {
+    const user = await org();
+    expect((await user.call('GET', '/admin/billing/features')).body.error?.code).toBe('PLATFORM_ROLE_REQUIRED');
+    const admin = await org({ platformRole: 'platform_admin' });
+    const put = await admin.call('PUT', `/admin/billing/organizations/${user.orgId}/entitlement-overrides`, {
+      featureKey: 'flag.custom_roles',
+      enabled: true,
+      reason: 'support grant',
+    });
+    expect(put.status).toBe(200);
+    const snap = (await snapshot(user.orgId)).body.data.snapshot;
+    expect(snap.features['flag.custom_roles']!.enabled).toBe(true);
+    expect(snap.version).toBe(2);
+    expect(
+      (await admin.call('DELETE', `/admin/billing/organizations/${user.orgId}/entitlement-overrides/flag.custom_roles`))
+        .status,
+    ).toBe(204);
+  });
+
+  it('core down → billing user API 503 (fail closed) while the internal API keeps answering', async () => {
+    const o = await org({ provision: false });
+    coreUp = false;
+    try {
+      const res = await o.call('GET', '/subscription');
+      expect(res.status).toBe(503);
+      expect(res.body.error?.code).toBe('DEPENDENCY_UNAVAILABLE');
+      expect((await snapshot(o.orgId)).status).toBe(200);
+    } finally {
+      coreUp = true;
+    }
+    // lazy provisioning through core's org summary once core is back
+    const change = await o.call('POST', '/subscription/change-plan', { planPriceId: await priceOf('free') });
+    expect(change.body.error?.meta?.rule).toBe('same_plan');
+    expect(await prisma.billingAccount.findUnique({ where: { organizationId: o.orgId } })).toMatchObject({
+      organizationName: 'Lazy Org',
+    });
+  });
+});
