@@ -26,6 +26,7 @@ import { PrismaService } from '../../database/prisma.service.js';
 import { AUTH_ROUTE_PREFIX_EXCLUDE } from '../../modules/auth/controllers/auth.controller.js';
 import { createDeliverEmailHandler } from '../../modules/notifications/events/deliver-email.handler.js';
 import { SmtpMailer } from '../../modules/notifications/infrastructure/smtp-mailer.adapter.js';
+import { BillingStub } from './billing-stub.js';
 
 export const silentLogger: Logger = createLogger({
   service: 'core-api',
@@ -50,11 +51,14 @@ export interface TestCoreApi {
   config: CoreApiConfig;
   prisma: PrismaService;
   redis: Redis;
+  /** Stub of billing-service's internal entitlements API (BILLING_INTERNAL_URL). */
+  billing: BillingStub;
   close(): Promise<void>;
 }
 
 export async function startCoreApi(env: Record<string, string> = {}): Promise<TestCoreApi> {
   const coreKey = makeServiceKey();
+  const billing = await BillingStub.start(coreKey.publicPem, coreKey.kid);
   const config = loadCoreApiConfig({
     ...process.env,
     PORT: '0',
@@ -64,6 +68,7 @@ export async function startCoreApi(env: Record<string, string> = {}): Promise<Te
     SERVICE_TRUSTED_KEYS: '{}',
     BETTER_AUTH_SECRET: randomBytes(32).toString('base64'),
     AUTH_RATE_LIMIT_ENABLED: 'false',
+    BILLING_INTERNAL_URL: billing.url,
     ...env,
   });
   const moduleRef = await Test.createTestingModule({ imports: [AppModule.forRoot(config, silentLogger)] }).compile();
@@ -83,7 +88,11 @@ export async function startCoreApi(env: Record<string, string> = {}): Promise<Te
     config,
     prisma: app.get(PrismaService),
     redis: app.get<Redis>(REDIS_CLIENT),
-    close: () => listeners.close(),
+    billing,
+    close: async () => {
+      await listeners.close();
+      await billing.close();
+    },
   };
 }
 

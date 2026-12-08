@@ -66,7 +66,7 @@ describe('membership & RBAC flows (P4-4…P4-7)', () => {
       organization: { id: org.orgId, status: 'active' },
       membership: { id: org.ownerMembershipId, status: 'active', roles: [expect.objectContaining({ key: 'owner' })] },
       scopedPermissions: [],
-      entitlements: null,
+      entitlements: expect.objectContaining({ planKey: 'test-unlimited', organizationId: org.orgId }),
       subscription: null,
       modules: [],
       navigation: [],

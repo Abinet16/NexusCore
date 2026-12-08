@@ -194,6 +194,7 @@ describe('SECURITY §4 #2–#6 (core-api)', () => {
       await member.client.post(`${orgA.base}/roles`, { key: 'x1', name: 'x', permissionKeys: [] });
       const row = await api.prisma.auditLog.findFirst({
         where: { organizationId: orgA.orgId, action: 'authorization.denied', actorUserId: member.userId },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       });
       expect(row).toMatchObject({ outcome: 'DENIED', resourceId: 'roles.manage' });
     });
