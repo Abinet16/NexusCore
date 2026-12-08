@@ -28,6 +28,7 @@ import { AuthorizationService } from '../../authorization/application/authorizat
 import { AuthzVersionPublisher } from '../../authorization/application/authz-version.publisher.js';
 import { isOrgScope } from '../../authorization/domain/permission-set.js';
 import { AuthorizationRepository } from '../../authorization/infrastructure/authorization.repository.js';
+import { EntitlementsClient } from '../../entitlements/application/entitlements.client.js';
 import { candidateSlug } from '../domain/slug.js';
 import { MembershipsRepository } from '../infrastructure/memberships.repository.js';
 import { type OrganizationRow, OrganizationsRepository } from '../infrastructure/organizations.repository.js';
@@ -64,19 +65,22 @@ export class OrganizationsService {
     private readonly authzVersions: AuthzVersionPublisher,
     private readonly authz: AuthorizationService,
     private readonly authzRows: AuthorizationRepository,
+    private readonly entitlements: EntitlementsClient,
   ) {}
 
   /**
    * GET /orgs/:orgId/context (P4-7, permissions part): organization, the caller's membership + org-wide
    * roles, effective org-wide permissions and resource-scoped grants for UI gating only (the API stays
-   * authoritative). Entitlements / subscription / modules / navigation are filled by P5-3 / P8; until then
-   * `entitlements` and `subscription` are null and the lists empty.
+   * authoritative). Entitlements / subscription come from the EntitlementsClient (P5-3; degraded → last-known-good,
+   * null when billing is down and nothing is cached); modules / navigation are filled by P8.
    */
   async context(tenant: RequestTenant): Promise<OrganizationContext> {
-    const [org, set, rows] = await Promise.all([
+    const [org, set, rows, ent] = await Promise.all([
       this.organizations.findById(tenant.organizationId),
       this.authz.permissionSet(tenant),
       this.authzRows.loadMembershipRows(tenant, tenant.membershipId),
+      // reads are never blocked by billing: last-known-good when billing is down, null when nothing is known
+      this.entitlements.resolve(tenant.organizationId, { mode: 'read', mirrorVersion: tenant.entitlementsVersion }),
     ]);
     if (!org) throw new AppException('ORGANIZATION_NOT_FOUND', 'Organization not found.');
     const permissions = await this.authz.effectivePermissions(tenant);
@@ -100,11 +104,11 @@ export class OrganizationsService {
       scopedPermissions: set.scopedGrants
         .filter((t) => !denied.has(t.join('\u0000')))
         .map(([permission, type, id]) => ({ permission, scope: { type, id } })),
-      entitlements: null,
-      subscription: null,
+      entitlements: ent?.response.snapshot ?? null,
+      subscription: ent?.response.subscription ?? null,
       modules: [],
       navigation: [],
-      entitlementsDegraded: false,
+      entitlementsDegraded: ent === null || ent.degraded,
     };
   }
 
