@@ -65,6 +65,7 @@ export async function startWorker(options: WorkerModuleOptions = {}): Promise<Te
         'events.billing',
         'events.notifications',
         'tenancy',
+        'billing.lifecycle',
       ];
       for (const name of names) {
         const q = new Queue(name, { connection: { url: process.env.REDIS_URL, maxRetriesPerRequest: null }, prefix });

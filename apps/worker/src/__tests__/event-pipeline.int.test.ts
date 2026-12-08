@@ -204,14 +204,14 @@ describe('worker event pipeline (integration)', () => {
       const job = await queue.getJob(dup.id!);
       return job && (await job.getState()) === 'completed' ? (job.returnvalue as ConsumerOutcome) : undefined;
     });
-    expect(outcome).toEqual({ [c.consumer]: 'duplicate' });
+    expect(outcome).toMatchObject({ [c.consumer]: 'duplicate' }); // + the real `audit.ingest` consumer (P5)
 
     // 4. Exactly once: one effect, one inbox row in the consumer's schema, and the original job processed.
     await new Promise((r) => setTimeout(r, 500)); // allow any stray duplicate to surface
     expect(effects.get(event.id)).toHaveLength(1);
-    const inbox = await side.consumerInbox(event.id);
+    const inbox = (await side.consumerInbox(event.id)).filter((r) => r.consumer === c.consumer);
     expect(inbox).toEqual([expect.objectContaining({ consumer: c.consumer, eventType: c.type })]);
     const original = await queue.getJob(event.id);
-    expect(original?.returnvalue).toEqual({ [c.consumer]: 'processed' });
+    expect(original?.returnvalue).toMatchObject({ [c.consumer]: 'processed' });
   });
 });

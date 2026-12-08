@@ -119,7 +119,11 @@ describe('M1: sign up → verify → create org → billing account provisioned 
       where: { organizationId },
       orderBy: { createdAt: 'asc' },
     });
-    expect(billingEvents.map((e) => e.type).sort()).toEqual(['entitlements.changed', 'subscription.status_changed']);
+    expect(billingEvents.map((e) => e.type).sort()).toEqual([
+      'audit.record_requested',
+      'entitlements.changed',
+      'subscription.status_changed',
+    ]);
 
     // 4. redelivery of the same organization.created (replay as a new job) → inbox says duplicate, nothing new
     const orgEvent = await coreDb.outboxEvent.findFirstOrThrow({

@@ -1,6 +1,9 @@
 import { type DynamicModule, Module } from '@nestjs/common';
 import {
+  AccountProvisioningService,
   BILLING_DB,
+  BILLING_LIFECYCLE_JOBS,
+  SubscriptionLifecycleService,
   BILLING_EVENT_HANDLERS,
   type BillingDbClient,
   BillingDomainDbHealthIndicator,
@@ -38,7 +41,14 @@ import {
   QueueWorkersService,
   SCHEDULED_JOBS,
 } from './queues/queue-workers.service.js';
-import { DOMAIN_EVENT_QUEUES, NOTIFICATIONS_QUEUE, type ScheduledJob, TENANCY_QUEUE } from './queues/queues.js';
+import { provisioningScan } from './jobs/provisioning-scan.js';
+import {
+  BILLING_LIFECYCLE_QUEUE,
+  DOMAIN_EVENT_QUEUES,
+  NOTIFICATIONS_QUEUE,
+  type ScheduledJob,
+  TENANCY_QUEUE,
+} from './queues/queues.js';
 
 export interface WorkerModuleOptions {
   /** Extra consumers per domain (integration tests). */
@@ -129,8 +139,30 @@ export class WorkerModule {
         },
         {
           provide: SCHEDULED_JOBS,
-          inject: [CORE_DB],
-          useFactory: (coreDb: CoreDbClient): ScheduledJob[] => [
+          inject: [CORE_DB, SubscriptionLifecycleService, AccountProvisioningService],
+          useFactory: (
+            coreDb: CoreDbClient,
+            lifecycle: SubscriptionLifecycleService,
+            provisioning: AccountProvisioningService,
+          ): ScheduledJob[] => [
+            ...[
+              [BILLING_LIFECYCLE_JOBS.TRIAL_EXPIRY_SCAN, () => lifecycle.trialExpiryScan()],
+              [BILLING_LIFECYCLE_JOBS.PERIOD_END_SCAN, () => lifecycle.periodEndScan()],
+              [BILLING_LIFECYCLE_JOBS.GRACE_SCAN, () => lifecycle.graceScan()],
+              [BILLING_LIFECYCLE_JOBS.SUSPENSION_SCAN, () => lifecycle.suspensionScan()],
+              [BILLING_LIFECYCLE_JOBS.OVERRIDE_EXPIRY_SCAN, () => lifecycle.overrideExpiryScan()],
+            ].map(([name, run]): ScheduledJob => ({
+              queue: BILLING_LIFECYCLE_QUEUE,
+              name: name as string,
+              everyMs: config.BILLING_LIFECYCLE_SCAN_INTERVAL_MS,
+              run: run as () => Promise<unknown>,
+            })),
+            {
+              queue: BILLING_LIFECYCLE_QUEUE,
+              name: BILLING_LIFECYCLE_JOBS.PROVISIONING_SCAN,
+              everyMs: config.BILLING_PROVISIONING_SCAN_INTERVAL_MS,
+              run: () => provisioningScan(coreDb, provisioning, logger),
+            },
             {
               queue: TENANCY_QUEUE,
               name: INVITATION_EXPIRE_SCAN_JOB,

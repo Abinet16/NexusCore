@@ -26,6 +26,9 @@ export const DOMAIN_EVENT_QUEUES = {
 /** Periodic tenancy maintenance (ARCHITECTURE §9): invitation.expire-scan, … */
 export const TENANCY_QUEUE = 'tenancy' as const;
 
+/** Billing lifecycle scans (BILLING §7): trial expiry, period end, grace, suspension, override expiry, provisioning-scan. */
+export const BILLING_LIFECYCLE_QUEUE = 'billing.lifecycle' as const;
+
 /** A repeatable job owned by the worker (BullMQ job scheduler `every`, one processor per job name). */
 export interface ScheduledJob {
   queue: string;

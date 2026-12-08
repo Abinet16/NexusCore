@@ -37,6 +37,10 @@ export const workerEnv = baseServiceEnv
     NOTIFICATION_CONSUMER_CONCURRENCY: positiveInt(5, 50),
     /** `tenancy` queue: interval of `invitation.expire-scan` (PENDING → EXPIRED past expires_at). */
     INVITATION_EXPIRY_SCAN_INTERVAL_MS: z.coerce.number().int().min(1000).max(86_400_000).default(300_000),
+    /** `billing.lifecycle` queue: interval of the subscription / override scans (BILLING §7). */
+    BILLING_LIFECYCLE_SCAN_INTERVAL_MS: z.coerce.number().int().min(1000).max(86_400_000).default(300_000),
+    /** `billing.provisioning-scan` (ARCHITECTURE §7): repair of orgs without a provisioned billing account. */
+    BILLING_PROVISIONING_SCAN_INTERVAL_MS: z.coerce.number().int().min(1000).max(86_400_000).default(3_600_000),
   });
 
 export type WorkerConfig = z.infer<typeof workerEnv>;
