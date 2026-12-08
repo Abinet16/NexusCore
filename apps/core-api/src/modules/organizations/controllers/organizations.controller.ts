@@ -1,10 +1,10 @@
 import { Body, Controller, Get, HttpCode, Patch, Post } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { MyOrganization, Organization } from '@nexuscore/contracts';
+import type { MyOrganization, Organization, OrganizationContext } from '@nexuscore/contracts';
 
 import type { AuthPrincipal, RequestTenant } from '../../auth/auth.types.js';
 import { CurrentPrincipal, CurrentTenant, RequireVerifiedEmail } from '../../auth/decorators.js';
-import { RequirePermissions } from '../../authorization/decorators.js';
+import { AllowSuspendedOrg, MemberOnly, RequirePermissions } from '../../authorization/decorators.js';
 import { OrganizationsService } from '../application/organizations.service.js';
 import { CreateOrganizationDto, UpdateOrganizationDto } from '../dto/organization.dto.js';
 
@@ -27,6 +27,14 @@ export class OrganizationsController {
   @ApiOperation({ summary: 'Get an organization (members with organization.read)' })
   get(@CurrentTenant() tenant: RequestTenant): Promise<Organization> {
     return this.organizations.get(tenant);
+  }
+
+  @Get(':orgId/context')
+  @MemberOnly()
+  @AllowSuspendedOrg()
+  @ApiOperation({ summary: 'Workspace bootstrap: organization, membership, effective permissions (UI gating)' })
+  context(@CurrentTenant() tenant: RequestTenant): Promise<OrganizationContext> {
+    return this.organizations.context(tenant);
   }
 
   @Patch(':orgId')

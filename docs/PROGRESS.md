@@ -1,6 +1,6 @@
 # NexusCore — Development Progress
 
-Last updated: 2026-12-08 (Phase 3 chunk B) · Maintained by: Master Orchestrator
+Last updated: 2026-12-08 (Phase 4 chunk A) · Maintained by: Master Orchestrator
 
 ## Phase status
 
@@ -9,7 +9,7 @@ Last updated: 2026-12-08 (Phase 3 chunk B) · Maintained by: Master Orchestrator
 | 1 | Product requirements & architecture | **Complete (revision 2, three services)** | User reviewed revision 1 on 2026-12-07 and requested ≤ 3 backend services + Prisma 6; revision 2 applies this |
 | 2 | Monorepo & infrastructure foundation | **Implemented (chunks A–D); M0 verified locally — CI not yet run on GitHub; 2 HIGH dependency findings need a decision** | See “Phase 2 — Week 1 status” below |
 | 3 | Authentication & multi-tenancy | **Implemented (chunks A + B, P3-1…P3-8); M1 verified locally end-to-end through the web UI — CI not yet run on GitHub** | See “Phase 3 — chunk A status” and “Phase 3 — chunk B status” below |
-| 4 | Membership & authorization | Not started | |
+| 4 | Membership & authorization | **Backend implemented (chunk A: P4-1…P4-7, P4-9, P4-10)** — web (P4-8, chunk B) pending; M2 not yet complete | See “Phase 4 — chunk A status” below |
 | 5 | Subscription & entitlement engine | Not started | |
 | 6 | Payment integrations & invoicing | Not started | |
 | 7 | Audit logs, settings & notifications | Not started | |
@@ -208,6 +208,56 @@ Integration coverage (all against real Postgres/Redis/Mailpit): register → ver
 * Workspace bootstrap resolves slug → org id through `GET /me/organizations` until `GET /orgs/:orgId/context` exists (P4-7).
 * E2E: core-api runs with `AUTH_RATE_LIMIT_ENABLED=false` (overridable via `E2E_AUTH_RATE_LIMIT=true`) — back-to-back local runs hit the real per-IP sign-in limiter (the UI correctly showed “Too many attempts”); the limiter keeps its own integration test. core-api/billing-service ports stay 4000/4300 because rewrite targets are baked at build time; only the web port is configurable.
 * New web deps: `better-auth@1.7.29`, `zod@^4.6.7` (already in the workspace); dev: `@playwright/test@~1.65.2`, `jest-environment-jsdom@^30.5.2`, `@testing-library/{react,dom,user-event,jest-dom}`. Web Jest now also runs `*.test.tsx` (SWC TSX transform; jsdom per file via docblock). Root `.gitignore` gains Playwright output dirs; root `package.json` gains `test:e2e:web`.
+
+## Phase 4 — chunk A status (2026-12-08, backend P4-1…P4-7, P4-9, P4-10)
+
+| Item | Status | Where |
+|---|---|---|
+| P4-1 Permission catalog + system roles + grants seed: seed now also **prunes stale core grants** of system roles and bumps every org's `authz_version` when the catalog/grants changed (idempotent: second run `changed=0`) | Done | `packages/db-core/prisma/seed.ts` |
+| P4-2 Resolver: pure `compilePermissionSet` (core) + shared pure `evaluatePermission` (service-kit `authz-evaluator`), Redis compiled-set cache `authz:v1:{org}:{membership}:{authzVersion}` + catalog cache `authz:mods:v1:…`, request memo; `AuthzChangeService` (authz_version++ first → row lock, outbox `authorization.changed`, post-commit `authz:ver`) on every RBAC / membership change; worker backup consumer `authorization.publish-version`. **Interim resolver removed** (`permission-resolver.ts` + its test) | Done | `apps/core-api/src/modules/authorization/**`, `packages/service-kit/src/authz/**`, `apps/core-api/src/domain/authz-version-sync.handler.ts` |
+| P4-3 `PermissionsGuard` (ALL / ANY / resource-scoped / `@MemberOnly`, privileged-denial audit), decorators moved to service-kit (core re-exports), **boot-time check** `TenantRouteCheckModule` — startup fails on an undecorated `:orgId` route | Done | `packages/service-kit/src/authz/authz-decorators.ts`, `tenant-route-check.module.ts` |
+| P4-4 MembershipsModule: list [page] (`q`, `status`, `roleId`, `sort`), detail (+ overrides), suspend / reactivate / remove / leave, last-owner + owner-only + self rules; removal deletes grants, emits `membership.removed`, access ends on the next request | Done | `apps/core-api/src/modules/memberships/**` |
+| P4-5 InvitationsModule: create / list / resend (token rotation) / revoke, public preview (rate-limited), accept (verified + email-bound, single use, re-join of removed members) / decline; invite email via the existing outbox → worker → SMTP pipeline; worker `tenancy` queue job `invitation.expire-scan` | Done | `apps/core-api/src/modules/invitations/**`, `apps/core-api/src/domain/jobs/invitation-expiry.ts`, `apps/worker/src/{worker.module,queues/*}.ts` |
+| P4-6 RolesModule (custom roles CRUD, delete with `reassignToRoleId`, scoped assignments) + PermissionsModule (catalog, ALLOW/DENY overrides with scope + expiry); `AccessPolicy` anti-escalation | Done | `apps/core-api/src/modules/{roles,permissions}/**`, `authorization/application/access-policy.service.ts` |
+| P4-7 `GET /orgs/:orgId/context` (permissions part) + `GET …/members/:membershipId/effective-permissions` explain view | Done | `organizations.service.ts`, `memberships.controller.ts` |
+| P4-9 SECURITY §4 #2–#6 integration tests; cross-tenant harness extended to all 27 tenant routes with org-B resources of every kind | Done | `apps/core-api/src/__tests__/rbac-security.int.test.ts`, `cross-tenant.int.test.ts` |
+| P4-10 core internal APIs `authz/resolve`, organization summary, usage gauges, billing contacts (scopes per `INTERNAL_SCOPE_MATRIX`); Redis `authz:ver` / `user:ver` / `sess:revoked` (writers existed since P3; `authz:ver` now on every RBAC change); **billing-service `PrincipalModule`** (global default-deny `PrincipalGuard`, 60 s version-keyed principal cache, fail-closed 503, `billing.manage` denial → `audit.record_requested`) | Done | `apps/core-api/src/internal/core-internal.controller.ts`, `organizations/application/organization-internal.service.ts`, `apps/billing-service/src/modules/principal/**` |
+| P4-8 Web (members, invitations, roles, permission matrix, acceptance page, PermissionGate) | **Not in chunk A** (chunk B) | — |
+
+### Verification actually performed (chunk A, 2026-12-08, macOS arm64, Node 22, Compose infra: postgres, redis, mailpit)
+
+| Check | Command | Result |
+|---|---|---|
+| Lint / typecheck / unit tests / build (no cache) | `pnpm turbo run lint typecheck test build --force` | **40/40 tasks successful**. Unit: config 21, ui 2, observability 8, web 94, service-kit **78** (+24: evaluator deny precedence over all org/resource/ancestor combinations, default deny, accessible scopes, TTL, route scanning, **Nest app with an undecorated tenant route fails `init()`**), billing-service 2, core-api **18** (−6 interim resolver tests removed, +8 compiled-set/explain tests), worker 15 |
+| Format | `pnpm format:check` | clean |
+| Integration | `pnpm test:int` | **14/14 tasks**: db-core 7, db-billing 6, core-api **70** (auth-flows 6, organizations 5, cross-tenant 7, tenant-isolation 3, rate-limit 1, internal-ping 11, **rbac-security 20, rbac-flows 13, internal-authz 4**), billing-service **20** (internal-ping 11, **principal 9**), worker **6** (event-pipeline 3, M1 1, **tenancy-jobs 2**) — all pass |
+| Drift | `pnpm --filter @nexuscore/db-{core,billing} db:migrate:drift` | “No difference detected.” (both) — **no schema change, no new migration** |
+| Internal e2e | `pnpm test:e2e:internal` | 13 tests, 13 pass, 0 fail |
+| Playwright M1 | `pnpm test:e2e:web` (and once more via `pnpm --filter @nexuscore/web test:e2e`) | 1/1 passed both times; all servers stopped afterwards (ports 3100/4000/4100/4200/4300/4400 free) |
+| Seed | `pnpm db:seed` (twice for db-core) | idempotent: `permissions=19 systemRoles=4 … changed=0 orgAuthzBumped=0`; dev DB migrated + seeded |
+| Dependency audit | `pnpm audit --prod --audit-level high` | 2 high — the **same two** pre-existing Prisma-CLI findings (deepmerge-ts, effect); no dependency added |
+
+SECURITY §4 coverage (all against real Postgres/Redis): **#2** member of A → 403 `NOT_A_MEMBER` on B's `/`, `/context`, `/members`, `/roles`, `/permissions`, `/invitations`; B's slug as id → 404; `/me/organizations` lists own orgs only; denials audited. **#3** admin creates a role with `billing.manage` → 422 `PRIVILEGE_ESCALATION` (no row); adding it via PUT or an ALLOW override → 422, DENY override allowed; member self-assign → 403, admin self-assign → 422 `self_modification`; non-owner assigns / invites the owner role → 422 `owner_only`; admin suspend/remove owner → 422; system role PATCH/PUT/DELETE → 409; override on owner → 422; privileged denials audited `DENIED`. **#4** generated from the router: a role-less ACTIVE member gets 403 `PERMISSION_DENIED` on **every** `@RequirePermissions` tenant route (> 20), `/context` (MemberOnly) 200 with `permissions: []`; DENY override beats the member role grant and its removal restores access on the next request; boot failure on an undecorated route (unit). **#5** removal mid-session: authz_version +1 in DB and `authz:ver` published, next core request 403 on `/members`, `/context`, `/`, compiled set of the old version never reused, `/internal/v1/authz/resolve` → `membership: null`, grants deleted, `membership.removed` + `authorization.changed` outbox rows; suspended → 403 then reactivated → 200; role change effective on the next request; sign-out → `sess:revoked` + resolve `authenticated: false`; **billing side** (principal.int): cached principal reused until `authz:ver` changes, then re-resolved → 403 `NOT_A_MEMBER`; `user:ver` bump → re-resolve; `sess:revoked` → 401 without calling core; core down + no cache → 503. **#6** accept after expiry → 410 (row → EXPIRED, preview 410); two concurrent accepts → exactly one 200 + one 410, one membership; third → 410; old token after resend → 410, new works; different verified email → 403 `invitation_email_mismatch`; revoked → 410; unknown token → 410; only the SHA-256 hash is stored.
+
+### Chunk A design notes / deviations
+
+* **No Prisma schema change.** Decline has no `DECLINED` enum value: a declined invitation is `REVOKED` with `revoked_by_id` = invitee and audit action `invitation.declined`. `invitations.ttl_days` comes from core-api env `INVITATION_TTL_DAYS` (default 7) until the settings registry (P7).
+* **Contracts (additive, shared files):** `auth/rbac.ts` (Zod request schemas + `Member`, `MemberDetail`, `MemberRoleAssignment`, `PermissionOverride`, `Invitation`, `InvitationPreview`, `AcceptInvitationResponse`, `Role`, `PermissionDefinition`, `RBAC_RULES`, `emptyCommandRequestSchema`), `AccessibleScopes`, `resolvePrincipalRequestSchema`, event payload types (`MembershipCreated/Removed`, `InvitationCreated/Accepted`), `EVENT_SUBSCRIPTIONS['authorization.changed']`, `REDIS_KEYS.authzCatalog / billingPrincipalUser / rateLimit`, `CACHE_TTL_SECONDS.authzCatalog`. **Widened:** `OrganizationContext.entitlements` is now `EntitlementSnapshot | null` (null until P5-3; noted in API-CONTRACTS §6.5).
+* Command routes without input (`reactivate`, `resend`, `leave`) take a strict empty body so a smuggled `organizationId` → 400 (harness rule). The cross-tenant “foreign resource id” check now accepts 400 for write probes whose empty body fails validation first, requires 404 for every GET/DELETE, and asserts B's rows are untouched.
+* Entitlement gates are **not** enforced yet: `limit.members` on invite / accept / reactivate (P5-4) and `flag.custom_roles` on role writes (P5-3) — marked in code.
+* Owner-only scope: an admin cannot suspend / reactivate / remove an owner membership (422 `owner_only`), an extension of §6.2 to keep owners out of non-owner reach.
+* Grant ceiling on `PUT roles/:id/permissions` checks only **added** keys (removing grants never escalates).
+* Billing principal cache keys use the versions read from Redis **at request time** (missing key → `0`); a Redis error on that read → 503 (fail closed). `CORE_INTERNAL_CLIENT` refusals (4xx) are also surfaced as 503.
+* billing-service's internal ping controller is now `@Public()` (the new global PrincipalGuard otherwise applies).
+* New config: core-api `INVITATION_TTL_DAYS`, `INVITATION_PREVIEW_RATE_LIMIT`; worker `INVITATION_EXPIRY_SCAN_INTERVAL_MS` (documented in `.env.example`).
+
+### Open items from chunk A
+
+1. P4-8 web (chunk B), then M2 sign-off (“Invite → accept → assign roles/overrides → permission-gated UI and API”).
+2. billing-service platform-admin principal path (§10 step 6) and real billing routes (P5-0+); the PrincipalGuard is proven with a probe controller + a stub core that verifies service tokens — no cross-process core↔billing authorization e2e yet.
+3. `override.expire-scan` job (ARCHITECTURE §9) not implemented — expired overrides are already ignored by the resolver and caches never outlive `nextExpiry`; the job would only clean rows.
+4. Module install/activate `authz_version` bumps and module permissions in the catalog arrive with P8 (catalog query already includes permissions of ACTIVE modules).
+5. CI not run on GitHub (unchanged).
 
 ## Database changes
 

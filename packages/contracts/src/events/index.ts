@@ -83,7 +83,22 @@ export type OrganizationDeletedEvent = IntegrationEvent<
   'organization.deleted',
   { organizationId: string; deletedAt: string }
 >;
-export type MembershipRemovedEvent = IntegrationEvent<'membership.removed', { membershipId: string; userId: string }>;
+export type MembershipCreatedEvent = IntegrationEvent<
+  'membership.created',
+  { membershipId: string; userId: string; invitationId: string | null; roleKeys: string[] }
+>;
+export type MembershipRemovedEvent = IntegrationEvent<
+  'membership.removed',
+  { membershipId: string; userId: string; reason: 'removed' | 'left' }
+>;
+export type InvitationCreatedEvent = IntegrationEvent<
+  'invitation.created',
+  { invitationId: string; email: string; roleKeys: string[]; expiresAt: string }
+>;
+export type InvitationAcceptedEvent = IntegrationEvent<
+  'invitation.accepted',
+  { invitationId: string; membershipId: string; userId: string }
+>;
 export type AuthorizationChangedEvent = IntegrationEvent<
   'authorization.changed',
   { organizationId: string; authzVersion: number }
@@ -188,6 +203,8 @@ export const EVENT_SUBSCRIPTIONS: Readonly<Partial<Record<EventType, readonly Ev
   'membership.removed': ['events.core'],
   'invitation.created': ['events.core'],
   'invitation.accepted': ['events.core'],
+  // durable backup of the post-commit `authz:ver` Redis write (AUTHORIZATION §7)
+  'authorization.changed': ['events.core'],
   'module.installing': ['events.core'],
   'module.installed': ['events.core'],
   'module.deactivated': ['events.core'],

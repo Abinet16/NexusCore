@@ -8,3 +8,5 @@ export { SmtpMailer, type SmtpMailerOptions } from './modules/notifications/infr
 export { renderEmail, type RenderedEmail } from './modules/notifications/domain/email-templates.js';
 export { createDeliverEmailHandler } from './modules/notifications/events/deliver-email.handler.js';
 export { enqueueEmail } from './modules/notifications/application/email-requests.js';
+export { expirePendingInvitations, INVITATION_EXPIRE_SCAN_JOB } from './domain/jobs/invitation-expiry.js';
+export { AUTHZ_VERSION_SYNC_CONSUMER, createAuthzVersionSyncHandler } from './domain/authz-version-sync.handler.js';

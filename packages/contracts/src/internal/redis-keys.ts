@@ -8,6 +8,8 @@ export const REDIS_KEYS = {
   /** owner core-api: compiled permission set. */
   authzSet: (orgId: string, membershipId: string, authzVersion: number) =>
     `authz:v1:${orgId}:${membershipId}:${authzVersion}`,
+  /** owner core-api: permission keys valid in the org (core + permissions of ACTIVE modules). */
+  authzCatalog: (orgId: string, authzVersion: number) => `authz:mods:v1:${orgId}:${authzVersion}`,
   /** owner core-api: per-user version (disable, revoke-all, platform role change). */
   userVersion: (userId: string) => `user:ver:${userId}`,
   /** owner core-api: revoked session marker (TTL 2 × billing principal cache TTL). */
@@ -15,6 +17,10 @@ export const REDIS_KEYS = {
   /** owner billing-service: cached ResolvePrincipalResponse. */
   billingPrincipal: (sessionTokenHash: string, orgId: string, authzVersion: number, userVersion: number) =>
     `bctx:v1:${sessionTokenHash}:${orgId}:${authzVersion}:${userVersion}`,
+  /** owner billing-service: user id of a session (known after the first resolve; selects `user:ver`). */
+  billingPrincipalUser: (sessionTokenHash: string) => `bctx:uid:${sessionTokenHash}`,
+  /** owner core-api: fixed-window rate-limit counter for a public endpoint + client address. */
+  rateLimit: (bucket: string, client: string) => `rl:${bucket}:${client}`,
   /** owner billing-service: current entitlements_version, SET post-commit on every bump. */
   entitlementsVersion: (orgId: string) => `ent:ver:${orgId}`,
   /** owner core-api: cached snapshot from billing internal API. */
@@ -32,6 +38,7 @@ export const REDIS_KEYS = {
 
 export const CACHE_TTL_SECONDS = {
   authzSet: 600,
+  authzCatalog: 600,
   billingPrincipal: 60,
   revokedSession: 120,
   entitlementsSnapshot: 600,

@@ -3,7 +3,9 @@
  *
  * Exposes the `core` Prisma client (role `nexus_core`, schema `core`) and the core domain's
  * integration-event handlers, run by the worker:
- *   * `events.core`          — core consumers (none in P3; entitlements mirror, audit ingest… follow),
+ *   * `events.core`          — core consumers: `authorization.publish-version` (P4; entitlements mirror,
+ *                              audit ingest… follow),
+ *   * `tenancy` jobs         — `invitation.expire-scan` (expirePendingInvitations, P4-5),
  *   * `events.notifications` — `notification.deliver-email` (P3-2) through the SMTP Mailer adapter.
  * No HTTP controllers.
  */
@@ -16,11 +18,12 @@ import {
   type OnModuleInit,
 } from '@nestjs/common';
 import { PrismaClient } from '@nexuscore/db-core';
-import type { HealthIndicator } from '@nexuscore/service-kit';
+import { type HealthIndicator, REDIS_CLIENT, type Redis } from '@nexuscore/service-kit';
 
 import { createDeliverEmailHandler } from '../modules/notifications/events/deliver-email.handler.js';
 import type { Mailer } from '../modules/notifications/domain/mailer.js';
 import { SmtpMailer } from '../modules/notifications/infrastructure/smtp-mailer.adapter.js';
+import { createAuthzVersionSyncHandler } from './authz-version-sync.handler.js';
 import type { CoreEventHandler } from './core-event-handler.js';
 
 export type { CoreDbTransaction, CoreEventHandler } from './core-event-handler.js';
@@ -73,8 +76,9 @@ export class CoreDomainDbHealthIndicator implements HealthIndicator {
   }
 }
 
-/** Core-domain event handlers on `events.core` (consumer name → effect). */
-export const coreEventHandlers: readonly CoreEventHandler[] = [];
+/** Core-domain event handlers on `events.core` (consumer name → effect); Redis-backed ones need a client. */
+export const coreEventHandlers = (redis: Redis | null): readonly CoreEventHandler[] =>
+  redis ? [createAuthzVersionSyncHandler(redis)] : [];
 
 /** Handlers on `events.notifications`, built around the configured Mailer. */
 export const coreNotificationHandlers = (mailer: Mailer): readonly CoreEventHandler[] => [
@@ -103,7 +107,11 @@ export class CoreDomainModule {
           provide: CORE_DB,
           useFactory: () => new PrismaClient({ datasourceUrl: options.databaseUrl, log: ['warn', 'error'] }),
         },
-        { provide: CORE_EVENT_HANDLERS, useValue: [...coreEventHandlers, ...(options.extraEventHandlers ?? [])] },
+        {
+          provide: CORE_EVENT_HANDLERS,
+          inject: [{ token: REDIS_CLIENT, optional: true }],
+          useFactory: (redis?: Redis) => [...coreEventHandlers(redis ?? null), ...(options.extraEventHandlers ?? [])],
+        },
         {
           provide: CORE_MAILER,
           useFactory: (): Mailer =>

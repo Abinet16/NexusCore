@@ -25,14 +25,20 @@ import { AuthorizationModule } from './modules/authorization/authorization.modul
 import { PermissionsGuard } from './modules/authorization/guards/permissions.guard.js';
 import { PlatformRoleGuard } from './modules/authorization/guards/platform-role.guard.js';
 import { TenantContextGuard } from './modules/organizations/guards/tenant-context.guard.js';
+import { InvitationsModule } from './modules/invitations/invitations.module.js';
+import { MembershipsModule } from './modules/memberships/memberships.module.js';
 import { OrganizationsModule } from './modules/organizations/organizations.module.js';
+import { PermissionsModule } from './modules/permissions/permissions.module.js';
+import { RolesModule } from './modules/roles/roles.module.js';
 import { UsersModule } from './modules/users/users.module.js';
 
 /**
  * core-api root module.
  * L0 infra: Config, Core (logger/pipe/envelope/filter), Database (db-core only), Redis, ServiceAuth,
  * Health (public listener), Internal (internal listener).
- * L1/L2 (Phase 3): AuditLogs, Auth (Better Auth), Authorization (interim org-wide), Users, Organizations.
+ * L1/L2: AuditLogs, Auth (Better Auth), Authorization (compiled-set resolver, P4-2/3), Users, Organizations,
+ * Memberships, Invitations, Roles, Permissions (P4-4…P4-7). Startup fails when a tenant route declares no
+ * permission (TenantRouteCheckModule).
  *
  * Global guard chain (registration order = execution order, ARCHITECTURE §5.4):
  *   SessionGuard (default-deny, `@Public()` opts out) → PlatformRoleGuard (`/admin/*`) →
@@ -69,6 +75,10 @@ export class AppModule {
         AuthorizationModule,
         UsersModule,
         OrganizationsModule,
+        MembershipsModule,
+        InvitationsModule,
+        RolesModule,
+        PermissionsModule,
       ],
       providers: [
         { provide: APP_GUARD, useExisting: SessionGuard },

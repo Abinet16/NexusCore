@@ -23,6 +23,18 @@ export const DOMAIN_EVENT_QUEUES = {
   billing: EVENT_QUEUES.BILLING,
 } as const satisfies Record<DomainName, EventQueue>;
 
+/** Periodic tenancy maintenance (ARCHITECTURE §9): invitation.expire-scan, … */
+export const TENANCY_QUEUE = 'tenancy' as const;
+
+/** A repeatable job owned by the worker (BullMQ job scheduler `every`, one processor per job name). */
+export interface ScheduledJob {
+  queue: string;
+  /** Job name = scheduler id (one scheduler per name). */
+  name: string;
+  everyMs: number;
+  run(): Promise<unknown>;
+}
+
 /** Email delivery queue — its consumer runs with the core DB role (inbox in `core.inbox_events`). */
 export const NOTIFICATIONS_QUEUE = EVENT_QUEUES.NOTIFICATIONS;
 

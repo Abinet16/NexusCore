@@ -1,7 +1,7 @@
 import { Controller, Get, UseGuards } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
 import type { ServiceName, ServiceTokenClaims } from '@nexuscore/contracts';
-import { ServiceCaller, ServiceTokenGuard } from '@nexuscore/service-kit';
+import { Public, ServiceCaller, ServiceTokenGuard } from '@nexuscore/service-kit';
 
 export interface InternalPingResponse {
   service: ServiceName;
@@ -13,6 +13,7 @@ export interface InternalPingResponse {
  * GET /internal/v1/ping on the internal listener (:4200) — proves signed service-to-service calls
  * (P2-13). Any permitted caller (INTERNAL_SCOPE_MATRIX: core-api, worker) with a valid token.
  */
+@Public()
 @ApiExcludeController()
 @UseGuards(ServiceTokenGuard)
 @Controller('internal/v1')

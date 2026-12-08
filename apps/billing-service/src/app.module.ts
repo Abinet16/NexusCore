@@ -1,4 +1,5 @@
 import { type DynamicModule, Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import type { Logger } from '@nexuscore/observability';
 import {
   HealthModule,
@@ -17,9 +18,11 @@ import type { BillingServiceConfig } from './config/billing-service.config.js';
 import { DatabaseModule } from './database/database.module.js';
 import { BillingDbHealthIndicator } from './database/prisma.service.js';
 import { InternalModule } from './internal/internal.module.js';
+import { PrincipalGuard } from './modules/principal/guards/principal.guard.js';
+import { PrincipalModule } from './modules/principal/principal.module.js';
 
 /**
- * billing-service root module (P2-8 skeleton: no business modules yet).
+ * billing-service root module (P2-8 skeleton + PrincipalModule, P4-10: no business routes yet).
  * L0 infra: Config, Core (logger/pipe/envelope/filter), Database (db-billing only), Redis, ServiceAuth,
  * Health (public listener), Internal (internal listener).
  */
@@ -49,7 +52,10 @@ export class AppModule {
           instances: [new PeerServiceHealthIndicator('core-api', config.CORE_INTERNAL_URL)],
         }),
         InternalModule,
+        PrincipalModule,
       ],
+      // Global default-deny end-user guard (AUTHORIZATION §10); `@Public()` opts out (health, internal, webhooks).
+      providers: [{ provide: APP_GUARD, useExisting: PrincipalGuard }],
     };
   }
 }

@@ -3,8 +3,12 @@
  *
  * Seeds:
  *   1. Core permission catalog (CORE_PERMISSION_DEFINITIONS from @nexuscore/contracts).
- *   2. System roles (organization_id NULL, is_system = true) and their core grants.
- *      `owner` has no stored grants: it resolves to ALL permissions at runtime.
+ *   2. System roles (organization_id NULL, is_system = true) and their core grants — exactly
+ *      SYSTEM_ROLE_GRANTS: missing grants are added, stale CORE grants removed (module default grants, added by
+ *      the registry sync, are left alone). `owner` has no stored grants: it resolves to ALL permissions at runtime.
+ *   3. When step 1/2 changed anything, every organization's `authz_version` is bumped (AUTHORIZATION §7:
+ *      global changes invalidate all compiled permission sets; the Redis `authz:ver` keys follow on the next
+ *      RBAC change or via the API's per-request version read — core reads the DB version on every request).
  *
  * Not yet seeded (later phases): platform settings registry (P7-2), first-party modules +
  * module permissions (registry sync, P8), dev platform admin + demo org (needs Better Auth, P3).
@@ -40,8 +44,13 @@ const SYSTEM_ROLE_DEFINITIONS: Readonly<Record<SystemRoleKey, { name: string; de
   },
 };
 
-async function seedCore(prisma: PrismaClient): Promise<void> {
-  await prisma.$transaction(async (tx) => {
+async function seedCore(prisma: PrismaClient): Promise<{ changed: number; bumpedOrganizations: number }> {
+  return prisma.$transaction(async (tx) => {
+    let changed = 0;
+    const before = await tx.permission.findMany({
+      where: { key: { in: CORE_PERMISSION_DEFINITIONS.map((d) => d.key) } },
+      select: { key: true, description: true, isDeprecated: true },
+    });
     // 1. Permission catalog (code is the source of truth for core permissions).
     for (const def of CORE_PERMISSION_DEFINITIONS) {
       await tx.permission.upsert({
@@ -49,6 +58,11 @@ async function seedCore(prisma: PrismaClient): Promise<void> {
         create: { key: def.key, description: def.description, moduleId: null },
         update: { description: def.description, isDeprecated: false },
       });
+    }
+
+    for (const def of CORE_PERMISSION_DEFINITIONS) {
+      const old = before.find((p) => p.key === def.key);
+      if (!old || old.description !== def.description || old.isDeprecated) changed++;
     }
 
     const permissionIds = new Map(
@@ -83,21 +97,35 @@ async function seedCore(prisma: PrismaClient): Promise<void> {
         if (!permissionId) throw new Error(`seed: permission ${permKey} missing for role ${key}`);
         return { roleId: role.id, permissionId };
       });
-      await tx.rolePermission.createMany({ data: grants, skipDuplicates: true });
+      const added = await tx.rolePermission.createMany({ data: grants, skipDuplicates: true });
+      // stale core grants (removed from SYSTEM_ROLE_GRANTS): only core permissions (module_id NULL)
+      const removed = await tx.rolePermission.deleteMany({
+        where: {
+          roleId: role.id,
+          permission: { moduleId: null },
+          permissionId: { notIn: grants.map((g) => g.permissionId) },
+        },
+      });
+      changed += added.count + removed.count;
     }
+
+    const bumped = changed > 0 ? await tx.organization.updateMany({ data: { authzVersion: { increment: 1 } } }) : null;
+    return { changed, bumpedOrganizations: bumped?.count ?? 0 };
   });
 }
 
 async function main(): Promise<void> {
   const prisma = new PrismaClient();
   try {
-    await seedCore(prisma);
+    const result = await seedCore(prisma);
     const [permissions, roles, grants] = await Promise.all([
       prisma.permission.count(),
       prisma.role.count({ where: { isSystem: true } }),
       prisma.rolePermission.count(),
     ]);
-    console.warn(`[db-core seed] permissions=${permissions} systemRoles=${roles} rolePermissions=${grants}`);
+    console.warn(
+      `[db-core seed] permissions=${permissions} systemRoles=${roles} rolePermissions=${grants} changed=${result.changed} orgAuthzBumped=${result.bumpedOrganizations}`,
+    );
   } finally {
     await prisma.$disconnect();
   }

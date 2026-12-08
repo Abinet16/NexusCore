@@ -15,9 +15,10 @@ import type { WorkerConfig } from '../config/worker.config.js';
 import { type EventJobProcessor, InvalidEventJobError } from '../events/domain-event-consumer.js';
 import type { OutboxRelay } from '../outbox/outbox-relay.js';
 import { QueueRegistry } from './queue-registry.js';
-import { bullConnection, type DomainName, OUTBOX_QUEUES } from './queues.js';
+import { bullConnection, type DomainName, OUTBOX_QUEUES, type ScheduledJob } from './queues.js';
 
 export const DOMAIN_RUNTIMES = Symbol.for('nexuscore.worker.domain-runtimes');
+export const SCHEDULED_JOBS = Symbol.for('nexuscore.worker.scheduled-jobs');
 
 export interface DomainRuntime {
   domain: DomainName;
@@ -38,6 +39,7 @@ export class QueueWorkersService implements OnApplicationBootstrap, OnModuleDest
     @Inject(LOGGER) private readonly logger: Logger,
     @Inject(DOMAIN_RUNTIMES) private readonly runtimes: DomainRuntime[],
     private readonly queues: QueueRegistry,
+    @Inject(SCHEDULED_JOBS) private readonly scheduled: ScheduledJob[],
   ) {}
 
   /** Not awaited by Nest: an unreachable Redis must not block the health listener from starting. */
@@ -68,6 +70,31 @@ export class QueueWorkersService implements OnApplicationBootstrap, OnModuleDest
           'domain worker started',
         );
       }
+    }
+    // scheduled maintenance jobs: one worker per queue, dispatching by job name
+    const byQueue = new Map<string, ScheduledJob[]>();
+    for (const job of this.scheduled) byQueue.set(job.queue, [...(byQueue.get(job.queue) ?? []), job]);
+    for (const [queue, jobs] of byQueue) {
+      this.workers.push(
+        this.createWorker(queue, 1, async (job) => {
+          const scheduled = jobs.find((j) => j.name === job.name);
+          if (!scheduled) throw new UnrecoverableError(`no processor for ${queue}/${job.name}`);
+          const result = await runUntraced(() => scheduled.run());
+          return result;
+        }),
+      );
+      await Promise.all(
+        jobs.map((job) =>
+          this.queues
+            .get(queue)
+            .upsertJobScheduler(
+              job.name,
+              { every: job.everyMs },
+              { name: job.name, opts: { removeOnComplete: true, removeOnFail: { count: 100 } } },
+            ),
+        ),
+      );
+      this.logger.info({ queue, jobs: jobs.map((j) => j.name) }, 'scheduled jobs registered');
     }
     await Promise.all(
       this.runtimes.map(({ domain }) =>

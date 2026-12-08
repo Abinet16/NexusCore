@@ -26,6 +26,12 @@ export class SessionRevocationService {
     }
   }
 
+  /** Current `user:ver:{userId}` (0 when never bumped). Throws when Redis is unavailable (fail closed). */
+  async userVersion(userId: string): Promise<number> {
+    const raw = await this.redis.get(REDIS_KEYS.userVersion(userId));
+    return raw ? Number(raw) : 0;
+  }
+
   /** Bumps the user's version (invalidates every cached principal of the user). Returns the new value. */
   async bumpUserVersion(userId: string): Promise<number | null> {
     try {

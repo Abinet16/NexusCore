@@ -15,6 +15,8 @@ import {
   CoreDomainDbHealthIndicator,
   type CoreEventHandler,
   CoreDomainModule,
+  expirePendingInvitations,
+  INVITATION_EXPIRE_SCAN_JOB,
   type Mailer,
 } from '@nexuscore/core-api/domain';
 import type { Logger } from '@nexuscore/observability';
@@ -30,8 +32,13 @@ import type { WorkerConfig } from './config/worker.config.js';
 import { DomainEventConsumer } from './events/domain-event-consumer.js';
 import { type OutboxRelayClient, OutboxRelay } from './outbox/outbox-relay.js';
 import { QueueRegistry } from './queues/queue-registry.js';
-import { DOMAIN_RUNTIMES, type DomainRuntime, QueueWorkersService } from './queues/queue-workers.service.js';
-import { DOMAIN_EVENT_QUEUES, NOTIFICATIONS_QUEUE } from './queues/queues.js';
+import {
+  DOMAIN_RUNTIMES,
+  type DomainRuntime,
+  QueueWorkersService,
+  SCHEDULED_JOBS,
+} from './queues/queue-workers.service.js';
+import { DOMAIN_EVENT_QUEUES, NOTIFICATIONS_QUEUE, type ScheduledJob, TENANCY_QUEUE } from './queues/queues.js';
 
 export interface WorkerModuleOptions {
   /** Extra consumers per domain (integration tests). */
@@ -117,6 +124,22 @@ export class WorkerModule {
               consumers: [
                 new DomainEventConsumer('billing', DOMAIN_EVENT_QUEUES.billing, billingDb, billingHandlers, logger),
               ],
+            },
+          ],
+        },
+        {
+          provide: SCHEDULED_JOBS,
+          inject: [CORE_DB],
+          useFactory: (coreDb: CoreDbClient): ScheduledJob[] => [
+            {
+              queue: TENANCY_QUEUE,
+              name: INVITATION_EXPIRE_SCAN_JOB,
+              everyMs: config.INVITATION_EXPIRY_SCAN_INTERVAL_MS,
+              run: async () => {
+                const expired = await expirePendingInvitations(coreDb);
+                if (expired > 0) logger.info({ expired }, 'invitations expired');
+                return { expired };
+              },
             },
           ],
         },

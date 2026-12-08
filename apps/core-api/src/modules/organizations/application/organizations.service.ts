@@ -12,6 +12,7 @@ import {
   type CreateOrganizationRequest,
   type MyOrganization,
   type Organization,
+  type OrganizationContext,
   type OrganizationCreatedEvent,
   type OrganizationStatus,
   type OrganizationUpdatedEvent,
@@ -23,7 +24,10 @@ import { AppException, writeOutboxEvent } from '@nexuscore/service-kit';
 import { TransactionHost } from '../../../database/transaction-host.js';
 import { AuditService } from '../../audit-logs/application/audit.service.js';
 import type { AuthPrincipal, RequestTenant } from '../../auth/auth.types.js';
+import { AuthorizationService } from '../../authorization/application/authorization.service.js';
 import { AuthzVersionPublisher } from '../../authorization/application/authz-version.publisher.js';
+import { isOrgScope } from '../../authorization/domain/permission-set.js';
+import { AuthorizationRepository } from '../../authorization/infrastructure/authorization.repository.js';
 import { candidateSlug } from '../domain/slug.js';
 import { MembershipsRepository } from '../infrastructure/memberships.repository.js';
 import { type OrganizationRow, OrganizationsRepository } from '../infrastructure/organizations.repository.js';
@@ -58,7 +62,51 @@ export class OrganizationsService {
     private readonly systemRoles: SystemRolesRepository,
     private readonly audit: AuditService,
     private readonly authzVersions: AuthzVersionPublisher,
+    private readonly authz: AuthorizationService,
+    private readonly authzRows: AuthorizationRepository,
   ) {}
+
+  /**
+   * GET /orgs/:orgId/context (P4-7, permissions part): organization, the caller's membership + org-wide
+   * roles, effective org-wide permissions and resource-scoped grants for UI gating only (the API stays
+   * authoritative). Entitlements / subscription / modules / navigation are filled by P5-3 / P8; until then
+   * `entitlements` and `subscription` are null and the lists empty.
+   */
+  async context(tenant: RequestTenant): Promise<OrganizationContext> {
+    const [org, set, rows] = await Promise.all([
+      this.organizations.findById(tenant.organizationId),
+      this.authz.permissionSet(tenant),
+      this.authzRows.loadMembershipRows(tenant, tenant.membershipId),
+    ]);
+    if (!org) throw new AppException('ORGANIZATION_NOT_FOUND', 'Organization not found.');
+    const permissions = await this.authz.effectivePermissions(tenant);
+    const denied = new Set(set.scopedDenies.map((t) => t.join('\u0000')));
+    return {
+      organization: {
+        id: org.id,
+        name: org.name,
+        slug: org.slug,
+        logoUrl: org.logoUrl,
+        status: org.status.toLowerCase() as OrganizationStatus,
+      },
+      membership: {
+        id: tenant.membershipId,
+        status: 'active',
+        roles: rows.assignments
+          .filter((a) => isOrgScope(tenant.organizationId, a.scopeType, a.scopeId))
+          .map((a) => ({ id: a.role.id, key: a.role.key, name: a.role.name, isSystem: a.role.isSystem })),
+      },
+      permissions: permissions as OrganizationContext['permissions'],
+      scopedPermissions: set.scopedGrants
+        .filter((t) => !denied.has(t.join('\u0000')))
+        .map(([permission, type, id]) => ({ permission, scope: { type, id } })),
+      entitlements: null,
+      subscription: null,
+      modules: [],
+      navigation: [],
+      entitlementsDegraded: false,
+    };
+  }
 
   async create(principal: AuthPrincipal, input: CreateOrganizationRequest): Promise<Organization> {
     const ownerRoleId = await this.systemRoles.findIdByKey(SYSTEM_ROLES.OWNER);

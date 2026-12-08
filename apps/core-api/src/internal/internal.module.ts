@@ -3,6 +3,8 @@ import type { Logger } from '@nexuscore/observability';
 import { InternalHttpClient, LOGGER, SERVICE_CONFIG, ServiceTokenSigner } from '@nexuscore/service-kit';
 
 import type { CoreApiConfig } from '../config/core-api.config.js';
+import { OrganizationsModule } from '../modules/organizations/organizations.module.js';
+import { CoreInternalController } from './core-internal.controller.js';
 import { InternalPingController } from './internal-ping.controller.js';
 
 /** Signed client for billing-service's internal API (:4200); consumed by EntitlementsClientModule (Phase 5). */
@@ -10,7 +12,8 @@ export const BILLING_INTERNAL_CLIENT = Symbol.for('core-api.billing-internal-cli
 
 /** Internal listener (:4100) controllers + outgoing internal clients (ARCHITECTURE §5.1 InternalModule). */
 @Module({
-  controllers: [InternalPingController],
+  imports: [OrganizationsModule],
+  controllers: [InternalPingController, CoreInternalController],
   providers: [
     {
       provide: BILLING_INTERNAL_CLIENT,

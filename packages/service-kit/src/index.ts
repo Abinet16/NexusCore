@@ -28,3 +28,6 @@ export * from './util/ids.js';
 export * from './auth/public.decorator.js';
 export * from './auth/session-token.js';
 export * from './tenancy/tenant-scope.js';
+export * from './authz/authz-evaluator.js';
+export * from './authz/authz-decorators.js';
+export * from './authz/tenant-route-check.module.js';

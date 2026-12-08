@@ -59,7 +59,13 @@ export async function startWorker(options: WorkerModuleOptions = {}): Promise<Te
     close: async () => {
       await app.close();
       const { Queue } = await import('bullmq');
-      const names = [...Object.values(OUTBOX_QUEUES), 'events.core', 'events.billing', 'events.notifications'];
+      const names = [
+        ...Object.values(OUTBOX_QUEUES),
+        'events.core',
+        'events.billing',
+        'events.notifications',
+        'tenancy',
+      ];
       for (const name of names) {
         const q = new Queue(name, { connection: { url: process.env.REDIS_URL, maxRetriesPerRequest: null }, prefix });
         await q.obliterate({ force: true });

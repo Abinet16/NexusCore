@@ -26,6 +26,10 @@ export const coreApiEnv = baseServiceEnv
      * production (local dev). Always on in production.
      */
     AUTH_SECURE_COOKIES: optionalBoolean,
+    /** Invitation lifetime in days (`invitations.ttl_days`, AUTHORIZATION §1.4). */
+    INVITATION_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
+    /** Fixed-window limit of GET /public/invitations/:token per client address and minute. */
+    INVITATION_PREVIEW_RATE_LIMIT: z.coerce.number().int().min(1).max(10_000).default(30),
     /** Better Auth rate limiting on Redis (SECURITY §3.1). Default on; integration tests may turn it off. */
     AUTH_RATE_LIMIT_ENABLED: optionalBoolean,
     /**

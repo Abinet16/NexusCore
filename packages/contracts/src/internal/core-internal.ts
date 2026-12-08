@@ -1,6 +1,8 @@
 /**
  * core-api internal API (consumed by billing-service and worker). Base: /internal/v1 on :4100.
  */
+import { z } from 'zod';
+
 import type { MembershipStatus, OrganizationStatus } from '../auth/context.js';
 import type { PermissionKey, PlatformRole, SystemRoleKey } from '../auth/permissions.js';
 
@@ -11,6 +13,11 @@ export interface ResolvePrincipalRequest {
   /** When present, membership + permissions for this org are resolved. */
   organizationId?: string;
 }
+
+export const resolvePrincipalRequestSchema = z.strictObject({
+  cookieHeader: z.string().max(16_384),
+  organizationId: z.string().max(64).optional(),
+});
 
 /** Compiled permission set for one membership (same structure core caches). */
 export interface CompiledPermissionSet {

@@ -46,6 +46,12 @@ export interface ScopedGrant {
   scope: AuthorizationScope;
 }
 
+/**
+ * Result of `resolveAccessibleScopes(set, permission, resourceType)` (AUTHORIZATION §4): `all` when the
+ * permission is held org-wide (minus `deniedIds`), otherwise the explicit resource ids it is held on.
+ */
+export type AccessibleScopes = { all: true; deniedIds: string[] } | { all: false; ids: string[]; deniedIds: string[] };
+
 export interface EffectivePermissions {
   membershipId: string;
   /** Org-wide effective permission keys (after deny precedence). */
@@ -96,7 +102,12 @@ export interface OrganizationContext {
   membership: { id: string; status: MembershipStatus; roles: RoleSummary[] };
   permissions: PermissionKey[];
   scopedPermissions: ScopedGrant[];
-  entitlements: EntitlementSnapshot;
+  /**
+   * Entitlement snapshot from core's billing snapshot cache. `null` until the core EntitlementsClient
+   * exists (P5-3) or when no snapshot (not even last-known-good) is available — UIs must treat `null` as
+   * "unknown" and rely on API answers (403 ENTITLEMENT_REQUIRED).
+   */
+  entitlements: EntitlementSnapshot | null;
   subscription: {
     id: string;
     status: SubscriptionStatus;
