@@ -1,13 +1,18 @@
+import Link from 'next/link';
 import type { ReactNode } from 'react';
 
-/** Auth pages shell (login, register, password recovery, invitations — Phase 3). */
+/** Auth pages shell (login, register, password recovery, email verification, invitations). */
 export function AuthShell({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-h-screen items-center justify-center p-6">
-      <div className="w-full max-w-md rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)] p-8 shadow-sm">
-        <div className="mb-6 text-center text-xl font-semibold text-[var(--color-brand)]">NexusCore</div>
+    <main className="flex min-h-screen items-center justify-center px-4 py-8 sm:p-6">
+      <div className="w-full max-w-md rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)] p-6 shadow-sm sm:p-8">
+        <div className="mb-6 text-center">
+          <Link href="/" className="text-xl font-semibold text-[var(--color-brand)]">
+            NexusCore
+          </Link>
+        </div>
         {children}
       </div>
-    </div>
+    </main>
   );
 }

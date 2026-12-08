@@ -1,0 +1,56 @@
+/**
+ * Thin wrapper over the Better Auth client (API-CONTRACTS §6.2): normalises `{ data, error }` results into
+ * thrown {@link AuthRequestError}s (so TanStack mutations and forms handle them uniformly) and fixes the
+ * redirect targets used in verification / reset emails. Only relative paths are sent — Better Auth's
+ * origin check accepts them and the links land on the web origin (`BETTER_AUTH_URL`).
+ */
+import type { SignInForm, SignUpForm } from '@nexuscore/contracts';
+
+import { authClient } from '@/lib/auth-client';
+import { AuthRequestError } from '@/lib/error-messages';
+
+/** Landing page after the verification link (Better Auth appends `?error=…` on failure). */
+export const VERIFY_EMAIL_CALLBACK_PATH = '/verify-email?status=verified';
+/** Reset-password page; Better Auth appends `?token=…` (valid) or `?error=INVALID_TOKEN`. */
+export const RESET_PASSWORD_REDIRECT_PATH = '/reset-password';
+
+interface AuthResult<T> {
+  data: T | null;
+  error: { status: number; statusText?: string; code?: string | undefined; message?: string | undefined } | null;
+}
+
+async function unwrap<T>(call: () => Promise<AuthResult<T>>): Promise<T | null> {
+  let result: AuthResult<T>;
+  try {
+    result = await call();
+  } catch {
+    throw new AuthRequestError(0, null, 'The server could not be reached.');
+  }
+  if (result.error) {
+    const { status, code, message, statusText } = result.error;
+    throw new AuthRequestError(status, code ?? null, message ?? statusText ?? 'Request failed');
+  }
+  return result.data;
+}
+
+export const authApi = {
+  signUp: (input: SignUpForm) =>
+    unwrap(() =>
+      authClient.signUp.email({
+        name: input.name,
+        email: input.email,
+        password: input.password,
+        callbackURL: VERIFY_EMAIL_CALLBACK_PATH,
+      }),
+    ),
+  signIn: (input: SignInForm) =>
+    unwrap(() => authClient.signIn.email({ email: input.email, password: input.password })),
+  signOut: () => unwrap(() => authClient.signOut()),
+  resendVerification: (email: string) =>
+    unwrap(() => authClient.sendVerificationEmail({ email, callbackURL: VERIFY_EMAIL_CALLBACK_PATH })),
+  requestPasswordReset: (email: string) =>
+    unwrap(() => authClient.requestPasswordReset({ email, redirectTo: RESET_PASSWORD_REDIRECT_PATH })),
+  resetPassword: (token: string, newPassword: string) => unwrap(() => authClient.resetPassword({ token, newPassword })),
+};
+
+export type AuthApi = typeof authApi;

@@ -6,13 +6,22 @@ export function PublicShell({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col">
       <header className="border-b border-[var(--color-border)] bg-[var(--color-surface)]">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-6">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
           <Link href="/" className="text-lg font-semibold text-[var(--color-brand)]">
             NexusCore
           </Link>
-          <nav className="flex gap-6 text-sm text-[var(--color-text-muted)]">
+          <nav className="flex items-center gap-4 text-sm text-[var(--color-text-muted)] sm:gap-6">
             <Link href="/status" className="hover:text-[var(--color-text)]">
               System status
+            </Link>
+            <Link href="/login" className="hover:text-[var(--color-text)]">
+              Sign in
+            </Link>
+            <Link
+              href="/register"
+              className="rounded-[var(--radius-md)] bg-[var(--color-brand)] px-3 py-1.5 font-medium text-white hover:bg-[var(--color-brand-hover)]"
+            >
+              Get started
             </Link>
           </nav>
         </div>

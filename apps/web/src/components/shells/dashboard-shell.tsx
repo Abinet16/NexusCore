@@ -1,20 +1,29 @@
 'use client';
 
 import { Layout, Typography } from 'antd';
+import Link from 'next/link';
 import type { ReactNode } from 'react';
 
 /**
  * Authenticated shell (organization workspace and platform admin). Navigation is generated in Phase 9
  * from core navigation + installed modules + effective permissions (Frontend Agent brief); until then
- * the sider is an empty placeholder.
+ * the sider holds the optional `sider` placeholder. The sider collapses below the `lg` breakpoint.
  */
 export function DashboardShell({
   title,
   subtitle,
+  headerStart,
+  headerEnd,
+  sider,
   children,
 }: {
-  title: string;
+  title?: string;
   subtitle?: string;
+  /** Left side of the header (e.g. organization switcher); replaces title/subtitle when given. */
+  headerStart?: ReactNode;
+  /** Right side of the header (e.g. user menu). */
+  headerEnd?: ReactNode;
+  sider?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -26,14 +35,30 @@ export function DashboardShell({
         collapsedWidth={0}
         className="border-r border-[var(--color-border)]"
       >
-        <div className="flex h-14 items-center px-6 text-lg font-semibold text-[var(--color-brand)]">NexusCore</div>
+        <Link href="/" className="flex h-14 items-center px-6 text-lg font-semibold !text-[var(--color-brand)]">
+          NexusCore
+        </Link>
+        {sider ? (
+          <nav aria-label="Workspace" className="px-3 py-2">
+            {sider}
+          </nav>
+        ) : null}
       </Layout.Sider>
       <Layout>
-        <Layout.Header className="flex items-center gap-3 border-b border-[var(--color-border)] !px-6">
-          <Typography.Text strong>{title}</Typography.Text>
-          {subtitle ? <Typography.Text type="secondary">{subtitle}</Typography.Text> : null}
+        <Layout.Header className="flex items-center justify-between gap-3 border-b border-[var(--color-border)] !px-4 sm:!px-6">
+          <div className="flex min-w-0 items-center gap-3">
+            {headerStart ?? (
+              <>
+                {title ? <Typography.Text strong>{title}</Typography.Text> : null}
+                {subtitle ? <Typography.Text type="secondary">{subtitle}</Typography.Text> : null}
+              </>
+            )}
+          </div>
+          {headerEnd ? <div className="flex shrink-0 items-center gap-2">{headerEnd}</div> : null}
         </Layout.Header>
-        <Layout.Content className="p-6">{children}</Layout.Content>
+        <Layout.Content className="p-4 max-lg:pt-14 sm:p-6 sm:max-lg:pt-14">
+          <main>{children}</main>
+        </Layout.Content>
       </Layout>
     </Layout>
   );

@@ -1,6 +1,6 @@
 # NexusCore — Development Progress
 
-Last updated: 2026-12-08 (Phase 3 chunk A) · Maintained by: Master Orchestrator
+Last updated: 2026-12-08 (Phase 3 chunk B) · Maintained by: Master Orchestrator
 
 ## Phase status
 
@@ -8,7 +8,7 @@ Last updated: 2026-12-08 (Phase 3 chunk A) · Maintained by: Master Orchestrator
 |---|---|---|---|
 | 1 | Product requirements & architecture | **Complete (revision 2, three services)** | User reviewed revision 1 on 2026-12-07 and requested ≤ 3 backend services + Prisma 6; revision 2 applies this |
 | 2 | Monorepo & infrastructure foundation | **Implemented (chunks A–D); M0 verified locally — CI not yet run on GitHub; 2 HIGH dependency findings need a decision** | See “Phase 2 — Week 1 status” below |
-| 3 | Authentication & multi-tenancy | **In progress — chunk A (backend P3-1…P3-7) implemented and verified locally; chunk B (web P3-8) pending** | See “Phase 3 — chunk A status” below; M1 backend chain proven by an integration test |
+| 3 | Authentication & multi-tenancy | **Implemented (chunks A + B, P3-1…P3-8); M1 verified locally end-to-end through the web UI — CI not yet run on GitHub** | See “Phase 3 — chunk A status” and “Phase 3 — chunk B status” below |
 | 4 | Membership & authorization | Not started | |
 | 5 | Subscription & entitlement engine | Not started | |
 | 6 | Payment integrations & invoicing | Not started | |
@@ -133,7 +133,7 @@ Last updated: 2026-12-08 (Phase 3 chunk A) · Maintained by: Master Orchestrator
 | P3-6 Tenant scoping: `TENANT_MODELS` (db-core, db-billing) + `createTenantScopedClient` (service-kit) + `createTenantClient` / `TenantRepository` / `TransactionHost` (core-api) + `dataAccess` lint rule (core-api, billing-service) | Done | `packages/service-kit/src/tenancy/tenant-scope.ts`, `packages/config/eslint/index.mjs` |
 | P3-7 Cross-tenant matrix harness generated from the Nest router | Done | `apps/core-api/src/__tests__/cross-tenant.int.test.ts` |
 | Dev platform admin seed (credentials from env / git-ignored `.env.local`, never committed) | Done | `apps/core-api/src/cli/seed-platform-admin.ts` (`pnpm db:seed`) |
-| P3-8 Web pages | Not started (chunk B) | |
+| P3-8 Web pages | Done (chunk B) | see “Phase 3 — chunk B status” |
 
 ### Verification actually performed (chunk A, 2026-12-08, macOS arm64, Node 22.23.1, Compose infra: postgres, redis, mailpit)
 
@@ -163,7 +163,51 @@ Integration coverage (all against real Postgres/Redis/Mailpit): register → ver
 
 1. **Image size / scan regression (needs DevOps decision):** `pnpm deploy --prod` of core-api now contains better-auth's *optional* peers resolved from the workspace (`next`, `react`, `react-dom`, `prisma` CLI) — local deploy `node_modules` 706 MB. Options: pnpm peer-resolution setting in `pnpm-workspace.yaml` (shared file, not touched) or pruning in `core-api.Dockerfile`. Docker images were **not rebuilt/scanned** in chunk A.
 2. Express `trust proxy` is not configured, so audit `ip_address` is the immediate peer (web/ingress) address; Better Auth's limiter uses `X-Forwarded-For` (+ `AUTH_TRUSTED_PROXIES`).
-3. Not in chunk A (later items): `GET /orgs/:orgId/context` (P4-7), Redis org cache `org:v1:{orgId}` (guard re-reads per request), API `OriginGuard` (SECURITY §3.2), billing `ensure` API + provisioning scan (P5-0), `authz_version` bump publisher usage for RBAC changes (P4), web pages (P3-8).
+3. Not in chunk A (later items): `GET /orgs/:orgId/context` (P4-7), Redis org cache `org:v1:{orgId}` (guard re-reads per request), API `OriginGuard` (SECURITY §3.2), billing `ensure` API + provisioning scan (P5-0), `authz_version` bump publisher usage for RBAC changes (P4).
+
+## Phase 3 — chunk B status (2026-12-08, web P3-8)
+
+| Item | Status | Where |
+|---|---|---|
+| Better Auth browser client (`better-auth/react`, pinned **1.7.29** = core-api) behind a thin wrapper that normalises `{ data, error }` into `AuthRequestError`; same-origin `/api/auth` through the rewrites | Done | `apps/web/src/lib/auth-client.ts`, `src/features/auth/auth-api.ts` |
+| Pages: `/login`, `/register`, `/verify-email` (“check your inbox” + resend, landing of the email link `?status=verified`, link errors `?error=` + resend), `/forgot-password`, `/reset-password` (`?token=` / `?error=INVALID_TOKEN`) | Done | `src/app/(auth)/**`, `src/features/auth/**` |
+| `/select-organization` (memberships from `GET /me/organizations`, empty state, create organization via `POST /orgs`), account header with user menu | Done | `src/app/(app)/select-organization`, `src/features/organizations/**`, `src/components/shells/account-shell.tsx` |
+| Workspace `/o/[orgSlug]`: slug resolved against the caller’s memberships (404 state otherwise), header with organization switcher + user menu (sign out), sider placeholder (real navigation P9), overview from `GET /orgs/:orgId` | Done | `src/app/(app)/o/[orgSlug]/**`, `src/features/workspace/**`, `src/components/shells/dashboard-shell.tsx` |
+| Route protection: Next 16 `src/proxy.ts` (cookie-presence check only, UX) → `/login?next=…` for `/o/**`, `/select-organization`, `/account/**`, `/admin/**`; client redirect on API 401; open-redirect-safe `next` handling | Done | `src/proxy.ts`, `src/lib/session-cookie.ts`, `src/lib/safe-redirect.ts` |
+| After login → safe `next`, else last workspace (localStorage, re-validated against memberships), else picker | Done | `src/features/session/post-login.ts` |
+| Contract error codes → UI messages (Better Auth codes + `/api/v1` envelope codes, `VALIDATION_FAILED` details → form fields, 409 slug conflict → slug field); loading / empty / error+retry states; labelled forms, `role=alert`/`status` live regions; responsive (checked at 390 px and 1280 px) | Done | `src/lib/error-messages.ts` |
+| Form validation from shared Zod schemas (`@nexuscore/contracts`) via `zodRule()` | Done | `src/lib/form-rules.ts`; new additive contracts `auth/credentials.ts` |
+| Playwright E2E M1 + root script `pnpm test:e2e:web` (builds apps, Playwright starts core-api, billing-service, worker and `next start` on **E2E_WEB_PORT=3100**) | Done | `apps/web/playwright.config.ts`, `apps/web/e2e/**` |
+| CI job `e2e-web` (Postgres/Redis/Mailpit services, migrate, seed, keys, Chromium, Playwright; report uploaded on failure) | Written + `actionlint` clean; **not yet executed on GitHub** | `.github/workflows/ci.yml` |
+
+### Verification actually performed (chunk B, 2026-12-08, macOS arm64, Node 22.23.1, Compose infra: postgres, redis, mailpit)
+
+| Check | Command | Result |
+|---|---|---|
+| Lint / typecheck / unit tests / build (no cache) | `pnpm turbo run lint typecheck test build --force` | **40/40 tasks successful**. Unit: config 21, ui 2, observability 8, service-kit 54, billing-service 2, core-api 16, worker 15, **web 94** (+66: 15 suites — api-client, edge routes, health, safe redirect, error messages, zod form rules, proxy, post-login, auth wrapper, login / register / password-recovery / verify-email components, organization hooks, create-organization form, workspace shell incl. sign-out) |
+| Boundary lint | probe file importing `@prisma/client`, `@nexuscore/db-core`, `@nexuscore/core-api/domain` from web | 3 × `no-restricted-imports` errors (rules hold); web source imports none of them |
+| Format | `pnpm format:check` | clean |
+| **Playwright M1** | `pnpm test:e2e:web` / `pnpm --filter @nexuscore/web test:e2e` | **1/1 passed** — 5 consecutive passes after disabling the auth rate limiter for E2E (3 back-to-back + 2 later, incl. the root script); before that change one back-to-back run failed with 429 (≈ 10 s per run). Flow: anonymous `/select-organization` → `/login?next=…` → register → “check your inbox” → sign-in before verification refused (`EMAIL_NOT_VERIFIED` + resend) → verification email delivered by the worker, read from the Mailpit API (link on the web origin `/api/auth/verify-email`) → link opened in a second browser context → “Email verified” → login → picker empty state → create organization → `/o/<derived-slug>` with switcher, overview (status `active`, role Owner) → picker → switch back → sign out → protected page redirects, `GET /api/v1/me` 401 → login again lands in the last workspace. All four servers stopped afterwards; test users/orgs (`m1-e2e-*@example.test`) remain in the dev DB |
+| Workflow lint | `docker run rhysd/actionlint:1.7.7` | no findings |
+| Dependency audit | `pnpm audit --prod --audit-level high` | 2 high — the same two pre-existing Prisma-CLI findings; no new advisories from the added packages |
+
+### M1 checklist (ROADMAP §3: sign up → verify email → create org → see workspace; cross-tenant harness; billing provisioning)
+
+| Criterion | Result | Evidence |
+|---|---|---|
+| Sign up → verify email → create org → see workspace (UI) | **Pass (local)** | Playwright M1 spec above |
+| Cross-tenant harness passing on existing routes | **Pass (local)** | chunk A `cross-tenant.int.test.ts` (7) |
+| `organization.created` provisions billing account (free plan), exactly once | **Pass (local)** | chunk A `m1-provisioning.int.test.ts`; the E2E run uses the same worker relay |
+| CI green | **Not verified** | workflow (incl. new `e2e-web` job) not yet run on GitHub; security/docker jobs still expected red on the 2 Prisma-CLI findings |
+
+### Chunk B design notes / deviations
+
+* **Contracts (additive, shared file):** `packages/contracts/src/auth/credentials.ts` — `PASSWORD_MIN_LENGTH` (10) / `PASSWORD_MAX_LENGTH` (128) mirroring core-api's Better Auth config, `emailSchema`, `newPasswordSchema`, `signUpFormSchema`, `signInFormSchema`, `emailOnlyFormSchema`, `resetPasswordFormSchema`, `AUTH_ERROR_CODES`. No endpoint or payload change. core-api still hard-codes 10/128 (could import the constants later).
+* Verification `callbackURL` = `/verify-email?status=verified` (Better Auth appends `?error=…` on failure); reset `redirectTo` = `/reset-password`. Only relative paths are sent (accepted by Better Auth's origin check).
+* Proxy is an optimistic cookie-presence check (Next 16 guidance); it does not redirect signed-in users away from `/login` to avoid loops with a stale/revoked cookie. Authorization stays in the API.
+* Workspace bootstrap resolves slug → org id through `GET /me/organizations` until `GET /orgs/:orgId/context` exists (P4-7).
+* E2E: core-api runs with `AUTH_RATE_LIMIT_ENABLED=false` (overridable via `E2E_AUTH_RATE_LIMIT=true`) — back-to-back local runs hit the real per-IP sign-in limiter (the UI correctly showed “Too many attempts”); the limiter keeps its own integration test. core-api/billing-service ports stay 4000/4300 because rewrite targets are baked at build time; only the web port is configurable.
+* New web deps: `better-auth@1.7.29`, `zod@^4.6.7` (already in the workspace); dev: `@playwright/test@~1.65.2`, `jest-environment-jsdom@^30.5.2`, `@testing-library/{react,dom,user-event,jest-dom}`. Web Jest now also runs `*.test.tsx` (SWC TSX transform; jsdom per file via docblock). Root `.gitignore` gains Playwright output dirs; root `package.json` gains `test:e2e:web`.
 
 ## Database changes
 

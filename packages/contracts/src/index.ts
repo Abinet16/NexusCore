@@ -7,6 +7,7 @@ export * from './api/pagination.js';
 export * from './auth/permissions.js';
 export * from './auth/context.js';
 export * from './auth/users.js';
+export * from './auth/credentials.js';
 export * from './tenancy/organizations.js';
 export * from './notifications/email.js';
 export * from './billing/money.js';

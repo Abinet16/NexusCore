@@ -5,6 +5,8 @@
 #   integration   Postgres 16 + Redis 7 service containers → role/schema init script → migrations
 #                 (migrator roles) → prisma drift check → seed (runtime roles) → integration tests
 #                 (per service, cross-schema isolation, worker outbox→inbox) → dev keys → internal e2e
+#   e2e-web       same services → build, migrate, seed, dev keys → Playwright M1 flow through the web UI
+#                 (core-api, billing-service, worker and `next start` started by Playwright)
 #   security      gitleaks (secrets in history), pnpm audit + osv-scanner (dependencies)
 #   docker        build every image (BuildKit + GHA cache) and scan it with Trivy
 # =============================================================================
@@ -135,6 +137,91 @@ jobs:
         run: pnpm keys:generate
       - name: Internal e2e (signed ping both directions over real processes)
         run: pnpm test:e2e:internal
+
+  e2e-web:
+    name: Web E2E (Playwright, milestone M1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: nexuscore
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: change-me-postgres-dev
+        ports: ['5435:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d nexuscore"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ['6382:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      mailpit:
+        image: axllent/mailpit:v1.27
+        ports: ['1025:1025', '8025:8025']
+        options: >-
+          --health-cmd "/mailpit readyz"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      E2E_WEB_PORT: '3100'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - name: Turbo cache
+        uses: actions/cache@v4
+        with:
+          path: .turbo/cache
+          key: turbo-e2e-web-${{ runner.os }}-${{ github.sha }}
+          restore-keys: turbo-e2e-web-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
+      - name: Env files from committed examples (dev placeholders only, no secrets)
+        run: |
+          cp .env.example .env
+          for f in apps/*/.env.example packages/*/.env.example; do cp "$f" "${f%.example}"; done
+      - name: Init schemas & roles (infra/postgres-init/01-schemas.sql)
+        env:
+          PGPASSWORD: change-me-postgres-dev
+          NEXUS_MIGRATOR_CORE_DB_PASSWORD: change-me-migrator-core-dev
+          NEXUS_MIGRATOR_BILLING_DB_PASSWORD: change-me-migrator-billing-dev
+          NEXUS_CORE_DB_PASSWORD: change-me-core-dev
+          NEXUS_BILLING_DB_PASSWORD: change-me-billing-dev
+        run: psql -h 127.0.0.1 -p 5435 -U postgres -d nexuscore -v ON_ERROR_STOP=1 -f infra/postgres-init/01-schemas.sql
+      - name: Build
+        run: pnpm build
+      - name: Migrate & seed
+        run: pnpm db:migrate:core && pnpm db:migrate:billing && pnpm db:seed
+      - name: Generate dev service keys and BETTER_AUTH_SECRET (git-ignored .env.local)
+        run: pnpm keys:generate
+      - name: Playwright browser cache
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Install Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm --filter @nexuscore/web exec playwright install --with-deps chromium
+      - name: Install Chromium system dependencies (cached browser)
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: pnpm --filter @nexuscore/web exec playwright install-deps chromium
+      - name: Playwright M1 flow (register → verify → login → create org → workspace → logout)
+        run: pnpm --filter @nexuscore/web test:e2e
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            apps/web/playwright-report
+            apps/web/test-results
+          retention-days: 7
 
   security:
     name: Secret & dependency scanning

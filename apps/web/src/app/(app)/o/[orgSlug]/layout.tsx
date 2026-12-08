@@ -1,22 +1,11 @@
-import type { ReactNode } from 'react';
-
-import { DashboardShell } from '@/components/shells/dashboard-shell';
+import { WorkspaceShell } from '@/features/workspace/workspace-shell';
 
 /**
- * Organization workspace (`/o/:orgSlug/**`, tenant context in the URL — ADR-0003). Session, membership
- * and context bootstrap (`GET /api/v1/orgs/:orgId/context`) are wired in Phase 3/4.
+ * Organization workspace (`/o/:orgSlug/**`, tenant context in the URL — ADR-0003). The slug is resolved
+ * client-side against `GET /api/v1/me/organizations`; `GET /api/v1/orgs/:orgId/context` becomes the
+ * workspace bootstrap with Phase 4 (P4-7).
  */
-export default async function OrganizationLayout({
-  children,
-  params,
-}: {
-  children: ReactNode;
-  params: Promise<{ orgSlug: string }>;
-}) {
+export default async function OrganizationLayout({ children, params }: LayoutProps<'/o/[orgSlug]'>) {
   const { orgSlug } = await params;
-  return (
-    <DashboardShell title="Organization" subtitle={orgSlug}>
-      {children}
-    </DashboardShell>
-  );
+  return <WorkspaceShell orgSlug={orgSlug}>{children}</WorkspaceShell>;
 }
