@@ -3,7 +3,8 @@
  * AUTHORIZATION §6 — grant ceiling, owner-only `owner` role, no self-modification, system roles immutable
  * (409), last owner kept. Every mutation is an AuthzChangeService unit of work (authz_version++, audit with
  * before/after, outbox, post-commit `authz:ver`).
- * `flag.custom_roles` (entitlement) is enforced on create/update/permissions once EntitlementGuard exists (P5-3).
+ * `flag.custom_roles` is enforced on create / update / permissions by `@RequireFeature` (EntitlementGuard, P5-4);
+ * deleting custom roles stays possible after a downgrade.
  */
 import { Injectable } from '@nestjs/common';
 import {

@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { MemberRoleAssignment, Role } from '@nexuscore/contracts';
-import type { PaginatedResult } from '@nexuscore/service-kit';
+import { type PaginatedResult, RequireFeature } from '@nexuscore/service-kit';
 
 import { ResourceIdPipe } from '../../../common/resource-id.pipe.js';
 import type { RequestTenant } from '../../auth/auth.types.js';
@@ -39,6 +39,7 @@ export class RolesController {
   @Post()
   @HttpCode(201)
   @RequirePermissions('roles.manage')
+  @RequireFeature('flag.custom_roles')
   @ApiOperation({ summary: 'Create a custom role (422 PRIVILEGE_ESCALATION beyond the caller’s permissions)' })
   create(@CurrentTenant() tenant: RequestTenant, @Body() body: CreateRoleDto): Promise<Role> {
     return this.roles.create(tenant, body);
@@ -46,6 +47,7 @@ export class RolesController {
 
   @Patch(':roleId')
   @RequirePermissions('roles.manage')
+  @RequireFeature('flag.custom_roles')
   @ApiOperation({ summary: 'Rename / describe a custom role (409 for system roles)' })
   update(
     @CurrentTenant() tenant: RequestTenant,
@@ -57,6 +59,7 @@ export class RolesController {
 
   @Put(':roleId/permissions')
   @RequirePermissions('roles.manage')
+  @RequireFeature('flag.custom_roles')
   @ApiOperation({ summary: 'Replace the permission set of a custom role' })
   setPermissions(
     @CurrentTenant() tenant: RequestTenant,
