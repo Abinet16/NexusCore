@@ -1,0 +1,31 @@
+/**
+ * billing-service business modules of Phase 5 (catalog, subscriptions, entitlements, admin, internal API).
+ * Domain providers are shared with the worker (BILLING_DOMAIN_PROVIDERS); `BILLING_DB` is the PrismaService.
+ */
+import { Module } from '@nestjs/common';
+
+import { BILLING_DOMAIN_PROVIDERS } from '../domain/billing-domain.providers.js';
+import { BillingInternalController } from '../internal/billing-internal.controller.js';
+import { InternalModule } from '../internal/internal.module.js';
+import { CoreDirectoryAdapter } from './accounts/infrastructure/core-directory.adapter.js';
+import { AdminBillingController } from './admin/controllers/admin-billing.controller.js';
+import { CatalogService } from './catalog/application/catalog.service.js';
+import { PublicPlansController } from './catalog/controllers/public-plans.controller.js';
+import { CatalogRepository } from './catalog/infrastructure/catalog.repository.js';
+import { EntitlementOverridesService } from './entitlements/application/entitlement-overrides.service.js';
+import { SubscriptionsService } from './subscriptions/application/subscriptions.service.js';
+import { BillingController } from './subscriptions/controllers/billing.controller.js';
+
+@Module({
+  imports: [InternalModule],
+  controllers: [BillingController, PublicPlansController, AdminBillingController, BillingInternalController],
+  providers: [
+    ...BILLING_DOMAIN_PROVIDERS,
+    CatalogRepository,
+    CatalogService,
+    CoreDirectoryAdapter,
+    EntitlementOverridesService,
+    SubscriptionsService,
+  ],
+})
+export class BillingModule {}

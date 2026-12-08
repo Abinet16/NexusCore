@@ -16,15 +16,17 @@ import {
 import { PrismaClient } from '@nexuscore/db-billing';
 import type { HealthIndicator } from '@nexuscore/service-kit';
 
-import { orgProvisioningHandler } from '../modules/accounts/events/org-provisioning.handler.js';
+import { AccountProvisioningService } from '../modules/accounts/application/account-provisioning.service.js';
+import { createOrgProvisioningHandler } from '../modules/accounts/events/org-provisioning.handler.js';
+import { BILLING_DOMAIN_PROVIDERS } from './billing-domain.providers.js';
 import type { BillingEventHandler } from './billing-event-handler.js';
+import { BILLING_DB, type BillingDbClient } from './tokens.js';
+
+export { BILLING_DB, type BillingDbClient, BillingTransactionHost } from './tokens.js';
 
 export type { BillingDbTransaction, BillingEventHandler } from './billing-event-handler.js';
 
-export const BILLING_DB = Symbol.for('nexuscore.billing-domain.db');
 export const BILLING_EVENT_HANDLERS = Symbol.for('nexuscore.billing-domain.event-handlers');
-
-export type BillingDbClient = PrismaClient;
 
 /** Readiness probe: the connection lands in schema `billing` and the role can read its own tables. */
 export async function verifyBillingDatabase(client: Pick<PrismaClient, '$queryRaw'>): Promise<void> {
@@ -58,7 +60,9 @@ export class BillingDomainDbHealthIndicator implements HealthIndicator {
 }
 
 /** Billing-domain event handlers (consumer name → effect). */
-export const billingEventHandlers: readonly BillingEventHandler[] = [orgProvisioningHandler];
+export const billingEventHandlers = (provisioning: AccountProvisioningService): readonly BillingEventHandler[] => [
+  createOrgProvisioningHandler(provisioning),
+];
 
 export interface BillingDomainOptions {
   /** `BILLING_DATABASE_URL` (role `nexus_billing`, `?schema=billing`). */
@@ -78,11 +82,19 @@ export class BillingDomainModule {
           provide: BILLING_DB,
           useFactory: () => new PrismaClient({ datasourceUrl: options.databaseUrl, log: ['warn', 'error'] }),
         },
-        { provide: BILLING_EVENT_HANDLERS, useValue: [...billingEventHandlers, ...(options.extraEventHandlers ?? [])] },
+        ...BILLING_DOMAIN_PROVIDERS,
+        {
+          provide: BILLING_EVENT_HANDLERS,
+          inject: [AccountProvisioningService],
+          useFactory: (provisioning: AccountProvisioningService) => [
+            ...billingEventHandlers(provisioning),
+            ...(options.extraEventHandlers ?? []),
+          ],
+        },
         BillingDbLifecycle,
         BillingDomainDbHealthIndicator,
       ],
-      exports: [BILLING_DB, BILLING_EVENT_HANDLERS, BillingDomainDbHealthIndicator],
+      exports: [BILLING_DB, BILLING_EVENT_HANDLERS, BillingDomainDbHealthIndicator, ...BILLING_DOMAIN_PROVIDERS],
     };
   }
 }

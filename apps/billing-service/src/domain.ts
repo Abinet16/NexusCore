@@ -4,3 +4,10 @@
  */
 export * from './domain/billing-domain.module.js';
 export { ORG_PROVISIONING_CONSUMER } from './modules/accounts/events/org-provisioning.handler.js';
+export {
+  BILLING_LIFECYCLE_JOBS,
+  type ScanResult,
+  SubscriptionLifecycleService,
+} from './modules/subscriptions/application/subscription-lifecycle.service.js';
+export { AccountProvisioningService } from './modules/accounts/application/account-provisioning.service.js';
+export { EntitlementsService } from './modules/entitlements/application/entitlements.service.js';

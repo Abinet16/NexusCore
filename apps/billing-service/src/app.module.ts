@@ -19,6 +19,7 @@ import { DatabaseModule } from './database/database.module.js';
 import { BillingDbHealthIndicator } from './database/prisma.service.js';
 import { InternalModule } from './internal/internal.module.js';
 import { PrincipalGuard } from './modules/principal/guards/principal.guard.js';
+import { BillingModule } from './modules/billing.module.js';
 import { PrincipalModule } from './modules/principal/principal.module.js';
 
 /**
@@ -53,6 +54,7 @@ export class AppModule {
         }),
         InternalModule,
         PrincipalModule,
+        BillingModule,
       ],
       // Global default-deny end-user guard (AUTHORIZATION §10); `@Public()` opts out (health, internal, webhooks).
       providers: [{ provide: APP_GUARD, useExisting: PrincipalGuard }],
