@@ -10,3 +10,9 @@ export { createDeliverEmailHandler } from './modules/notifications/events/delive
 export { enqueueEmail } from './modules/notifications/application/email-requests.js';
 export { expirePendingInvitations, INVITATION_EXPIRE_SCAN_JOB } from './domain/jobs/invitation-expiry.js';
 export { AUTHZ_VERSION_SYNC_CONSUMER, createAuthzVersionSyncHandler } from './domain/authz-version-sync.handler.js';
+export {
+  AUDIT_INGEST_CONSUMER,
+  auditIngestHandler,
+  ENTITLEMENTS_MIRROR_CONSUMER,
+  entitlementsMirrorHandler,
+} from './domain/billing-events.handlers.js';

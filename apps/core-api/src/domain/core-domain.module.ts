@@ -24,6 +24,7 @@ import { createDeliverEmailHandler } from '../modules/notifications/events/deliv
 import type { Mailer } from '../modules/notifications/domain/mailer.js';
 import { SmtpMailer } from '../modules/notifications/infrastructure/smtp-mailer.adapter.js';
 import { createAuthzVersionSyncHandler } from './authz-version-sync.handler.js';
+import { auditIngestHandler, entitlementsMirrorHandler } from './billing-events.handlers.js';
 import type { CoreEventHandler } from './core-event-handler.js';
 
 export type { CoreDbTransaction, CoreEventHandler } from './core-event-handler.js';
@@ -78,7 +79,9 @@ export class CoreDomainDbHealthIndicator implements HealthIndicator {
 
 /** Core-domain event handlers on `events.core` (consumer name → effect); Redis-backed ones need a client. */
 export const coreEventHandlers = (redis: Redis | null): readonly CoreEventHandler[] =>
-  redis ? [createAuthzVersionSyncHandler(redis)] : [];
+  redis
+    ? [createAuthzVersionSyncHandler(redis), entitlementsMirrorHandler, auditIngestHandler]
+    : [entitlementsMirrorHandler, auditIngestHandler];
 
 /** Handlers on `events.notifications`, built around the configured Mailer. */
 export const coreNotificationHandlers = (mailer: Mailer): readonly CoreEventHandler[] => [
