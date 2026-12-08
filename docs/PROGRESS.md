@@ -10,7 +10,7 @@ Last updated: 2026-12-08 (Phase 4 chunk B) · Maintained by: Master Orchestrator
 | 2 | Monorepo & infrastructure foundation | **Implemented (chunks A–D); M0 verified locally — CI not yet run on GitHub; 2 HIGH dependency findings need a decision** | See “Phase 2 — Week 1 status” below |
 | 3 | Authentication & multi-tenancy | **Implemented (chunks A + B, P3-1…P3-8); M1 verified locally end-to-end through the web UI — CI not yet run on GitHub** | See “Phase 3 — chunk A status” and “Phase 3 — chunk B status” below |
 | 4 | Membership & authorization | **Implemented (chunks A + B, P4-1…P4-10); M2 verified locally end-to-end through the web UI — CI not yet run on GitHub** | See “Phase 4 — chunk A status” and “Phase 4 — chunk B status” below |
-| 5 | Subscription & entitlement engine | Not started | |
+| 5 | Subscription & entitlement engine | **Chunk A (backend) partially implemented** — see “Phase 5 — chunk A status” | P5-1 admin write CRUD, P5-5 usage, P5-7 web outstanding |
 | 6 | Payment integrations & invoicing | Not started | |
 | 7 | Audit logs, settings & notifications | Not started | |
 | 8 | Plugin & module infrastructure | Not started | |
@@ -313,6 +313,24 @@ M2 Playwright flow (two browser contexts, real services): owner registers → ve
 
 1. Run CI on GitHub (`e2e-web` now runs M1 + M2) and record the result.
 2. P9: full navigation (modules + org configuration), member detail page, paging of the roles table, entitlement-aware gating once `/context.entitlements` is populated (P5-3).
+
+## Phase 5 — chunk A status (2026-12-08, backend)
+
+| Item | Status |
+|---|---|
+| P5-0 `ensure` (internal + admin), shared `AccountProvisioningService` (consumer, ensure, scan), worker `billing.provisioning-scan` (updates core mirror); platform-admin path in `PrincipalGuard` (§10 step 6, `@PlatformRoles`, default deny on `/admin/*`) | Done |
+| P5-1 `GET /public/plans`, `GET /orgs/:orgId/billing/plans`, admin `GET /admin/billing/plans|features|subscriptions`, entitlement overrides PUT/DELETE | Done |
+| P5-1 admin plan/price/plan-entitlement **write** CRUD, FeatureCatalogSync | **Not done** (request schemas exist in `contracts/billing/api.ts`) |
+| P5-2 pure `SubscriptionStateMachine`, `SubscriptionTransitions` (optimistic version, `subscription_events`, outbox status/plan events, `audit.record_requested`), admin manual transition | Done |
+| P5-3 `EntitlementsService` + `GET /internal/v1/entitlements/:orgId` (fallback for unknown orgs), `EntitlementChangeService` (account lock, version bump, `entitlements.changed`, post-commit `ent:ver` set-if-greater); core `EntitlementsClient` (max(ent:ver, mirror), `ent:v1` 10 min, `ent:lkg` 24 h, reads degrade, writes fail closed 503), `EntitlementGuard` + `@RequireFeature`, `/context` entitlements/subscription/`entitlementsDegraded`; core consumers `entitlements.mirror`, `audit.ingest` (minimal P7-1 slice) | Done |
+| P5-4 `limit.members` (ACTIVE + live PENDING invitations, advisory lock) on invite / accept / reactivate; `flag.custom_roles` on role create / rename / permissions; usage-gauges aligned with BILLING §6.1 | Done |
+| P5-5 UsageModule (consume, flush job, usage endpoints, `meter.api_requests` interceptor) | **Not done** — only `UsageMeter` + key parser in service-kit |
+| P5-6 trial (once, replaces free), change-plan without payment (paid → 422 `payment_required`), downgrade scheduling + over-limit 422, cancel now / at period end, resume, fallback plan; worker `billing.lifecycle` scans (trial expiry, period end, grace 7 d, suspension 30 d, override expiry) | Done (checkout: Phase 6) |
+| P5-8 SECURITY #8 + failure modes | Done: core `entitlements-security.int.test.ts` (5), billing `billing-lifecycle.int.test.ts` (7), billing `subscription-domain.test.ts` (8 unit) |
+
+Verification (2026-12-08): `pnpm turbo run lint typecheck test build` 40/40; `pnpm test:int` all pass (db-core 7, db-billing 6, billing-service 27, core-api 75, worker 6); `pnpm test:e2e:internal` 13/13; `pnpm test:e2e:web` 2/2 (M2 now starts a Starter trial via the API before creating a custom role); drift clean (no schema change); seeds idempotent.
+
+Deviations: no Idempotency-Key enforcement (P6-2); hard meters not enforced (P5-5 open); core test harness runs a signed billing stub (unlimited snapshot) by default; existing tests adjusted for the new audit/outbox consumers and one non-deterministic `findFirst`.
 
 ## Database changes
 

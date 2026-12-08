@@ -368,3 +368,9 @@ Successful checkout per provider (sandbox/mocked HTTP), failed payment, duplicat
 | Billing contacts for invoices | `billing_accounts.billing_email` if set, else core `billing-contacts` (users holding `billing.manage`) |
 
 **Failure modes**: core down → billing UI/API returns 503 (no principal), but webhooks, renewals, dunning and reconciliation continue; events to core queue until it recovers. Billing down → core keeps working with cached/last-known-good entitlements for reads; limit/feature-gated mutations without a current snapshot fail closed (503); billing pages show an outage banner.
+
+---
+
+## As implemented (Phase 5 chunk A, 2026-12-08)
+
+See PROGRESS.md “Phase 5 — chunk A status”. Phase 5 never creates a paid subscription without payment: free → paid answers 422 `meta.rule = payment_required` (`trialAvailable` hint); trials are the only route to a paid plan until Phase 6. Trial expiry without a payment method → `expired` → fallback plan. Not yet: admin plan/price write CRUD, FeatureCatalogSync, UsageModule, checkout.
