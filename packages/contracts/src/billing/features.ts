@@ -29,6 +29,8 @@ export interface FeatureEntitlement {
   limit: number | null;
   /** Current usage for limit/metered features, when computed. */
   used?: number;
+  /** Metered features only: the limit is a hard cap (plan metadata `hardMeters`); otherwise soft. */
+  hard?: boolean;
 }
 
 export interface EntitlementSnapshot {
