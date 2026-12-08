@@ -31,3 +31,5 @@ export * from './tenancy/tenant-scope.js';
 export * from './authz/authz-evaluator.js';
 export * from './authz/authz-decorators.js';
 export * from './authz/tenant-route-check.module.js';
+export * from './entitlements/entitlement-decorators.js';
+export * from './usage/usage-meter.js';
