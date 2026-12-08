@@ -10,10 +10,12 @@ import {
 import {
   CORE_DB,
   CORE_EVENT_HANDLERS,
+  CORE_NOTIFICATION_HANDLERS,
   type CoreDbClient,
   CoreDomainDbHealthIndicator,
   type CoreEventHandler,
   CoreDomainModule,
+  type Mailer,
 } from '@nexuscore/core-api/domain';
 import type { Logger } from '@nexuscore/observability';
 import {
@@ -29,11 +31,13 @@ import { DomainEventConsumer } from './events/domain-event-consumer.js';
 import { type OutboxRelayClient, OutboxRelay } from './outbox/outbox-relay.js';
 import { QueueRegistry } from './queues/queue-registry.js';
 import { DOMAIN_RUNTIMES, type DomainRuntime, QueueWorkersService } from './queues/queue-workers.service.js';
-import { DOMAIN_EVENT_QUEUES } from './queues/queues.js';
+import { DOMAIN_EVENT_QUEUES, NOTIFICATIONS_QUEUE } from './queues/queues.js';
 
 export interface WorkerModuleOptions {
   /** Extra consumers per domain (integration tests). */
   extraHandlers?: { core?: readonly CoreEventHandler[]; billing?: readonly BillingEventHandler[] };
+  /** Replaces the SMTP mailer (tests). */
+  mailer?: Mailer;
 }
 
 /**
@@ -60,6 +64,8 @@ export class WorkerModule {
         RedisModule.forRootAsync({ useFactory: () => ({ url: config.REDIS_URL, connectionName: 'worker' }) }),
         CoreDomainModule.forRoot({
           databaseUrl: config.CORE_DATABASE_URL,
+          mail: { smtpUrl: config.SMTP_URL, from: config.MAIL_FROM },
+          ...(options.mailer ? { mailer: options.mailer } : {}),
           ...(options.extraHandlers?.core ? { extraEventHandlers: options.extraHandlers.core } : {}),
         }),
         BillingDomainModule.forRoot({
@@ -74,10 +80,18 @@ export class WorkerModule {
         QueueRegistry,
         {
           provide: DOMAIN_RUNTIMES,
-          inject: [CORE_DB, CORE_EVENT_HANDLERS, BILLING_DB, BILLING_EVENT_HANDLERS, QueueRegistry],
+          inject: [
+            CORE_DB,
+            CORE_EVENT_HANDLERS,
+            CORE_NOTIFICATION_HANDLERS,
+            BILLING_DB,
+            BILLING_EVENT_HANDLERS,
+            QueueRegistry,
+          ],
           useFactory: (
             coreDb: CoreDbClient,
             coreHandlers: CoreEventHandler[],
+            notificationHandlers: CoreEventHandler[],
             billingDb: BillingDbClient,
             billingHandlers: BillingEventHandler[],
             queues: QueueRegistry,
@@ -85,18 +99,24 @@ export class WorkerModule {
             {
               domain: 'core',
               relay: new OutboxRelay(relayOptions('core', coreDb, queues)),
-              consumer: new DomainEventConsumer('core', DOMAIN_EVENT_QUEUES.core, coreDb, coreHandlers, logger),
+              consumers: [
+                new DomainEventConsumer('core', DOMAIN_EVENT_QUEUES.core, coreDb, coreHandlers, logger),
+                new DomainEventConsumer(
+                  'core',
+                  NOTIFICATIONS_QUEUE,
+                  coreDb,
+                  notificationHandlers,
+                  logger,
+                  config.NOTIFICATION_CONSUMER_CONCURRENCY,
+                ),
+              ],
             },
             {
               domain: 'billing',
               relay: new OutboxRelay(relayOptions('billing', billingDb, queues)),
-              consumer: new DomainEventConsumer(
-                'billing',
-                DOMAIN_EVENT_QUEUES.billing,
-                billingDb,
-                billingHandlers,
-                logger,
-              ),
+              consumers: [
+                new DomainEventConsumer('billing', DOMAIN_EVENT_QUEUES.billing, billingDb, billingHandlers, logger),
+              ],
             },
           ],
         },

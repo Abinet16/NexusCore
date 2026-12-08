@@ -7,6 +7,9 @@ import type { PipeTransform, Type } from '@nestjs/common';
 import type { ApiErrorDetail } from '@nexuscore/contracts';
 import { createZodValidationPipe } from 'nestjs-zod';
 
+/** DTO factory bound to the same nestjs-zod instance as {@link AppValidationPipe}. */
+export { createZodDto } from 'nestjs-zod';
+
 import { AppException } from './app-exception.js';
 
 interface ZodLikeIssue {

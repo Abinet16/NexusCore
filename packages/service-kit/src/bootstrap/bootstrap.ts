@@ -43,6 +43,11 @@ export interface ConfigureOptions {
   config: Pick<BaseServiceConfig, 'NODE_ENV' | 'SWAGGER_ENABLED'>;
   logger: Logger;
   swagger?: SwaggerInfo;
+  /**
+   * Additional routes served outside the `/api/v1` prefix (Nest route patterns), e.g. core-api's
+   * Better Auth handler `api/auth/{*path}` (API-CONTRACTS §1).
+   */
+  globalPrefixExclude?: string[];
 }
 
 const isInternalSocket = (socket: Socket): boolean =>
@@ -75,7 +80,9 @@ export function listenerGate(req: Request, res: Response, next: NextFunction): v
 /** Applies prefix, middleware, body limits and Swagger. Call before `app.init()`/listen. */
 export function configureServiceApp(app: NestExpressApplication, options: ConfigureOptions): void {
   const prefix = API_BASE_PATH.replace(/^\//, '');
-  app.setGlobalPrefix(prefix, { exclude: ['health/{*path}', 'internal/{*path}'] });
+  app.setGlobalPrefix(prefix, {
+    exclude: ['health/{*path}', 'internal/{*path}', ...(options.globalPrefixExclude ?? [])],
+  });
   app.useBodyParser('json', { limit: '1mb' });
   app.disable('x-powered-by');
   app.set('query parser', 'simple');

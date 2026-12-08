@@ -30,6 +30,11 @@ export const workerEnv = baseServiceEnv
     /** After this many failed publish attempts an outbox row becomes FAILED (alerting, manual replay). */
     OUTBOX_MAX_ATTEMPTS: positiveInt(10, 100),
     EVENT_CONSUMER_CONCURRENCY: positiveInt(10, 100),
+    /** Transactional email (P3-2): SMTP relay URL (local: Mailpit smtp://127.0.0.1:1025) and From header. */
+    SMTP_URL: z.string().regex(/^smtps?:\/\//, 'must be an smtp:// or smtps:// URL'),
+    MAIL_FROM: z.string().min(3).default('NexusCore <no-reply@nexuscore.local>'),
+    /** Concurrency of the `events.notifications` (email delivery) consumer. */
+    NOTIFICATION_CONSUMER_CONCURRENCY: positiveInt(5, 50),
   });
 
 export type WorkerConfig = z.infer<typeof workerEnv>;

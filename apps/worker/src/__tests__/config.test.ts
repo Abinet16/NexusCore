@@ -6,6 +6,7 @@ const valid = {
   CORE_DATABASE_URL: 'postgresql://nexus_core:x@127.0.0.1:5435/nexuscore?schema=core',
   BILLING_DATABASE_URL: 'postgresql://nexus_billing:x@127.0.0.1:5435/nexuscore?schema=billing',
   REDIS_URL: 'redis://127.0.0.1:6382',
+  SMTP_URL: 'smtp://127.0.0.1:1025',
 };
 
 describe('worker config', () => {
@@ -34,5 +35,13 @@ describe('worker config', () => {
 
   it('rejects unsafe queue prefixes', () => {
     expect(() => loadWorkerConfig({ ...valid, QUEUE_PREFIX: 'a:b' })).toThrow(/QUEUE_PREFIX/);
+  });
+
+  it('requires an SMTP URL for email delivery and defaults the sender', () => {
+    expect(loadWorkerConfig(valid)).toMatchObject({
+      MAIL_FROM: 'NexusCore <no-reply@nexuscore.local>',
+      NOTIFICATION_CONSUMER_CONCURRENCY: 5,
+    });
+    expect(() => loadWorkerConfig({ ...valid, SMTP_URL: 'http://mail' })).toThrow(/SMTP_URL/);
   });
 });

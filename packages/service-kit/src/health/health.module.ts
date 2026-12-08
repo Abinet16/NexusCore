@@ -20,6 +20,7 @@ import {
 import { ApiOkResponse, ApiServiceUnavailableResponse, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 
+import { Public } from '../auth/public.decorator.js';
 import { RawResponse } from '../http/envelope.interceptor.js';
 
 export type CheckStatus = 'up' | 'down';
@@ -101,6 +102,7 @@ export class PeerServiceHealthIndicator implements HealthIndicator {
 }
 
 @ApiTags('health')
+@Public()
 @RawResponse()
 @Controller('health')
 export class HealthController {

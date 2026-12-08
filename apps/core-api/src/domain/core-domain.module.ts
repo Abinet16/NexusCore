@@ -2,8 +2,10 @@
  * CoreDomainModule — the core domain as a library for the worker (ARCHITECTURE §5.3, §9; ADR-0012).
  *
  * Exposes the `core` Prisma client (role `nexus_core`, schema `core`) and the core domain's
- * integration-event handlers (run by the worker on `events.core`). No HTTP controllers.
- * Business handlers are added by their owning modules (P3+); P2-9 ships none.
+ * integration-event handlers, run by the worker:
+ *   * `events.core`          — core consumers (none in P3; entitlements mirror, audit ingest… follow),
+ *   * `events.notifications` — `notification.deliver-email` (P3-2) through the SMTP Mailer adapter.
+ * No HTTP controllers.
  */
 import {
   type DynamicModule,
@@ -13,15 +15,23 @@ import {
   type OnApplicationShutdown,
   type OnModuleInit,
 } from '@nestjs/common';
-import { type Prisma, PrismaClient } from '@nexuscore/db-core';
-import type { HealthIndicator, IntegrationEventHandler } from '@nexuscore/service-kit';
+import { PrismaClient } from '@nexuscore/db-core';
+import type { HealthIndicator } from '@nexuscore/service-kit';
+
+import { createDeliverEmailHandler } from '../modules/notifications/events/deliver-email.handler.js';
+import type { Mailer } from '../modules/notifications/domain/mailer.js';
+import { SmtpMailer } from '../modules/notifications/infrastructure/smtp-mailer.adapter.js';
+import type { CoreEventHandler } from './core-event-handler.js';
+
+export type { CoreDbTransaction, CoreEventHandler } from './core-event-handler.js';
 
 export const CORE_DB = Symbol.for('nexuscore.core-domain.db');
 export const CORE_EVENT_HANDLERS = Symbol.for('nexuscore.core-domain.event-handlers');
+/** Handlers of the `events.notifications` queue (core DB role). */
+export const CORE_NOTIFICATION_HANDLERS = Symbol.for('nexuscore.core-domain.notification-handlers');
+export const CORE_MAILER = Symbol.for('nexuscore.core-domain.mailer');
 
 export type CoreDbClient = PrismaClient;
-export type CoreDbTransaction = Prisma.TransactionClient;
-export type CoreEventHandler = IntegrationEventHandler<CoreDbTransaction>;
 
 /** Readiness probe: the connection lands in schema `core` and the role can read its own tables. */
 export async function verifyCoreDatabase(client: Pick<PrismaClient, '$queryRaw'>): Promise<void> {
@@ -45,6 +55,15 @@ class CoreDbLifecycle implements OnModuleInit, OnApplicationShutdown {
 }
 
 @Injectable()
+class MailerLifecycle implements OnApplicationShutdown {
+  constructor(@Inject(CORE_MAILER) private readonly mailer: Mailer) {}
+
+  async onApplicationShutdown(): Promise<void> {
+    await this.mailer.close();
+  }
+}
+
+@Injectable()
 export class CoreDomainDbHealthIndicator implements HealthIndicator {
   readonly name = 'coreDb';
   constructor(@Inject(CORE_DB) private readonly db: CoreDbClient) {}
@@ -54,14 +73,23 @@ export class CoreDomainDbHealthIndicator implements HealthIndicator {
   }
 }
 
-/** Core-domain event handlers (consumer name → effect). Empty until P3 modules contribute handlers. */
+/** Core-domain event handlers on `events.core` (consumer name → effect). */
 export const coreEventHandlers: readonly CoreEventHandler[] = [];
+
+/** Handlers on `events.notifications`, built around the configured Mailer. */
+export const coreNotificationHandlers = (mailer: Mailer): readonly CoreEventHandler[] => [
+  createDeliverEmailHandler(mailer),
+];
 
 export interface CoreDomainOptions {
   /** `CORE_DATABASE_URL` (role `nexus_core`, `?schema=core`). */
   databaseUrl: string;
+  /** Outgoing email (SMTP adapter of the Mailer port). */
+  mail: { smtpUrl: string; from: string };
   /** Additional handlers (tests, feature flags); appended to {@link coreEventHandlers}. */
   extraEventHandlers?: readonly CoreEventHandler[];
+  /** Replaces the SMTP adapter (tests). */
+  mailer?: Mailer;
 }
 
 @Module({})
@@ -76,10 +104,17 @@ export class CoreDomainModule {
           useFactory: () => new PrismaClient({ datasourceUrl: options.databaseUrl, log: ['warn', 'error'] }),
         },
         { provide: CORE_EVENT_HANDLERS, useValue: [...coreEventHandlers, ...(options.extraEventHandlers ?? [])] },
+        {
+          provide: CORE_MAILER,
+          useFactory: (): Mailer =>
+            options.mailer ?? new SmtpMailer({ url: options.mail.smtpUrl, from: options.mail.from }),
+        },
+        { provide: CORE_NOTIFICATION_HANDLERS, inject: [CORE_MAILER], useFactory: coreNotificationHandlers },
         CoreDbLifecycle,
+        MailerLifecycle,
         CoreDomainDbHealthIndicator,
       ],
-      exports: [CORE_DB, CORE_EVENT_HANDLERS, CoreDomainDbHealthIndicator],
+      exports: [CORE_DB, CORE_EVENT_HANDLERS, CORE_NOTIFICATION_HANDLERS, CORE_MAILER, CoreDomainDbHealthIndicator],
     };
   }
 }

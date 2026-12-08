@@ -1,6 +1,6 @@
 # NexusCore — Development Progress
 
-Last updated: 2026-12-07 (Phase 2 chunk D) · Maintained by: Master Orchestrator
+Last updated: 2026-12-08 (Phase 3 chunk A) · Maintained by: Master Orchestrator
 
 ## Phase status
 
@@ -8,7 +8,7 @@ Last updated: 2026-12-07 (Phase 2 chunk D) · Maintained by: Master Orchestrator
 |---|---|---|---|
 | 1 | Product requirements & architecture | **Complete (revision 2, three services)** | User reviewed revision 1 on 2026-12-07 and requested ≤ 3 backend services + Prisma 6; revision 2 applies this |
 | 2 | Monorepo & infrastructure foundation | **Implemented (chunks A–D); M0 verified locally — CI not yet run on GitHub; 2 HIGH dependency findings need a decision** | See “Phase 2 — Week 1 status” below |
-| 3 | Authentication & multi-tenancy | Not started | |
+| 3 | Authentication & multi-tenancy | **In progress — chunk A (backend P3-1…P3-7) implemented and verified locally; chunk B (web P3-8) pending** | See “Phase 3 — chunk A status” below; M1 backend chain proven by an integration test |
 | 4 | Membership & authorization | Not started | |
 | 5 | Subscription & entitlement engine | Not started | |
 | 6 | Payment integrations & invoicing | Not started | |
@@ -120,6 +120,50 @@ Last updated: 2026-12-07 (Phase 2 chunk D) · Maintained by: Master Orchestrator
 | Internal ports / DB / Redis not reachable from `edge`, not published | **Pass** | probe container on `<project>_edge`: 4000/4300/3000 open; core-api:4100, billing-service:4200 → ECONNREFUSED; `*.internal`, postgres, redis, worker → ENOTFOUND; `docker compose port core-api 4100` → not published |
 | CI green | **Not verified** | workflow not yet run on GitHub; expected red until the 2 HIGH Prisma-CLI findings are decided (security job: pnpm audit; docker job: Trivy on migrate-* images) |
 | One trace web → billing → core, outbox → worker in Jaeger (Day 5 review) | **Not verified** | containers run with tracing off by default (`NEXUS_CONTAINER_OTLP_ENDPOINT`) |
+
+## Phase 3 — chunk A status (2026-12-08, backend P3-1…P3-7)
+
+| Item | Status | Where |
+|---|---|---|
+| P3-1 Better Auth (pinned `better-auth@1.7.29`, exact) at `/api/auth/*`: email+password, required verification, reset, session list/revoke; DB-authoritative sessions + Redis secondary storage (`ba:*`), cookie cache off; global default-deny `SessionGuard` + `@Public`; `sess:revoked:{sha256(token)}` on every ended session, `user:ver` bump on revoke-all/disable/enable | Done | `apps/core-api/src/modules/auth/**`, AUTHORIZATION §1.2 “As implemented” |
+| P3-2 Mailer port + SMTP adapter (nodemailer), templates verify/reset/invite, `notification.email_requested` outbox event → worker queue `events.notifications` → consumer `notification.deliver-email` (inbox dedupe, one-time link scrubbed after send) | Done | `apps/core-api/src/modules/notifications/**`, `apps/worker/src/worker.module.ts` |
+| P3-3 AuditLogsModule core: `AuditService.record(tx, …)` inside the business transaction, metadata redaction, append-only verified (update/delete rejected) | Done | `apps/core-api/src/modules/audit-logs/**` |
+| P3-4 UsersModule: `GET/PATCH /api/v1/me` (platform role in response), `POST /api/v1/admin/users/:userId/disable|enable` (PLATFORM_ADMIN; disable revokes all sessions and blocks sign-in) | Done | `apps/core-api/src/modules/users/**` |
+| P3-5 OrganizationsModule: `POST /orgs` (one tx: org + owner membership + owner role + audit + outbox `organization.created`), `GET/PATCH /orgs/:orgId`, slug rules, `TenantContextGuard`, `GET /me/organizations`; billing saga step `billing.org-provisioning` (billing account + default `free` subscription, `entitlements_version = 1`, outbox `subscription.status_changed` + `entitlements.changed`) | Done | `apps/core-api/src/modules/organizations/**`, `apps/billing-service/src/modules/accounts/**` |
+| P3-6 Tenant scoping: `TENANT_MODELS` (db-core, db-billing) + `createTenantScopedClient` (service-kit) + `createTenantClient` / `TenantRepository` / `TransactionHost` (core-api) + `dataAccess` lint rule (core-api, billing-service) | Done | `packages/service-kit/src/tenancy/tenant-scope.ts`, `packages/config/eslint/index.mjs` |
+| P3-7 Cross-tenant matrix harness generated from the Nest router | Done | `apps/core-api/src/__tests__/cross-tenant.int.test.ts` |
+| Dev platform admin seed (credentials from env / git-ignored `.env.local`, never committed) | Done | `apps/core-api/src/cli/seed-platform-admin.ts` (`pnpm db:seed`) |
+| P3-8 Web pages | Not started (chunk B) | |
+
+### Verification actually performed (chunk A, 2026-12-08, macOS arm64, Node 22.23.1, Compose infra: postgres, redis, mailpit)
+
+| Check | Command | Result |
+|---|---|---|
+| Lint (boundaries + new data-access rule) / typecheck / unit tests / build | `pnpm turbo run lint typecheck test build` | **40/40 tasks successful**. Unit: config 21 (node:test, incl. 6 new data-access lint tests), ui 2, observability 8, web 28, service-kit 54 (+10: tenant scope, session token), billing-service 2, core-api 16 (+13: resolver, slugs, templates, SMTP options, config), worker 15 (+1) |
+| Integration | `pnpm test:int` | **14/14 tasks**: db-core 7, db-billing 6, core-api **33** (auth-flows 6, organizations 5, cross-tenant 7, tenant-isolation 3, rate-limit 1, internal-ping 11), billing-service 11, worker **4** (event-pipeline 3, **M1 end-to-end 1**) — all pass |
+| Drift | `pnpm --filter @nexuscore/db-{core,billing} db:migrate:drift` | “No difference detected.” (both) — **no schema change / no new migration** in chunk A |
+| Internal e2e | `pnpm test:e2e:internal` | 13 tests, 13 pass, 0 fail |
+| Format | `pnpm format:check` | clean |
+| Dependency audit | `pnpm audit --prod --audit-level high` | 2 high — the **same two** pre-existing Prisma-CLI findings (deepmerge-ts GHSA-ggr8-5vv4-36mx, effect GHSA-7589-6fvf-x4pw), now also reachable via better-auth's optional `prisma` peer; nodemailer pinned to `^10.6.4` (no advisories) |
+| Dev DB | `pnpm db:seed` | seeds idempotent; dev platform admin `admin@nexuscore.local` created (password only in git-ignored `apps/core-api/.env.local`); sign-in + `GET /api/v1/me` → `platform_admin` verified against the built core-api |
+
+Integration coverage (all against real Postgres/Redis/Mailpit): register → verification email captured in Mailpit → verify (302 + session cookie) → `/me` → login from a 2nd device → list-sessions (2) → logout (next request 401, `sess:revoked` marker present); password reset (email → token → reset; single-use; old sessions and old password rejected); single-session revoke effective on the very next request; revoke-all bumps `user:ver`; platform admin disable (sessions deleted, next request 401, sign-in `403 ACCOUNT_DISABLED`, audit row, enable restores); non-admin → `403 PLATFORM_ROLE_REQUIRED`; profile update refreshes the cached Better Auth user; org creation transaction (owner membership + owner role + audit + outbox payload + `authz:ver` key); slug rules (409 on explicit duplicate, suffix on derived duplicate, 400 reserved/invalid, body smuggling 400); permissions (member 200 GET / 403 PATCH with `meta.permission`); suspended membership → 403 `NOT_A_MEMBER` + DENIED audit row; suspended org 403; deleted org 404; AuditService rollback atomicity + redaction + append-only; tenant client two-org isolation (reads, P2025 on foreign update/delete, stamped creates, inside transactions); rate limit (4th sign-in per IP within 10 s → 429, Redis-backed). **M1 test** (`apps/worker/src/__tests__/m1-provisioning.int.test.ts`): built core-api as a child process + in-process worker → sign-up → worker delivers the verification email (Mailpit, outbox scrubbed, inbox row) → verify → create org → worker relays `organization.created` → billing account + ACTIVE `free` USD subscription + one subscription event + 2 billing outbox events; replaying the event as a new job → `duplicate`, still exactly one account/subscription/inbox row. Cross-tenant harness: routes discovered from the router (`GET`/`PATCH /api/v1/orgs/:orgId`); every tenant route decorated; no session 401; foreign org 403 `NOT_A_MEMBER`; unknown/malformed id 404 `ORGANIZATION_NOT_FOUND`; write-body smuggling 400.
+
+### Chunk A design notes / deviations
+
+* **No Prisma schema change** was needed: Better Auth 1.7.29 works on the existing `users/sessions/accounts/verifications` tables (ids from `uuid(7)` defaults, `generateId: false`); emails are lower-cased by Better Auth and protected by `users_email_lower_uq`.
+* Tenant scoping is a typed **proxy** around a Prisma client or transaction client (`createTenantScopedClient`, service-kit) instead of `$extends`, because interactive-transaction clients cannot be extended; db packages export the DMMF-derived `TENANT_MODELS` (MULTI-TENANCY §4.1 updated).
+* `PermissionsGuard` uses an **interim org-wide resolver** (owner = all core permissions, role grants, org-scoped overrides with deny precedence, no cache/scopes/modules) until P4-2/P4-3 deliver the compiled-set resolver and boot-time route check.
+* Email events carry one-time links: the delivery consumer scrubs `payload.data` after sending and `events.notifications` jobs are removed on completion (failed: 24 h). A crash between SMTP accept and commit can send an email twice (at-least-once).
+* Contracts (additive): Zod request schemas for organizations/profile, `Organization`, `MyOrganization`, `UserProfile`, `AdminUserStatus`, `SESSION_COOKIE_NAMES`, email templates, event `notification.email_requested` → queue `events.notifications`, `REDIS_KEYS.betterAuth`. The P2 worker pipeline test now uses `organization.updated` for its probe because `organization.created` has a real billing consumer.
+* New config: core-api `BETTER_AUTH_SECRET` now **required** (`pnpm keys:generate` writes a dev value to `apps/core-api/.env.local`), `BETTER_AUTH_URL`, `AUTH_SECURE_COOKIES`, `AUTH_RATE_LIMIT_ENABLED`, `AUTH_TRUSTED_PROXIES`; worker `SMTP_URL` (required), `MAIL_FROM`, `NOTIFICATION_CONSUMER_CONCURRENCY`. CI integration job gains a Mailpit service.
+* Jest on Node 22 cannot `require()` ESM natively (Node ≥ 24.9 can): the shared Jest preset transpiles Better Auth's ESM-only dependency graph with SWC; at runtime Node 22.12+ loads it via `require(esm)`.
+
+### Open items from chunk A
+
+1. **Image size / scan regression (needs DevOps decision):** `pnpm deploy --prod` of core-api now contains better-auth's *optional* peers resolved from the workspace (`next`, `react`, `react-dom`, `prisma` CLI) — local deploy `node_modules` 706 MB. Options: pnpm peer-resolution setting in `pnpm-workspace.yaml` (shared file, not touched) or pruning in `core-api.Dockerfile`. Docker images were **not rebuilt/scanned** in chunk A.
+2. Express `trust proxy` is not configured, so audit `ip_address` is the immediate peer (web/ingress) address; Better Auth's limiter uses `X-Forwarded-For` (+ `AUTH_TRUSTED_PROXIES`).
+3. Not in chunk A (later items): `GET /orgs/:orgId/context` (P4-7), Redis org cache `org:v1:{orgId}` (guard re-reads per request), API `OriginGuard` (SECURITY §3.2), billing `ensure` API + provisioning scan (P5-0), `authz_version` bump publisher usage for RBAC changes (P4), web pages (P3-8).
 
 ## Database changes
 

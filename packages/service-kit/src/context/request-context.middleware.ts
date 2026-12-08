@@ -12,5 +12,8 @@ export function requestContextMiddleware(req: Request, res: Response, next: Next
   const incoming = req.header(HEADERS.REQUEST_ID);
   const requestId = isSafeRequestId(incoming) ? incoming : uuidv7();
   res.setHeader(HEADERS.REQUEST_ID, requestId);
-  RequestContext.run({ requestId }, () => next());
+  const userAgent = req.header('user-agent')?.slice(0, 512);
+  RequestContext.run({ requestId, ...(req.ip ? { ipAddress: req.ip } : {}), ...(userAgent ? { userAgent } : {}) }, () =>
+    next(),
+  );
 }

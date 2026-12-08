@@ -23,7 +23,7 @@ export async function claimInboxEvent(tx: InboxTransaction, row: InboxRowData): 
 }
 
 export interface InboxClient<TTx extends InboxTransaction> {
-  $transaction<R>(fn: (tx: TTx) => Promise<R>): Promise<R>;
+  $transaction<R>(fn: (tx: TTx) => Promise<R>, options?: { maxWait?: number; timeout?: number }): Promise<R>;
 }
 
 export type ConsumeResult<R> = { status: 'processed'; result: R } | { status: 'duplicate' };
@@ -34,10 +34,12 @@ export async function consumeOnce<TTx extends InboxTransaction, R>(
   event: Pick<IntegrationEvent, 'id' | 'type'>,
   consumer: string,
   effect: (tx: TTx) => Promise<R>,
+  /** Interactive-transaction limits (e.g. a longer `timeout` for consumers that call an SMTP server). */
+  transactionOptions?: { maxWait?: number; timeout?: number },
 ): Promise<ConsumeResult<R>> {
   return client.$transaction(async (tx) => {
     const fresh = await claimInboxEvent(tx, { eventId: event.id, consumer, eventType: event.type });
     if (!fresh) return { status: 'duplicate' } as const;
     return { status: 'processed', result: await effect(tx) } as const;
-  });
+  }, transactionOptions);
 }

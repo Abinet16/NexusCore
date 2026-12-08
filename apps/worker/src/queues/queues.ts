@@ -3,6 +3,7 @@
  *
  *   outbox.core / outbox.billing  repeatable relay job per domain (FOR UPDATE SKIP LOCKED)
  *   events.core / events.billing  per-consumer-domain event queues (EVENT_SUBSCRIPTIONS)
+ *   events.notifications          core-domain delivery consumers (email, P3-2)
  */
 import { EVENT_QUEUES, type EventQueue, type IntegrationEvent } from '@nexuscore/contracts';
 import type { JobTraceData } from '@nexuscore/observability';
@@ -22,6 +23,9 @@ export const DOMAIN_EVENT_QUEUES = {
   billing: EVENT_QUEUES.BILLING,
 } as const satisfies Record<DomainName, EventQueue>;
 
+/** Email delivery queue — its consumer runs with the core DB role (inbox in `core.inbox_events`). */
+export const NOTIFICATIONS_QUEUE = EVENT_QUEUES.NOTIFICATIONS;
+
 /** Data of every job on an `events.*` queue: the producer's envelope + trace metadata (ARCHITECTURE §9). */
 export interface EventJobData extends JobTraceData {
   event: IntegrationEvent;
@@ -34,6 +38,16 @@ export const EVENT_JOB_OPTIONS: JobsOptions = {
   removeOnComplete: { age: 24 * 3600, count: 10_000 },
   removeOnFail: { age: 7 * 24 * 3600 },
 };
+
+/**
+ * Per-queue overrides. Notification jobs may carry one-time links: completed jobs are removed at once and
+ * failed ones kept 24 h only (the outbox row is scrubbed after delivery).
+ */
+export const JOB_OPTIONS_BY_QUEUE: Readonly<Record<string, JobsOptions>> = {
+  [NOTIFICATIONS_QUEUE]: { ...EVENT_JOB_OPTIONS, removeOnComplete: true, removeOnFail: { age: 24 * 3600 } },
+};
+
+export const jobOptionsFor = (queue: string): JobsOptions => JOB_OPTIONS_BY_QUEUE[queue] ?? EVENT_JOB_OPTIONS;
 
 /** BullMQ needs `maxRetriesPerRequest: null` (blocking commands) — separate from service-kit's Redis client. */
 export function bullConnection(url: string, connectionName: string): ConnectionOptions {

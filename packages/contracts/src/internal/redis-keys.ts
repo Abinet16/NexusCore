@@ -24,6 +24,8 @@ export const REDIS_KEYS = {
   /** owner billing-service (written by any service via UsageMeter): hot meter counter. */
   usageCounter: (orgId: string, featureKey: string, periodStartIso: string) =>
     `usage:${orgId}:${featureKey}:${periodStartIso}`,
+  /** owner core-api: Better Auth secondary storage (session lookup cache, rate limits, verification values). */
+  betterAuth: (key: string) => `ba:${key}`,
   /** owner receiving service: service-token replay protection. */
   serviceTokenJti: (jti: string) => `svc:jti:${jti}`,
 } as const;

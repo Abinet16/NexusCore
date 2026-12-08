@@ -22,7 +22,8 @@ export const DOMAIN_RUNTIMES = Symbol.for('nexuscore.worker.domain-runtimes');
 export interface DomainRuntime {
   domain: DomainName;
   relay: OutboxRelay;
-  consumer: EventJobProcessor;
+  /** Event-queue consumers running with this domain's DB role (e.g. core: events.core + events.notifications). */
+  consumers: EventJobProcessor[];
 }
 
 export const RELAY_SCHEDULER_ID = 'relay';
@@ -52,16 +53,21 @@ export class QueueWorkersService implements OnApplicationBootstrap, OnModuleDest
   }
 
   private async start(): Promise<void> {
-    for (const { domain, relay, consumer } of this.runtimes) {
+    for (const { domain, relay, consumers } of this.runtimes) {
       // Polling itself is untraced (once per second per domain); each relayed event still gets a
       // PRODUCER span continuing its producer's trace (OutboxRelay.dispatch).
       this.workers.push(this.createWorker(OUTBOX_QUEUES[domain], 1, () => runUntraced(() => relay.relayPending())));
-      this.workers.push(
-        this.createWorker(consumer.queue, this.config.EVENT_CONSUMER_CONCURRENCY, (job) =>
-          consumer.process(job.data, { ...(job.id ? { jobId: job.id } : {}), attempt: job.attemptsMade + 1 }),
-        ),
-      );
-      this.logger.info({ domain, eventQueue: consumer.queue, consumers: consumer.consumers }, 'domain worker started');
+      for (const consumer of consumers) {
+        this.workers.push(
+          this.createWorker(consumer.queue, consumer.concurrency ?? this.config.EVENT_CONSUMER_CONCURRENCY, (job) =>
+            consumer.process(job.data, { ...(job.id ? { jobId: job.id } : {}), attempt: job.attemptsMade + 1 }),
+          ),
+        );
+        this.logger.info(
+          { domain, eventQueue: consumer.queue, consumers: consumer.consumers },
+          'domain worker started',
+        );
+      }
     }
     await Promise.all(
       this.runtimes.map(({ domain }) =>

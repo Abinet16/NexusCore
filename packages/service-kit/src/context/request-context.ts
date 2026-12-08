@@ -14,6 +14,9 @@ export interface RequestContextStore {
   membershipId?: string;
   /** Internal API calls: authenticated calling service (ServiceTokenGuard). */
   caller?: ServiceName;
+  /** Client address / user agent (audit enrichment only; never logged by `logFields`). */
+  ipAddress?: string;
+  userAgent?: string;
 }
 
 const storage = new AsyncLocalStorage<RequestContextStore>();

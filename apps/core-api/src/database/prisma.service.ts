@@ -12,7 +12,8 @@ import { verifyCoreDatabase } from '../domain/core-domain.module.js';
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   constructor(@InjectConfig() config: CoreApiConfig) {
-    super({ datasourceUrl: config.CORE_DATABASE_URL, log: ['warn', 'error'] });
+    // Query errors are thrown to the caller and logged once by the exception filter (structured), not by Prisma.
+    super({ datasourceUrl: config.CORE_DATABASE_URL, log: ['warn'] });
   }
 
   async onModuleInit(): Promise<void> {

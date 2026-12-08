@@ -3,7 +3,7 @@ import { InjectConfig } from '@nexuscore/service-kit';
 import { Queue } from 'bullmq';
 
 import type { WorkerConfig } from '../config/worker.config.js';
-import { bullConnection, EVENT_JOB_OPTIONS, type EventJobData } from './queues.js';
+import { bullConnection, type EventJobData, jobOptionsFor } from './queues.js';
 
 /** Publishes jobs to an event queue (the outbox relay's only dependency on BullMQ). */
 export interface EventPublisher {
@@ -31,7 +31,7 @@ export class QueueRegistry implements EventPublisher, OnApplicationShutdown {
 
   /** Deterministic job id (= event id) — a re-relayed row is not enqueued twice while the job is retained. */
   async publish(queue: string, data: EventJobData, jobId: string): Promise<void> {
-    await this.get(queue).add(data.event.type, data, { ...EVENT_JOB_OPTIONS, jobId });
+    await this.get(queue).add(data.event.type, data, { ...jobOptionsFor(queue), jobId });
   }
 
   async onApplicationShutdown(): Promise<void> {

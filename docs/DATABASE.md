@@ -168,7 +168,7 @@ REVOKE ALL ON SCHEMA public FROM PUBLIC;
 
 ## 11. Seed data
 
-* **core** (`packages/db-core/prisma/seed.ts`): core permission catalog, system roles + grants, platform settings, first-party modules (registry sync also upserts module permissions), dev platform admin + demo org.
+* **core** (`packages/db-core/prisma/seed.ts`): core permission catalog, system roles + grants, platform settings, first-party modules (registry sync also upserts module permissions), demo org (later phases). The **dev platform admin** is seeded by core-api's CLI `apps/core-api/src/cli/seed-platform-admin.ts` (part of `pnpm db:seed`; needs Better Auth's password hashing) from `SEED_PLATFORM_ADMIN_EMAIL` / `SEED_PLATFORM_ADMIN_PASSWORD` in the environment or the git-ignored `.env.local` — skipped when unset; never committed.
 * **billing** (`packages/db-billing/prisma/seed.ts`): feature catalog (core features + module features from bundled manifests), plans `free`/`starter`/`business` with USD (Stripe) and ETB (Chapa/ArifPay) prices and entitlements, billing settings defaults, dev billing account for the demo org.
 
 ## 12. Migration policy

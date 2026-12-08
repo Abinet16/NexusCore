@@ -125,6 +125,8 @@ Legend: **Perm** = required permission (`—` = authenticated user only; `public
 
 Provided by Better Auth (not re-implemented): `POST /sign-up/email`, `POST /sign-in/email`, `POST /sign-out`, `GET /get-session`, `POST /send-verification-email`, `GET /verify-email`, `POST /request-password-reset`, `POST /reset-password`, `POST /change-password`, `POST /change-email`, `POST /update-user`, `GET /list-sessions`, `POST /revoke-session`, `POST /revoke-other-sessions`, `POST /revoke-sessions`. The frontend uses `better-auth/react` client exclusively for these. Better Auth rate limiting enabled (Redis secondary storage).
 
+These endpoints respond in Better Auth's own format (`{ code, message }`), not the `/api/v1` envelope. Codes the UI must handle: `EMAIL_NOT_VERIFIED` (403, sign-in before verification), `ACCOUNT_DISABLED` (403, sign-in of a platform-disabled user — NexusCore hook), `INVALID_EMAIL_OR_PASSWORD` (401), 429 when rate limited. Session cookie: `better-auth.session_token` (`__Secure-better-auth.session_token` when secure cookies are on). Verification and reset links point at `BETTER_AUTH_URL` (the web origin) `/api/auth/verify-email?token=…&callbackURL=…` and `/api/auth/reset-password/{token}?callbackURL=…`.
+
 ### 6.3 Me — UsersModule / SettingsModule / NotificationsModule
 
 | Method | Path | Perm | Request | Response |
@@ -291,7 +293,7 @@ Core-domain admin routes are served by core-api; **billing admin routes live und
 | PUT | `/admin/billing/organizations/:orgId/entitlement-overrides` **(B)** | admin | `{ featureKey, enabled, limitValue?, reason, expiresAt? }` |
 | DELETE | `/admin/billing/organizations/:orgId/entitlement-overrides/:featureKey` **(B)** | admin | remove override |
 | GET | `/admin/users` [page] · `/admin/users/:userId` | support | users + memberships |
-| POST | `/admin/users/:userId/disable` · `/enable` | admin | disable revokes all sessions |
+| POST | `/admin/users/:userId/disable` · `/enable` | admin | disable revokes all sessions → `{ data: AdminUserStatus { id, email, disabledAt, revokedSessions? } }`; 422 `BUSINESS_RULE_VIOLATION` (`meta.rule = self_disable`) when disabling oneself |
 | PATCH | `/admin/users/:userId/platform-role` | admin | `{ platformRole }` (cannot demote self) |
 | GET/POST | `/admin/billing/plans` **(B)** | support/admin | list / create plan |
 | PATCH | `/admin/billing/plans/:planId` **(B)** | admin | update plan metadata, visibility |

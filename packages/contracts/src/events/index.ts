@@ -7,6 +7,7 @@ import type { PaymentProviderKey } from '../billing/payment-provider.js';
 import type { SubscriptionStatus, SubscriptionTransitionReason } from '../billing/subscription.js';
 import type { OrganizationStatus } from '../auth/context.js';
 import type { ServiceName } from '../internal/service-auth.js';
+import type { EmailRequest } from '../notifications/email.js';
 
 export interface IntegrationEvent<TType extends string = string, TPayload = Record<string, unknown>> {
   /** = outbox_events.id of the producer (inbox dedupe key). */
@@ -58,6 +59,8 @@ export const EVENT_TYPES = {
   PAYMENT_REFUNDED: 'payment.refunded',
   AUDIT_RECORD_REQUESTED: 'audit.record_requested',
   NOTIFICATION_REQUESTED: 'notification.requested',
+  // core-api → worker (transactional email delivery, P3-2)
+  NOTIFICATION_EMAIL_REQUESTED: 'notification.email_requested',
 } as const;
 
 export type EventType = (typeof EVENT_TYPES)[keyof typeof EVENT_TYPES];
@@ -158,11 +161,16 @@ export type NotificationRequestedEvent = IntegrationEvent<
   }
 >;
 
+/** core-api asks the worker to deliver one transactional email (docs: contracts notifications/email.ts). */
+export type EmailRequestedEvent = IntegrationEvent<'notification.email_requested', EmailRequest>;
+
 // ---- routing --------------------------------------------------------------------
 
 export const EVENT_QUEUES = {
   CORE: 'events.core',
   BILLING: 'events.billing',
+  /** Core-domain delivery consumers (email), run by the worker with the core DB role (ADR-0015). */
+  NOTIFICATIONS: 'events.notifications',
 } as const;
 export type EventQueue = (typeof EVENT_QUEUES)[keyof typeof EVENT_QUEUES];
 
@@ -193,4 +201,5 @@ export const EVENT_SUBSCRIPTIONS: Readonly<Partial<Record<EventType, readonly Ev
   'payment.failed': ['events.core'],
   'audit.record_requested': ['events.core'],
   'notification.requested': ['events.core'],
+  'notification.email_requested': ['events.notifications'],
 };

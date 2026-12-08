@@ -15,4 +15,6 @@ export interface IntegrationEventHandler<TTx = unknown> {
   readonly eventTypes: readonly string[];
   /** Applies the effect using `tx` only (same transaction as the inbox row). Throw to retry. */
   handle(event: IntegrationEvent, tx: TTx): Promise<void>;
+  /** Interactive transaction timeout for this handler (default: Prisma's 5 s). */
+  readonly transactionTimeoutMs?: number;
 }

@@ -25,6 +25,8 @@ export interface EventJobProcessor {
   readonly domain: DomainName;
   readonly queue: string;
   readonly consumers: readonly string[];
+  /** BullMQ worker concurrency for this queue. */
+  readonly concurrency?: number;
   process(data: EventJobData, delivery?: { jobId?: string; attempt?: number }): Promise<ConsumerOutcome>;
 }
 
@@ -44,6 +46,7 @@ export class DomainEventConsumer<TTx extends InboxTransaction> implements EventJ
     private readonly db: InboxClient<TTx>,
     private readonly handlers: readonly IntegrationEventHandler<TTx>[],
     private readonly logger: Logger,
+    readonly concurrency?: number,
   ) {
     const names = handlers.map((h) => h.consumer);
     const duplicate = names.find((n, i) => names.indexOf(n) !== i);
@@ -75,7 +78,13 @@ export class DomainEventConsumer<TTx extends InboxTransaction> implements EventJ
       async (span) => {
         const outcome: ConsumerOutcome = {};
         for (const handler of handlers) {
-          const result = await consumeOnce(this.db, event, handler.consumer, (tx) => handler.handle(event, tx));
+          const result = await consumeOnce(
+            this.db,
+            event,
+            handler.consumer,
+            (tx) => handler.handle(event, tx),
+            handler.transactionTimeoutMs ? { timeout: handler.transactionTimeoutMs } : undefined,
+          );
           outcome[handler.consumer] = result.status;
           span.setAttribute(`nexuscore.consumer.${handler.consumer}`, result.status);
           this.logger[result.status === 'duplicate' ? 'info' : 'debug'](

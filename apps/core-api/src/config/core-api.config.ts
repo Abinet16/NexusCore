@@ -2,15 +2,57 @@
 import { baseServiceEnv, loadConfig } from '@nexuscore/service-kit';
 import { z } from 'zod';
 
-export const coreApiEnv = baseServiceEnv.extend({
-  SERVICE_NAME: z.literal('core-api').default('core-api'),
-  PORT: z.coerce.number().int().min(0).max(65_535).default(4000),
-  INTERNAL_PORT: z.coerce.number().int().min(0).max(65_535).default(4100),
-  CORE_DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//, 'must be a postgresql:// URL'),
-  BILLING_INTERNAL_URL: z.url(),
-  /** Used by Better Auth from Phase 3 (P3-1); when set it must be ≥ 32 characters (SECURITY §3.5). */
-  BETTER_AUTH_SECRET: z.union([z.string().min(32, 'must be at least 32 characters'), z.literal('')]).optional(),
-});
+const optionalBoolean = z
+  .enum(['true', 'false', '1', '0', ''])
+  .optional()
+  .transform((v) => (v === undefined || v === '' ? undefined : v === 'true' || v === '1'));
+
+export const coreApiEnv = baseServiceEnv
+  .extend({
+    SERVICE_NAME: z.literal('core-api').default('core-api'),
+    PORT: z.coerce.number().int().min(0).max(65_535).default(4000),
+    INTERNAL_PORT: z.coerce.number().int().min(0).max(65_535).default(4100),
+    CORE_DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//, 'must be a postgresql:// URL'),
+    BILLING_INTERNAL_URL: z.url(),
+    /** Better Auth signing/encryption secret (SECURITY §3.5): ≥ 32 characters, core-api only. */
+    BETTER_AUTH_SECRET: z.string().min(32, 'must be at least 32 characters (e.g. `openssl rand -base64 32`)'),
+    /**
+     * Public origin Better Auth builds links with (verification/reset URLs) — the web app, which
+     * rewrites `/api/auth/**` to core-api (AUTHORIZATION §1.2). Default: APP_URL.
+     */
+    BETTER_AUTH_URL: z.url().optional(),
+    /**
+     * `Secure` + `__Secure-` session cookies. Default: on, except for a plain-http APP_URL outside
+     * production (local dev). Always on in production.
+     */
+    AUTH_SECURE_COOKIES: optionalBoolean,
+    /** Better Auth rate limiting on Redis (SECURITY §3.1). Default on; integration tests may turn it off. */
+    AUTH_RATE_LIMIT_ENABLED: optionalBoolean,
+    /**
+     * Comma-separated CIDRs of proxies in front of core-api (ingress, web). The client IP used for rate
+     * limiting is the right-most `X-Forwarded-For` entry not in this list; without it only a single-entry
+     * `X-Forwarded-For` (e.g. set by the web rewrite) is trusted.
+     */
+    AUTH_TRUSTED_PROXIES: z
+      .string()
+      .optional()
+      .transform((v) =>
+        (v ?? '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
+  })
+  .transform((env) => {
+    const httpApp = env.APP_URL.startsWith('http://');
+    const secureCookies = env.NODE_ENV === 'production' ? true : (env.AUTH_SECURE_COOKIES ?? !httpApp);
+    return {
+      ...env,
+      BETTER_AUTH_URL: env.BETTER_AUTH_URL ?? env.APP_URL,
+      AUTH_SECURE_COOKIES: secureCookies,
+      AUTH_RATE_LIMIT_ENABLED: env.AUTH_RATE_LIMIT_ENABLED ?? true,
+    };
+  });
 
 export type CoreApiConfig = z.infer<typeof coreApiEnv>;
 

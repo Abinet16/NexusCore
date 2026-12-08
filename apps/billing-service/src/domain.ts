@@ -3,3 +3,4 @@
  * (ARCHITECTURE §4.1, §5.3). Only this entry point is exported from the package.
  */
 export * from './domain/billing-domain.module.js';
+export { ORG_PROVISIONING_CONSUMER } from './modules/accounts/events/org-provisioning.handler.js';

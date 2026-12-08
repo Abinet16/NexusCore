@@ -12,10 +12,14 @@
  * inside a managed block; other lines in `.env.local` are preserved. `kid` = first 16 chars of
  * base64url(SHA-256(SPKI DER)) — identical to service-kit `keyIdFor`, which the services use by default.
  *
+ * It also makes sure `apps/core-api/.env.local` holds a random `BETTER_AUTH_SECRET` (32 bytes, base64) in
+ * its own managed block — created only when no `BETTER_AUTH_SECRET=` line exists yet (never rotated
+ * implicitly: rotating it invalidates every session).
+ *
  * Dev/test only. Production keys come from the secret manager, never from this script; `.env.local`
  * is git-ignored (`.env.*`) and written with mode 0600.
  */
-import { createHash, generateKeyPairSync } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,9 +41,25 @@ const envLocalPath = (service) => join(root, 'apps', service, '.env.local');
 const hasManagedBlock = (service) =>
   existsSync(envLocalPath(service)) && readFileSync(envLocalPath(service), 'utf8').includes(BEGIN);
 
+/** Appends a dev BETTER_AUTH_SECRET to core-api's .env.local unless one is already defined there. */
+function ensureAuthSecret() {
+  const path = envLocalPath('core-api');
+  const current = existsSync(path) ? readFileSync(path, 'utf8') : '';
+  if (/^BETTER_AUTH_SECRET=\S+/m.test(current)) return;
+  const block = [
+    '# >>> nexuscore auth secret (scripts/generate-service-keys.mjs) — DEV ONLY, NEVER COMMIT',
+    `BETTER_AUTH_SECRET=${randomBytes(32).toString('base64')}`,
+    '# <<< nexuscore auth secret',
+  ].join('\n');
+  writeFileSync(path, `${current}${current && !current.endsWith('\n') ? '\n' : ''}${block}\n`, { mode: 0o600 });
+  chmodSync(path, 0o600);
+  console.log(`wrote BETTER_AUTH_SECRET to ${relative(root, path)}`);
+}
+
 const existing = SERVICE_NAMES.filter(hasManagedBlock);
 if (existing.length && !force) {
   console.log(`Service keys already exist for: ${existing.join(', ')}. Use --force to rotate all keys.`);
+  ensureAuthSecret();
   process.exit(0);
 }
 
@@ -87,4 +107,5 @@ for (const service of SERVICE_NAMES) {
     `wrote ${relative(root, path)} (kid ${keys[service].kid}; trusts ${Object.keys(trusted).join(', ') || 'none'})`,
   );
 }
+ensureAuthSecret();
 console.log('Restart running services to pick up the new keys.');

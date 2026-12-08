@@ -66,12 +66,12 @@ flowchart TB
 
 ### 4.1 Prisma tenant extension (`@nexuscore/db-core` and `@nexuscore/db-billing`)
 
-Each db package exports `createTenantClient(prisma, organizationId)`, which returns a Prisma client extended with a query extension for every model in `TENANT_MODELS` (generated list of models having `organizationId`):
+Each db package exports `TENANT_MODELS` (generated from its DMMF: models with a required `organizationId`), and each owning service exposes `createTenantClient(db, organizationId)` (`apps/core-api/src/database/tenant-client.ts`, `apps/billing-service/src/database/tenant-client.ts`), built on the shared engine `createTenantScopedClient` in `@nexuscore/service-kit` (`tenancy/tenant-scope.ts`). *Implementation note (Phase 3):* the engine wraps the client with a typed proxy instead of Prisma's `$extends`, because interactive-transaction clients cannot be extended and repositories must scope the caller's `tx` identically; unsupported delegate methods throw (default deny). Rules for every model in `TENANT_MODELS`:
 
 | Operation | Behaviour |
 |---|---|
 | `findMany/findFirst/count/aggregate/groupBy/updateMany/deleteMany` | `where = { AND: [where, { organizationId }] }` |
-| `findUnique/update/delete/upsert` | rewritten to the `*First`/`*Many` equivalent with the tenant filter, or verified post-read (throw `NotFound` if `organizationId` differs) |
+| `findUnique/update/delete/upsert` | `organizationId` added to the unique `where` (Prisma ≥ 5 extended unique filters) — another tenant's row behaves exactly like a missing one (`null` / P2025) |
 | `create/createMany` | sets `data.organizationId = organizationId`; throws if caller passed a different one |
 | Nested writes into tenant models | forbidden through the extension (throws) — use repositories |
 
@@ -86,7 +86,7 @@ abstract class TenantRepository<T> {
 }
 ```
 * Repositories are the **only** place that touches Prisma for tenant models.
-* ESLint rule (`@nexuscore/config`): `PrismaService` may only be injected in `infrastructure/*.repository.ts`, `DatabaseModule`, seeds and migrations scripts. Raw SQL (`$queryRaw`) in tenant repositories must include `organization_id = ${ctx.organizationId}` and is reviewed.
+* ESLint rule (`@nexuscore/config`, `createConfig({ dataAccess: true })` in core-api and billing-service): `PrismaService` / `PrismaClient` may only be imported in `infrastructure/*.repository.ts`, `infrastructure/*.adapter.ts`, `src/database/**` (DatabaseModule, `TransactionHost`, `TenantRepository`), `src/domain/**` (domain-library module), `src/cli/**` (seeds) and tests (`packages/config/test/data-access.test.mjs`). Raw SQL (`$queryRaw`) in tenant repositories must include `organization_id = ${ctx.organizationId}` and is reviewed.
 * Transactions: `TransactionHost` provides an interactive transaction; repositories accept the `tx` client and the tenant extension wraps it identically.
 
 ### 4.3 Integrity inside a tenant

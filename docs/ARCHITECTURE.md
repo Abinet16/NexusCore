@@ -274,7 +274,7 @@ NestJS application context importing `CoreDomainModule` and `BillingDomainModule
 | `billing.lifecycle` | renewal-scan, trial-expiry-scan, grace-scan, suspension-scan, apply-scheduled-changes, provisioning-scan |
 | `billing.collection` | invoice.collect, payment.reconcile-scan, payment.reconcile |
 | `billing.documents` | invoice.render-pdf |
-| `notifications` | deliver-email |
+| `events.notifications` | `notification.deliver-email` (core-domain consumer, core DB role): `notification.email_requested` outbox events from core-api (verify / reset / invite emails) → Mailer port → SMTP |
 | `tenancy` | invitation.expire-scan, organization.purge-deleted, override.expire-scan |
 | `usage` | usage.flush-counters (Redis → `billing.usage_counters`) |
 | `modules` | module.lifecycle hooks |

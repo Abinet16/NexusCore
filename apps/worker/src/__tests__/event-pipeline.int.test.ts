@@ -42,9 +42,11 @@ const currentSchema = async (tx: { $queryRaw: CoreDbClient['$queryRaw'] }) =>
 const BILLING_CONSUMER = 'billing.test-org-probe';
 const CORE_CONSUMER = 'core.test-audit-probe';
 
+// `organization.updated` has no production billing consumer yet (organization.created is owned by the real
+// `billing.org-provisioning` saga step, covered by m1-provisioning.int.test.ts).
 const billingProbe: BillingEventHandler = {
   consumer: BILLING_CONSUMER,
-  eventTypes: ['organization.created'],
+  eventTypes: ['organization.updated'],
   handle: async (event, tx) => record(event, BILLING_CONSUMER, await currentSchema(tx)),
 };
 const coreProbe: CoreEventHandler = {
@@ -98,7 +100,7 @@ describe('worker event pipeline (integration)', () => {
     await coreDb.inboxEvent.deleteMany({ where: { eventId: { in: eventIds.billing } } });
     await billingDb.outboxEvent.deleteMany({ where: { id: { in: eventIds.billing } } });
     await billingDb.inboxEvent.deleteMany({ where: { eventId: { in: eventIds.core } } });
-    const names = [...Object.values(OUTBOX_QUEUES), 'events.core', 'events.billing'];
+    const names = [...Object.values(OUTBOX_QUEUES), 'events.core', 'events.billing', 'events.notifications'];
     await app.close(); // workers stop first (graceful shutdown path)
     // fresh producers (the registry was closed with the app) to remove every key under the test prefix
     const { Queue } = await import('bullmq');
@@ -123,7 +125,7 @@ describe('worker event pipeline (integration)', () => {
     {
       name: 'core outbox → billing consumer',
       producer: 'core' as const,
-      type: 'organization.created',
+      type: 'organization.updated',
       source: 'core-api' as const,
       eventQueue: 'events.billing',
       consumer: BILLING_CONSUMER,

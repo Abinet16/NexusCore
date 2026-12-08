@@ -3,7 +3,7 @@
  *
  * Exposes the `billing` Prisma client (role `nexus_billing`, schema `billing`) and the billing domain's
  * integration-event handlers (run by the worker on `events.billing`). No HTTP controllers.
- * Business handlers are added by their owning modules (P5+); P2-9 ships none.
+ * Handlers: `billing.org-provisioning` (organization.created → billing account + default plan; P3-5/M1).
  */
 import {
   type DynamicModule,
@@ -13,15 +13,18 @@ import {
   type OnApplicationShutdown,
   type OnModuleInit,
 } from '@nestjs/common';
-import { type Prisma, PrismaClient } from '@nexuscore/db-billing';
-import type { HealthIndicator, IntegrationEventHandler } from '@nexuscore/service-kit';
+import { PrismaClient } from '@nexuscore/db-billing';
+import type { HealthIndicator } from '@nexuscore/service-kit';
+
+import { orgProvisioningHandler } from '../modules/accounts/events/org-provisioning.handler.js';
+import type { BillingEventHandler } from './billing-event-handler.js';
+
+export type { BillingDbTransaction, BillingEventHandler } from './billing-event-handler.js';
 
 export const BILLING_DB = Symbol.for('nexuscore.billing-domain.db');
 export const BILLING_EVENT_HANDLERS = Symbol.for('nexuscore.billing-domain.event-handlers');
 
 export type BillingDbClient = PrismaClient;
-export type BillingDbTransaction = Prisma.TransactionClient;
-export type BillingEventHandler = IntegrationEventHandler<BillingDbTransaction>;
 
 /** Readiness probe: the connection lands in schema `billing` and the role can read its own tables. */
 export async function verifyBillingDatabase(client: Pick<PrismaClient, '$queryRaw'>): Promise<void> {
@@ -54,8 +57,8 @@ export class BillingDomainDbHealthIndicator implements HealthIndicator {
   }
 }
 
-/** Billing-domain event handlers (consumer name → effect). Empty until P5 modules contribute handlers. */
-export const billingEventHandlers: readonly BillingEventHandler[] = [];
+/** Billing-domain event handlers (consumer name → effect). */
+export const billingEventHandlers: readonly BillingEventHandler[] = [orgProvisioningHandler];
 
 export interface BillingDomainOptions {
   /** `BILLING_DATABASE_URL` (role `nexus_billing`, `?schema=billing`). */

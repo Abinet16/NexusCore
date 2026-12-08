@@ -11,9 +11,15 @@
  *   ui              ⟂ db-*, apps, server kits (browser-safe React only)
  *   contracts       ⟂ every other workspace package
  *
+ * Tenant data access (docs/MULTI-TENANCY.md §4.2, P3-6) — `dataAccess: true` (core-api, billing-service):
+ *   the Prisma client (`PrismaService`, `PrismaClient`) may only be imported by repositories/adapters
+ *   (`infrastructure/*.repository.ts`, `infrastructure/*.adapter.ts`), the DatabaseModule (`src/database/**`),
+ *   the domain-library module (`src/domain/**`), CLI seed commands (`src/cli/**`) and tests. Services get
+ *   data through repositories (tenant-scoped client) and transactions through `TransactionHost`.
+ *
  * Usage (eslint.config.mjs in a package):
  *   import { createConfig } from '@nexuscore/config/eslint';
- *   export default createConfig({ boundary: 'core-api' });
+ *   export default createConfig({ boundary: 'core-api', dataAccess: true });
  */
 import js from '@eslint/js';
 import prettier from 'eslint-config-prettier';
@@ -64,12 +70,40 @@ const REGEX_FORBIDDEN = Object.freeze({
 /** @param {string} s */
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
 
+/** Files allowed to import the Prisma client when `dataAccess` is on (see file header). */
+export const DATA_ACCESS_ALLOWED = Object.freeze([
+  'src/**/infrastructure/**/*.repository.ts',
+  'src/**/infrastructure/**/*.adapter.ts',
+  'src/database/**',
+  'src/domain/**',
+  'src/cli/**',
+  'src/**/__tests__/**',
+]);
+
+const DATA_ACCESS_MESSAGE =
+  'Tenant data access: only repositories (infrastructure/*.repository.ts), adapters, the DatabaseModule and seeds may use the Prisma client (docs/MULTI-TENANCY.md §4.2). Inject a repository / TransactionHost instead.';
+
+/** @type {{ group: string[], importNames: string[], message: string }[]} */
+export const DATA_ACCESS_PATTERNS = [
+  {
+    group: ['**/database/prisma.service', '**/database/prisma.service.js'],
+    importNames: ['PrismaService'],
+    message: DATA_ACCESS_MESSAGE,
+  },
+  {
+    group: ['@nexuscore/db-core', '@nexuscore/db-billing', '@prisma/client'],
+    importNames: ['PrismaClient'],
+    message: DATA_ACCESS_MESSAGE,
+  },
+];
+
 /**
  * Build the no-restricted-imports / no-restricted-syntax rules for one boundary.
  * @param {string} boundary
+ * @param {{ extraPatterns?: object[] }} [options]
  * @returns {import('eslint').Linter.RulesRecord}
  */
-export function boundaryRules(boundary) {
+export function boundaryRules(boundary, options = {}) {
   const targets = BOUNDARY_RULES[boundary];
   if (!targets) {
     throw new Error(
@@ -90,6 +124,7 @@ export function boundaryRules(boundary) {
   }
   const regexRule = /** @type {Record<string, { regex: string, message: string }>} */ (REGEX_FORBIDDEN)[boundary];
   if (regexRule) patterns.push(regexRule);
+  for (const extraPattern of options.extraPatterns ?? []) patterns.push(/** @type {never} */ (extraPattern));
   // Dynamic import()/require() with a literal specifier are checked too. esquery regex literals
   // cannot contain "/", so the path separator is written as \x2F.
   const re = targets.map((t) => `(^|\\x2F)${escapeRegExp(t)}($|\\x2F)`).join('|');
@@ -105,11 +140,12 @@ export function boundaryRules(boundary) {
 }
 
 /**
- * @param {{ boundary?: keyof typeof BOUNDARY_RULES | string, ignores?: string[], node?: boolean, browser?: boolean }} [options]
+ * @param {{ boundary?: keyof typeof BOUNDARY_RULES | string, ignores?: string[], node?: boolean, browser?: boolean, dataAccess?: boolean }} [options]
  * @returns {import('typescript-eslint').ConfigArray}
  */
 export function createConfig(options = {}) {
-  const { boundary, ignores = [], node = true, browser = false } = options;
+  const { boundary, ignores = [], node = true, browser = false, dataAccess = false } = options;
+  if (dataAccess && !boundary) throw new Error('@nexuscore/config/eslint: dataAccess requires a boundary');
   return tseslint.config(
     {
       ignores: [
@@ -141,6 +177,20 @@ export function createConfig(options = {}) {
         ...(boundary ? boundaryRules(boundary) : {}),
       },
     },
+    // Same rule name → the later block must repeat the boundary patterns (flat config replaces options).
+    ...(dataAccess && boundary
+      ? [
+          {
+            files: ['src/**/*.ts'],
+            ignores: [...DATA_ACCESS_ALLOWED],
+            rules: {
+              'no-restricted-imports': boundaryRules(boundary, { extraPatterns: DATA_ACCESS_PATTERNS })[
+                'no-restricted-imports'
+              ],
+            },
+          },
+        ]
+      : []),
     {
       files: ['**/*.cjs'],
       languageOptions: { sourceType: 'commonjs', globals: globals.node },

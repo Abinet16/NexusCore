@@ -45,6 +45,15 @@ betterAuth({
 
 **Session storage decision:** the `sessions` table is the system of record (auditable, revocable by row); Redis secondary storage is a lookup cache. Cookie cache is disabled so revocation, user disabling and sign-out take effect on the next request. Exact option names are verified against the pinned Better Auth version during Phase 3; semantics above are binding.
 
+**As implemented (Phase 3, `better-auth@1.7.29` pinned exactly; `apps/core-api/src/modules/auth/infrastructure/better-auth.adapter.ts`):** option names above verified against the package types, plus:
+* `emailAndPassword.revokeSessionsOnPasswordReset: true`; a `hooks.before` on `/change-password` forces `revokeOtherSessions: true` (SECURITY §3.1).
+* `databaseHooks.session.create.before` rejects users with `disabledAt` (`403 { code: "ACCOUNT_DISABLED" }`); `databaseHooks.session.delete.after` writes `sess:revoked:{sha256(token)}` for **every** ended session (sign-out, revoke, revoke-other/-all, password reset, user disable); `hooks.after` on `/revoke-sessions` does `INCR user:ver:{userId}`. Platform-admin disable deletes all sessions through Better Auth's internal adapter (DB rows + Redis cache) and bumps `user:ver`.
+* Redis secondary storage keys are namespaced `ba:*` (`REDIS_KEYS.betterAuth`). Rate limiting uses `x-forwarded-for`; proxies in front of core-api are declared with `AUTH_TRUSTED_PROXIES` (CIDRs).
+* `useSecureCookies` follows `AUTH_SECURE_COOKIES` (default on; off only for a plain-http `APP_URL` outside production; always on in production). `baseURL` = `BETTER_AUTH_URL` (default `APP_URL`).
+* `SessionGuard` calls `getSession` with `disableRefresh` (sliding refresh happens on `/api/auth/get-session`). Better Auth endpoints answer in Better Auth's own format (`{ code, message }`), not the `/api/v1` envelope.
+* Verification/reset emails are enqueued as `notification.email_requested` outbox events and delivered by the worker (P3-2).
+* `/api/v1/admin/*` is default-deny: `PlatformRoleGuard` requires `@PlatformRoles(...)`. Interim (until P4-2/P4-3): `PermissionsGuard` evaluates `@RequirePermissions` with an org-wide resolver (owner = all core permissions, role grants, org-scoped overrides with deny precedence; no resource scopes, no compiled-set cache) and denies tenant routes that declare neither `@RequirePermissions` nor `@MemberOnly`.
+
 ### 1.3 Session resolution in core-api
 
 `SessionGuard` calls `auth.api.getSession({ headers })`; on success sets `RequestContext.user = { id, email, emailVerified, platformRole }`. Users with `disabledAt` → 401 and their sessions are deleted. `@Public()` skips the guard. `@RequireVerifiedEmail()` (default on all org-creating and invitation-accepting routes) → 403 `EMAIL_NOT_VERIFIED`.

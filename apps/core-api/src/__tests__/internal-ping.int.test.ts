@@ -7,7 +7,7 @@
  *   * unsigned / forged / expired / wrong audience / replayed → 401 SERVICE_UNAUTHORIZED
  *   * internal route not reachable on the public listener; Swagger excludes internal routes
  */
-import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { Writable } from 'node:stream';
 
 import type { NestExpressApplication } from '@nestjs/platform-express';
@@ -56,6 +56,7 @@ describe('core-api skeleton (integration)', () => {
       INTERNAL_PORT: '0',
       HOST: '127.0.0.1',
       SERVICE_PRIVATE_KEY: coreKey.privatePem,
+      BETTER_AUTH_SECRET: randomBytes(32).toString('base64'),
       SERVICE_TRUSTED_KEYS: JSON.stringify({
         'billing-service': { [billingKey.kid]: billingKey.publicPem },
         worker: { [workerKey.kid]: workerKey.publicPem },

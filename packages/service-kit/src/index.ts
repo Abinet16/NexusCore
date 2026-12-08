@@ -25,3 +25,6 @@ export * from './health/health.module.js';
 export * from './redis/redis.module.js';
 export * from './bootstrap/bootstrap.js';
 export * from './util/ids.js';
+export * from './auth/public.decorator.js';
+export * from './auth/session-token.js';
+export * from './tenancy/tenant-scope.js';

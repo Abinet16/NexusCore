@@ -8,6 +8,7 @@ import { bootstrapService, ConfigValidationError, createServiceLogger } from '@n
 
 import { AppModule } from './app.module.js';
 import { type CoreApiConfig, loadCoreApiConfig } from './config/core-api.config.js';
+import { AUTH_ROUTE_PREFIX_EXCLUDE } from './modules/auth/controllers/auth.controller.js';
 
 async function main(): Promise<void> {
   let config: CoreApiConfig;
@@ -28,6 +29,7 @@ async function main(): Promise<void> {
       description: 'Identity, organizations, memberships, authorization, audit, settings, notifications and modules.',
       version: '0.1.0',
     },
+    globalPrefixExclude: [AUTH_ROUTE_PREFIX_EXCLUDE],
     onShutdown: shutdownTelemetry,
   });
 }
