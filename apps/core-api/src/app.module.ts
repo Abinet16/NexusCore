@@ -22,6 +22,8 @@ import { AuditLogsModule } from './modules/audit-logs/audit-logs.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { SessionGuard } from './modules/auth/guards/session.guard.js';
 import { AuthorizationModule } from './modules/authorization/authorization.module.js';
+import { EntitlementsModule } from './modules/entitlements/entitlements.module.js';
+import { EntitlementGuard } from './modules/entitlements/guards/entitlement.guard.js';
 import { PermissionsGuard } from './modules/authorization/guards/permissions.guard.js';
 import { PlatformRoleGuard } from './modules/authorization/guards/platform-role.guard.js';
 import { TenantContextGuard } from './modules/organizations/guards/tenant-context.guard.js';
@@ -42,7 +44,8 @@ import { UsersModule } from './modules/users/users.module.js';
  *
  * Global guard chain (registration order = execution order, ARCHITECTURE §5.4):
  *   SessionGuard (default-deny, `@Public()` opts out) → PlatformRoleGuard (`/admin/*`) →
- *   TenantContextGuard (`:orgId` routes) → PermissionsGuard (`@RequirePermissions` / `@MemberOnly`).
+ *   TenantContextGuard (`:orgId` routes) → PermissionsGuard (`@RequirePermissions` / `@MemberOnly`) →
+ *   EntitlementGuard (`@RequireFeature`, P5-3).
  */
 @Module({})
 export class AppModule {
@@ -73,6 +76,7 @@ export class AppModule {
         AuditLogsModule,
         AuthModule,
         AuthorizationModule,
+        EntitlementsModule,
         UsersModule,
         OrganizationsModule,
         MembershipsModule,
@@ -85,6 +89,7 @@ export class AppModule {
         { provide: APP_GUARD, useExisting: PlatformRoleGuard },
         { provide: APP_GUARD, useExisting: TenantContextGuard },
         { provide: APP_GUARD, useExisting: PermissionsGuard },
+        { provide: APP_GUARD, useExisting: EntitlementGuard },
       ],
     };
   }
