@@ -145,8 +145,16 @@ export class CatalogAdminService {
           resourceId: planId,
           metadata: {
             key: before.key,
-            before: before.entitlements.map((e) => ({ featureKey: e.feature.key, enabled: e.enabled, limit: e.limitValue === null ? null : Number(e.limitValue) })),
-            after: rows.map((r) => ({ featureKey: r.featureKey, enabled: r.enabled, limit: r.limitValue === null ? null : Number(r.limitValue) })),
+            before: before.entitlements.map((e) => ({
+              featureKey: e.feature.key,
+              enabled: e.enabled,
+              limit: e.limitValue === null ? null : Number(e.limitValue),
+            })),
+            after: rows.map((r) => ({
+              featureKey: r.featureKey,
+              enabled: r.enabled,
+              limit: r.limitValue === null ? null : Number(r.limitValue),
+            })),
             organizationsAffected: versions.size,
           },
         });

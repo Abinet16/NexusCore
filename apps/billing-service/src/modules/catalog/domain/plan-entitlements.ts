@@ -33,7 +33,7 @@ export function validatePlanEntitlements(
   const unknown = input.filter((e) => !byKey.has(e.featureKey)).map((e) => e.featureKey);
   if (unknown.length > 0)
     throw new AppException('BUSINESS_RULE_VIOLATION', 'Unknown feature.', {
-      meta: { rule: BILLING_RULES.UNKNOWN_FEATURE, features: unknown },
+      meta: { rule: BILLING_RULES.UNKNOWN_FEATURE, feature: unknown.join(', ') },
     });
   return input.map((e) => {
     const feature = byKey.get(e.featureKey)!;

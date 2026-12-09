@@ -1,26 +1,26 @@
 /** Write side of the plan / price / plan-entitlement catalog (global tables; callers own the transaction). */
 import { Injectable } from '@nestjs/common';
-import type { Prisma } from '@nexuscore/db-billing';
+import type { PlanPrice, Prisma } from '@nexuscore/db-billing';
 
 import type { BillingDbTransaction } from '../../../domain/billing-event-handler.js';
 import type { ResolvedEntitlement } from '../domain/plan-entitlements.js';
-import { planCatalogSelect } from './catalog.repository.js';
+import { type PlanCatalogRow, planCatalogSelect } from './catalog.repository.js';
 
 @Injectable()
 export class CatalogAdminRepository {
-  planById(tx: BillingDbTransaction, id: string) {
+  planById(tx: BillingDbTransaction, id: string): Promise<PlanCatalogRow | null> {
     return tx.plan.findUnique({ where: { id }, select: planCatalogSelect });
   }
 
-  planByKey(tx: BillingDbTransaction, key: string) {
+  planByKey(tx: BillingDbTransaction, key: string): Promise<{ id: string } | null> {
     return tx.plan.findUnique({ where: { key }, select: { id: true } });
   }
 
-  createPlan(tx: BillingDbTransaction, data: Prisma.PlanCreateInput) {
+  createPlan(tx: BillingDbTransaction, data: Prisma.PlanCreateInput): Promise<{ id: string }> {
     return tx.plan.create({ data, select: { id: true } });
   }
 
-  updatePlan(tx: BillingDbTransaction, id: string, data: Prisma.PlanUpdateInput) {
+  updatePlan(tx: BillingDbTransaction, id: string, data: Prisma.PlanUpdateInput): Promise<{ id: string }> {
     return tx.plan.update({ where: { id }, data, select: { id: true } });
   }
 
@@ -47,15 +47,15 @@ export class CatalogAdminRepository {
     return tx.planPrice.updateMany({ where: { planId, ...kind, isActive: true }, data: { isActive: false } });
   }
 
-  createPrice(tx: BillingDbTransaction, data: Prisma.PlanPriceUncheckedCreateInput) {
+  createPrice(tx: BillingDbTransaction, data: Prisma.PlanPriceUncheckedCreateInput): Promise<PlanPrice> {
     return tx.planPrice.create({ data });
   }
 
-  priceById(tx: BillingDbTransaction, id: string) {
+  priceById(tx: BillingDbTransaction, id: string): Promise<PlanPrice | null> {
     return tx.planPrice.findUnique({ where: { id } });
   }
 
-  deactivatePrice(tx: BillingDbTransaction, id: string) {
+  deactivatePrice(tx: BillingDbTransaction, id: string): Promise<PlanPrice> {
     return tx.planPrice.update({ where: { id }, data: { isActive: false } });
   }
 }
