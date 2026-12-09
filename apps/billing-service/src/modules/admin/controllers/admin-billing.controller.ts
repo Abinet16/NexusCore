@@ -49,8 +49,8 @@ export class AdminBillingController {
 
   @Get('plans')
   @PlatformRoles('platform_support', 'platform_admin')
-  plans(): Promise<PublicPlan[]> {
-    return this.catalog.publicPlans();
+  plans(@Query('includeInactive') includeInactive?: string): Promise<PublicPlan[]> {
+    return this.catalog.adminPlans(includeInactive === 'true');
   }
 
   @Get('features')
