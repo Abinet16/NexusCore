@@ -2,23 +2,29 @@
  * Platform-admin billing routes of Phase 5 (API-CONTRACTS §6.16 (B)); role checked by the PrincipalGuard
  * (§10 step 6). Path params are `organizationId` (never `orgId`): these are not tenant routes.
  */
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import {
   adminEnsureAccountRequestSchema,
+  addPlanPriceRequestSchema,
   adminListSubscriptionsQuerySchema,
   adminTransitionRequestSchema,
+  createPlanRequestSchema,
   type AdminSubscriptionView,
   type EnsureBillingAccountResponse,
   type EntitlementOverrideView,
   type FeatureView,
+  type PlanPriceView,
   type PublicPlan,
+  setPlanEntitlementsRequestSchema,
   type SubscriptionView,
+  updatePlanRequestSchema,
   upsertEntitlementOverrideRequestSchema,
 } from '@nexuscore/contracts';
 import { createZodDto, paginated, type PaginatedResult } from '@nexuscore/service-kit';
 
 import { AccountProvisioningService } from '../../accounts/application/account-provisioning.service.js';
+import { type AdminPlanView, CatalogAdminService } from '../../catalog/application/catalog-admin.service.js';
 import { CatalogService } from '../../catalog/application/catalog.service.js';
 import { EntitlementOverridesService } from '../../entitlements/application/entitlement-overrides.service.js';
 import { CurrentPrincipal, PlatformRoles } from '../../principal/platform-roles.decorator.js';
@@ -31,6 +37,10 @@ import { toDbStatus } from '../../shared/billing-mappers.js';
 class UpsertOverrideDto extends createZodDto(upsertEntitlementOverrideRequestSchema) {}
 class TransitionDto extends createZodDto(adminTransitionRequestSchema) {}
 class EnsureDto extends createZodDto(adminEnsureAccountRequestSchema) {}
+class CreatePlanDto extends createZodDto(createPlanRequestSchema) {}
+class UpdatePlanDto extends createZodDto(updatePlanRequestSchema) {}
+class SetPlanEntitlementsDto extends createZodDto(setPlanEntitlementsRequestSchema) {}
+class AddPriceDto extends createZodDto(addPlanPriceRequestSchema) {}
 class ListSubscriptionsDto extends createZodDto(adminListSubscriptionsQuerySchema) {}
 
 const admin = (p: BillingPrincipal) => ({ type: 'platform_admin' as const, userId: p.userId });
@@ -41,6 +51,7 @@ const admin = (p: BillingPrincipal) => ({ type: 'platform_admin' as const, userI
 export class AdminBillingController {
   constructor(
     private readonly catalog: CatalogService,
+    private readonly catalogAdmin: CatalogAdminService,
     private readonly overrides: EntitlementOverridesService,
     private readonly subscriptions: SubscriptionsService,
     private readonly subscriptionRows: SubscriptionsRepository,
@@ -51,6 +62,49 @@ export class AdminBillingController {
   @PlatformRoles('platform_support', 'platform_admin')
   plans(): Promise<PublicPlan[]> {
     return this.catalog.publicPlans();
+  }
+
+  @Post('plans')
+  @PlatformRoles('platform_admin')
+  createPlan(@CurrentPrincipal() p: BillingPrincipal, @Body() body: CreatePlanDto): Promise<AdminPlanView> {
+    return this.catalogAdmin.createPlan(body, admin(p));
+  }
+
+  @Patch('plans/:planId')
+  @PlatformRoles('platform_admin')
+  updatePlan(
+    @CurrentPrincipal() p: BillingPrincipal,
+    @Param('planId') planId: string,
+    @Body() body: UpdatePlanDto,
+  ): Promise<AdminPlanView> {
+    return this.catalogAdmin.updatePlan(planId, body, admin(p));
+  }
+
+  @Put('plans/:planId/entitlements')
+  @PlatformRoles('platform_admin')
+  setPlanEntitlements(
+    @CurrentPrincipal() p: BillingPrincipal,
+    @Param('planId') planId: string,
+    @Body() body: SetPlanEntitlementsDto,
+  ): Promise<AdminPlanView> {
+    return this.catalogAdmin.setEntitlements(planId, body, admin(p));
+  }
+
+  @Post('plans/:planId/prices')
+  @PlatformRoles('platform_admin')
+  addPrice(
+    @CurrentPrincipal() p: BillingPrincipal,
+    @Param('planId') planId: string,
+    @Body() body: AddPriceDto,
+  ): Promise<PlanPriceView> {
+    return this.catalogAdmin.addPrice(planId, body, admin(p));
+  }
+
+  @Post('plan-prices/:priceId/deactivate')
+  @HttpCode(200)
+  @PlatformRoles('platform_admin')
+  deactivatePrice(@CurrentPrincipal() p: BillingPrincipal, @Param('priceId') priceId: string): Promise<PlanPriceView> {
+    return this.catalogAdmin.deactivatePrice(priceId, admin(p));
   }
 
   @Get('features')
