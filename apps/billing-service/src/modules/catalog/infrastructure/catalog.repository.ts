@@ -31,9 +31,13 @@ export type PlanCatalogRow = Prisma.PlanGetPayload<{ select: typeof planCatalogS
 export class CatalogRepository {
   constructor(@Inject(BILLING_DB) private readonly db: BillingDbClient) {}
 
-  plans(where: { publicOnly: boolean }): Promise<PlanCatalogRow[]> {
+  plans(where: { publicOnly: boolean; includeInactive?: boolean }): Promise<PlanCatalogRow[]> {
     return this.db.plan.findMany({
-      where: where.publicOnly ? { isPublic: true, isActive: true } : {},
+      where: where.publicOnly
+        ? { isPublic: true, isActive: true }
+        : where.includeInactive
+          ? {}
+          : { isActive: true },
       select: planCatalogSelect,
       orderBy: [{ sortOrder: 'asc' }, { key: 'asc' }],
     });
