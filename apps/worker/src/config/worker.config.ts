@@ -40,6 +40,7 @@ export const workerEnv = baseServiceEnv
     /** `billing.lifecycle` queue: interval of the subscription / override scans (BILLING §7). */
     BILLING_LIFECYCLE_SCAN_INTERVAL_MS: z.coerce.number().int().min(1000).max(86_400_000).default(300_000),
     /** `billing.provisioning-scan` (ARCHITECTURE §7): repair of orgs without a provisioned billing account. */
+    BILLING_USAGE_FLUSH_INTERVAL_MS: z.coerce.number().int().min(1000).max(3_600_000).default(60_000),
     BILLING_PROVISIONING_SCAN_INTERVAL_MS: z.coerce.number().int().min(1000).max(86_400_000).default(3_600_000),
   });
 

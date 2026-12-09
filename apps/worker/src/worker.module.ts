@@ -4,6 +4,8 @@ import {
   BILLING_DB,
   BILLING_LIFECYCLE_JOBS,
   SubscriptionLifecycleService,
+  UsageFlushService,
+  USAGE_FLUSH_JOB,
   BILLING_EVENT_HANDLERS,
   type BillingDbClient,
   BillingDomainDbHealthIndicator,
@@ -139,11 +141,12 @@ export class WorkerModule {
         },
         {
           provide: SCHEDULED_JOBS,
-          inject: [CORE_DB, SubscriptionLifecycleService, AccountProvisioningService],
+          inject: [CORE_DB, SubscriptionLifecycleService, AccountProvisioningService, UsageFlushService],
           useFactory: (
             coreDb: CoreDbClient,
             lifecycle: SubscriptionLifecycleService,
             provisioning: AccountProvisioningService,
+            usageFlush: UsageFlushService,
           ): ScheduledJob[] => [
             ...[
               [BILLING_LIFECYCLE_JOBS.TRIAL_EXPIRY_SCAN, () => lifecycle.trialExpiryScan()],
@@ -157,6 +160,12 @@ export class WorkerModule {
               everyMs: config.BILLING_LIFECYCLE_SCAN_INTERVAL_MS,
               run: run as () => Promise<unknown>,
             })),
+            {
+              queue: BILLING_LIFECYCLE_QUEUE,
+              name: USAGE_FLUSH_JOB,
+              everyMs: config.BILLING_USAGE_FLUSH_INTERVAL_MS,
+              run: () => usageFlush.flush(),
+            },
             {
               queue: BILLING_LIFECYCLE_QUEUE,
               name: BILLING_LIFECYCLE_JOBS.PROVISIONING_SCAN,
