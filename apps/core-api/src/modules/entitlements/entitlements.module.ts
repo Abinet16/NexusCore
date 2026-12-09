@@ -1,9 +1,11 @@
 import { Global, Module } from '@nestjs/common';
+import { APP_INTERCEPTOR } from '@nestjs/core';
 import type { Logger } from '@nexuscore/observability';
 import { InternalHttpClient, LOGGER, SERVICE_CONFIG, ServiceTokenSigner } from '@nexuscore/service-kit';
 
 import type { CoreApiConfig } from '../../config/core-api.config.js';
 import { ENTITLEMENTS_BILLING_CLIENT, EntitlementsClient } from './application/entitlements.client.js';
+import { ApiRequestMeterInterceptor } from './interceptors/api-request-meter.interceptor.js';
 import { EntitlementGuard } from './guards/entitlement.guard.js';
 import { EntitlementsRepository } from './infrastructure/entitlements.repository.js';
 
@@ -20,6 +22,8 @@ import { EntitlementsRepository } from './infrastructure/entitlements.repository
     EntitlementsRepository,
     EntitlementsClient,
     EntitlementGuard,
+    ApiRequestMeterInterceptor,
+    { provide: APP_INTERCEPTOR, useExisting: ApiRequestMeterInterceptor },
   ],
   exports: [EntitlementsClient, EntitlementGuard, EntitlementsRepository],
 })

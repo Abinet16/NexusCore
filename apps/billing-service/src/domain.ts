@@ -11,3 +11,5 @@ export {
 } from './modules/subscriptions/application/subscription-lifecycle.service.js';
 export { AccountProvisioningService } from './modules/accounts/application/account-provisioning.service.js';
 export { EntitlementsService } from './modules/entitlements/application/entitlements.service.js';
+export { UsageService } from './modules/usage/application/usage.service.js';
+export { USAGE_FLUSH_JOB, UsageFlushService } from './modules/usage/application/usage-flush.service.js';

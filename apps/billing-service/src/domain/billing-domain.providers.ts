@@ -8,6 +8,9 @@ import { EntitlementsService } from '../modules/entitlements/application/entitle
 import { EntitlementsVersionPublisher } from '../modules/entitlements/infrastructure/entitlements-version.adapter.js';
 import { EntitlementsRepository } from '../modules/entitlements/infrastructure/entitlements.repository.js';
 import { OverridesRepository } from '../modules/entitlements/infrastructure/overrides.repository.js';
+import { UsageFlushService } from '../modules/usage/application/usage-flush.service.js';
+import { UsageService } from '../modules/usage/application/usage.service.js';
+import { UsageRepository } from '../modules/usage/infrastructure/usage.repository.js';
 import { BillingSettingsRepository } from '../modules/settings/infrastructure/billing-settings.repository.js';
 import { SubscriptionLifecycleService } from '../modules/subscriptions/application/subscription-lifecycle.service.js';
 import { SubscriptionTransitions } from '../modules/subscriptions/application/subscription-transitions.service.js';
@@ -27,4 +30,7 @@ export const BILLING_DOMAIN_PROVIDERS: Provider[] = [
   SubscriptionLifecycleService,
   ProvisioningRepository,
   AccountProvisioningService,
+  UsageRepository,
+  UsageService,
+  UsageFlushService,
 ];
