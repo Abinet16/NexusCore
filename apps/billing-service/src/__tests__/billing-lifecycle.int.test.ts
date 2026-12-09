@@ -368,6 +368,79 @@ describe('billing-service subscriptions, entitlements and lifecycle (Phase 5)', 
     ).toBe(204);
   });
 
+  it('P5-1 admin catalog writes: 403 for non-admin; plan/price/entitlement lifecycle bumps ent:ver of plan orgs', async () => {
+    const user = await org();
+    for (const [m, path, body] of [
+      ['POST', '/admin/billing/plans', { key: 'nope', name: 'Nope' }],
+      ['PATCH', `/admin/billing/plans/${randomUUID()}`, { name: 'x' }],
+      ['PUT', `/admin/billing/plans/${randomUUID()}/entitlements`, { entitlements: [] }],
+      ['POST', `/admin/billing/plans/${randomUUID()}/prices`, { currency: 'USD', amountMinor: 1, interval: 'month' }],
+      ['POST', `/admin/billing/plan-prices/${randomUUID()}/deactivate`, {}],
+    ] as const) {
+      const res = await user.call(m, path, body);
+      expect([m, res.status, res.body.error?.code]).toEqual([m, 403, 'PLATFORM_ROLE_REQUIRED']);
+    }
+    const admin = await org({ platformRole: 'platform_admin' });
+    const key = `t${randomBytes(4).toString('hex')}`;
+    const created = await admin.call('POST', '/admin/billing/plans', { key, name: 'Temp', isPublic: false });
+    expect(created.status).toBe(201);
+    const planId = created.body.data!.id as string;
+    expect((await admin.call('POST', '/admin/billing/plans', { key, name: 'Dup' })).status).toBe(409);
+
+    const p1 = await admin.call('POST', `/admin/billing/plans/${planId}/prices`, {
+      currency: 'USD',
+      amountMinor: 1000,
+      interval: 'month',
+    });
+    expect(p1.status).toBe(201);
+    const p2 = await admin.call('POST', `/admin/billing/plans/${planId}/prices`, {
+      currency: 'USD',
+      amountMinor: 1500,
+      interval: 'month',
+    });
+    expect(p2.status).toBe(201);
+    expect(await prisma.planPrice.findMany({ where: { planId, isActive: true } })).toHaveLength(1);
+    const off = await admin.call('POST', `/admin/billing/plan-prices/${p2.body.data!.id as string}/deactivate`, {});
+    expect(off.body.data).toMatchObject({ isActive: false });
+    expect((await admin.call('POST', `/admin/billing/plan-prices/${randomUUID()}/deactivate`, {})).status).toBe(404);
+
+    const bad = await admin.call('PUT', `/admin/billing/plans/${planId}/entitlements`, {
+      entitlements: [{ featureKey: 'flag.custom_roles', enabled: true, limitValue: 2 }],
+    });
+    expect(bad.status).toBe(422);
+    expect(bad.body.error?.meta?.rule).toBe('feature_type_mismatch');
+    const unknown = await admin.call('PUT', `/admin/billing/plans/${planId}/entitlements`, {
+      entitlements: [{ featureKey: 'flag.does_not_exist', enabled: true }],
+    });
+    expect(unknown.body.error?.meta?.rule).toBe('unknown_feature');
+
+    // an org on the plan sees the version bump after an entitlement change
+    const tenant = await org();
+    const sub = await prisma.subscription.findFirstOrThrow({ where: { organizationId: tenant.orgId } });
+    await prisma.subscription.update({ where: { id: sub.id }, data: { planId } });
+    const before = (await snapshot(tenant.orgId)).body.data.snapshot.version;
+    const set = await admin.call('PUT', `/admin/billing/plans/${planId}/entitlements`, {
+      entitlements: [
+        { featureKey: 'flag.custom_roles', enabled: true },
+        { featureKey: 'limit.members', enabled: true, limitValue: 7 },
+      ],
+    });
+    expect(set.status).toBe(200);
+    const snap = (await snapshot(tenant.orgId)).body.data.snapshot;
+    expect(snap.version).toBe(before + 1);
+    expect(snap.features['limit.members']).toEqual({ type: 'limit', enabled: true, limit: 7 });
+    expect(await redis.get(REDIS_KEYS.entitlementsVersion(tenant.orgId))).toBe(String(before + 1));
+
+    const archived = await admin.call('PATCH', `/admin/billing/plans/${planId}`, { isActive: false });
+    expect(archived.body.data).toMatchObject({ isActive: false, key });
+    const fallback = await prisma.plan.findFirstOrThrow({ where: { key: 'free' } });
+    const refused = await admin.call('PATCH', `/admin/billing/plans/${fallback.id}`, { isActive: false });
+    expect(refused.status).toBe(422);
+    expect(refused.body.error?.meta?.rule).toBe('plan_in_use');
+
+    await prisma.subscription.update({ where: { id: sub.id }, data: { planId: fallback.id } });
+  });
+
   it('core down → billing user API 503 (fail closed) while the internal API keeps answering', async () => {
     const o = await org({ provision: false });
     coreUp = false;
