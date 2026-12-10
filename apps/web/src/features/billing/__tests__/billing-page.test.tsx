@@ -47,7 +47,32 @@ const subscription = {
   version: 1,
   createdAt: '2026-12-01T00:00:00.000Z',
 };
+const meter = (featureKey: string, used: number | null, limit: number | null) => ({
+  featureKey,
+  type: 'metered',
+  enabled: true,
+  limit,
+  used,
+  periodStart: '2026-12-01T00:00:00.000Z',
+  periodEnd: '2027-01-01T00:00:00.000Z',
+});
 const routes = {
+  [`GET ${BASE}/usage`]: () =>
+    jsonResponse(200, { data: [meter('api_calls', 40, 100), meter('seats', null, null), meter('exports', 5, null)] }),
+  [`GET ${BASE}/usage/records`]: () =>
+    jsonResponse(200, {
+      data: [
+        {
+          id: 'u1',
+          featureKey: 'api_calls',
+          quantity: 7,
+          periodStart: '2026-12-01T00:00:00.000Z',
+          occurredAt: '2026-12-02T00:00:00.000Z',
+          source: null,
+        },
+      ],
+      meta: { pagination: { type: 'cursor', limit: 10, nextCursor: null } },
+    }),
   [`GET ${BASE}/subscription`]: () => jsonResponse(200, { data: subscription }),
   [`GET ${BASE}/plans`]: () => jsonResponse(200, { data: [plan('free', true, 0), plan('pro', false, 2900)] }),
 };
@@ -65,5 +90,21 @@ describe('BillingPage', () => {
     renderInWorkspace(<BillingPage />, { permissions: ['billing.read'] });
     expect(await screen.findByTestId('plan-pro')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Change plan' })).toBeNull();
+  });
+
+  it('shows usage meters and records for readers', async () => {
+    mockFetch(routes);
+    renderInWorkspace(<BillingPage />, { permissions: ['billing.read'] });
+    expect(await screen.findByTestId('usage-api_calls')).toHaveTextContent('40 / 100');
+    expect(screen.getByTestId('usage-seats')).toHaveTextContent('— / Unlimited');
+    expect(screen.getByTestId('usage-exports')).toHaveTextContent('5 / Unlimited');
+    expect(await screen.findByText('api_calls', { selector: 'td' })).toBeInTheDocument();
+  });
+
+  it('hides usage without billing.read', async () => {
+    mockFetch(routes);
+    renderInWorkspace(<BillingPage />, { permissions: ['billing.manage'] });
+    expect(await screen.findByTestId('plan-pro')).toBeInTheDocument();
+    expect(screen.queryByText('Usage')).toBeNull();
   });
 });
