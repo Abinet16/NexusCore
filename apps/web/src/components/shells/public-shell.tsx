@@ -11,6 +11,9 @@ export function PublicShell({ children }: { children: ReactNode }) {
             NexusCore
           </Link>
           <nav className="flex items-center gap-4 text-sm text-[var(--color-text-muted)] sm:gap-6">
+            <Link href="/pricing" className="hover:text-[var(--color-text)]">
+              Pricing
+            </Link>
             <Link href="/status" className="hover:text-[var(--color-text)]">
               System status
             </Link>
