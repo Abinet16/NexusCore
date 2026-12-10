@@ -27,7 +27,12 @@ export const queryKeys = {
       ['tenant', orgId, 'members', 'effective', membershipId] as const,
     invitations: (orgId: string, query: object) => ['tenant', orgId, 'invitations', query] as const,
     roles: (orgId: string, query: object) => ['tenant', orgId, 'roles', query] as const,
+    billingPlans: (orgId: string) => ['tenant', orgId, 'billing', 'plans'] as const,
+    subscription: (orgId: string) => ['tenant', orgId, 'billing', 'subscription'] as const,
     permissionCatalog: (orgId: string) => ['tenant', orgId, 'permissions'] as const,
+  },
+  billing: {
+    publicPlans: () => ['billing', 'public-plans'] as const,
   },
   invitations: {
     preview: (token: string) => ['invitations', 'preview', token] as const,
