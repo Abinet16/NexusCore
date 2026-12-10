@@ -10,6 +10,7 @@ import { PermissionGate } from '../authorization/permission-gate';
 import { useWorkspace } from '../workspace/workspace-context';
 import { useChangePlan, useOrgPlans, useSubscription } from './api';
 import { PlanCard } from './plan-card';
+import { UsageSection } from './usage-summary';
 
 const STATUS_COLOR: Record<SubscriptionStatus, string> = {
   trialing: 'blue',
@@ -75,6 +76,10 @@ export function BillingPage() {
           />
         ) : null}
       </Card>
+
+      <PermissionGate permission={CORE_PERMISSIONS.BILLING_READ}>
+        <UsageSection orgId={orgId} />
+      </PermissionGate>
 
       <div className="flex flex-col gap-3">
         <h2 className="text-lg font-semibold">Plans</h2>
