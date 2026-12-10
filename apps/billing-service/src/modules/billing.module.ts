@@ -9,8 +9,10 @@ import { BillingInternalController } from '../internal/billing-internal.controll
 import { InternalModule } from '../internal/internal.module.js';
 import { CoreDirectoryAdapter } from './accounts/infrastructure/core-directory.adapter.js';
 import { AdminBillingController } from './admin/controllers/admin-billing.controller.js';
+import { CatalogAdminService } from './catalog/application/catalog-admin.service.js';
 import { CatalogService } from './catalog/application/catalog.service.js';
 import { PublicPlansController } from './catalog/controllers/public-plans.controller.js';
+import { CatalogAdminRepository } from './catalog/infrastructure/catalog-admin.repository.js';
 import { CatalogRepository } from './catalog/infrastructure/catalog.repository.js';
 import { EntitlementOverridesService } from './entitlements/application/entitlement-overrides.service.js';
 import { UsageController } from './usage/controllers/usage.controller.js';
@@ -22,6 +24,8 @@ import { BillingController } from './subscriptions/controllers/billing.controlle
   controllers: [BillingController, PublicPlansController, AdminBillingController, BillingInternalController, UsageController],
   providers: [
     ...BILLING_DOMAIN_PROVIDERS,
+    CatalogAdminRepository,
+    CatalogAdminService,
     CatalogRepository,
     CatalogService,
     CoreDirectoryAdapter,
