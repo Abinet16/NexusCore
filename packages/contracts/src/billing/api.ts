@@ -10,6 +10,8 @@ import { CURSOR_LIMIT_DEFAULT, CURSOR_LIMIT_MAX, PAGE_SIZE_DEFAULT, PAGE_SIZE_MA
 import type { FeatureType, MeterResetPeriod } from './features.js';
 import {
   type BillingInterval,
+  type InvoiceItemType,
+  type InvoiceStatus,
   SUBSCRIPTION_STATUSES,
   SUBSCRIPTION_TRANSITION_REASONS,
   type SubscriptionStatus,
@@ -116,6 +118,47 @@ export interface ChangePlanResponse {
   checkoutUrl: null;
 }
 
+export interface InvoiceSummaryView {
+  id: string;
+  number: string | null;
+  status: InvoiceStatus;
+  currency: string;
+  totalMinor: number;
+  amountPaidMinor: number;
+  amountDueMinor: number;
+  periodStart: string | null;
+  periodEnd: string | null;
+  issuedAt: string | null;
+  dueAt: string | null;
+  paidAt: string | null;
+  createdAt: string;
+}
+
+export interface InvoiceItemView {
+  id: string;
+  type: InvoiceItemType;
+  description: string;
+  quantity: number;
+  unitAmountMinor: number;
+  amountMinor: number;
+  planPriceId: string | null;
+  periodStart: string | null;
+  periodEnd: string | null;
+}
+
+/** GET …/billing/invoices/:invoiceId (payments arrive with P6 PaymentsModule). */
+export interface InvoiceView extends InvoiceSummaryView {
+  subscriptionId: string | null;
+  subtotalMinor: number;
+  discountMinor: number;
+  taxRateBps: number;
+  taxMinor: number;
+  voidedAt: string | null;
+  billingDetails: Record<string, unknown> | null;
+  notes: string | null;
+  items: InvoiceItemView[];
+}
+
 export interface UsageSummary {
   featureKey: string;
   type: FeatureType;
@@ -216,6 +259,15 @@ export type CancelSubscriptionRequest = z.infer<typeof cancelSubscriptionRequest
 /** GET /orgs/:orgId/billing/subscription/history [page] */
 export const subscriptionHistoryQuerySchema = z.strictObject({ ...pageQuery });
 export type SubscriptionHistoryQuery = z.infer<typeof subscriptionHistoryQuerySchema>;
+
+/** GET /orgs/:orgId/billing/invoices [page] */
+export const listInvoicesQuerySchema = z.strictObject({
+  ...pageQuery,
+  status: z.enum(['draft', 'open', 'paid', 'void', 'uncollectible']).optional(),
+  from: z.iso.datetime().optional(),
+  to: z.iso.datetime().optional(),
+});
+export type ListInvoicesQuery = z.infer<typeof listInvoicesQuerySchema>;
 
 /** GET /orgs/:orgId/billing/usage */
 export const usageQuerySchema = z.strictObject({
