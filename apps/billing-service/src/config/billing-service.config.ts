@@ -10,6 +10,8 @@ export const billingServiceEnv = baseServiceEnv.extend({
   INTERNAL_PORT: z.coerce.number().int().min(0).max(65_535).default(4200),
   BILLING_DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//, 'must be a postgresql:// URL'),
   CORE_INTERNAL_URL: z.url(),
+  // Idempotent boot-time upsert of module features from bundled manifests (PLUGIN-ARCHITECTURE §3b).
+  FEATURE_CATALOG_SYNC_ENABLED: z.enum(['true', 'false', '1', '0']).default('true').transform((v) => v === 'true' || v === '1'),
   // Payment providers (billing-service + worker only; SECURITY §3.10a). Required per provider from Phase 6.
   STRIPE_SECRET_KEY: optionalSecret,
   STRIPE_WEBHOOK_SECRET: optionalSecret,
