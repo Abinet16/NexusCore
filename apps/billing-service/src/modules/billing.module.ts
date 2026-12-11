@@ -17,13 +17,16 @@ import { CatalogRepository } from './catalog/infrastructure/catalog.repository.j
 import { FeatureCatalogSyncRepository } from './catalog/infrastructure/feature-catalog-sync.repository.js';
 import { FeatureCatalogSyncService } from './catalog/application/feature-catalog-sync.service.js';
 import { EntitlementOverridesService } from './entitlements/application/entitlement-overrides.service.js';
+import { InvoicesService } from './invoices/application/invoices.service.js';
+import { InvoicesController } from './invoices/controllers/invoices.controller.js';
+import { InvoicesRepository } from './invoices/infrastructure/invoices.repository.js';
 import { UsageController } from './usage/controllers/usage.controller.js';
 import { SubscriptionsService } from './subscriptions/application/subscriptions.service.js';
 import { BillingController } from './subscriptions/controllers/billing.controller.js';
 
 @Module({
   imports: [InternalModule],
-  controllers: [BillingController, PublicPlansController, AdminBillingController, BillingInternalController, UsageController],
+  controllers: [BillingController, PublicPlansController, AdminBillingController, BillingInternalController, UsageController, InvoicesController],
   providers: [
     ...BILLING_DOMAIN_PROVIDERS,
     CatalogAdminRepository,
@@ -34,6 +37,8 @@ import { BillingController } from './subscriptions/controllers/billing.controlle
     EntitlementOverridesService,
     FeatureCatalogSyncRepository,
     FeatureCatalogSyncService,
+    InvoicesRepository,
+    InvoicesService,
     SubscriptionsService,
   ],
 })

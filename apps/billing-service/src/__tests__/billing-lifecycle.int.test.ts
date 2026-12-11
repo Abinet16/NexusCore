@@ -14,7 +14,12 @@ import { Writable } from 'node:stream';
 
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
-import { type EntitlementSnapshotResponse, REDIS_KEYS, type ResolvePrincipalResponse } from '@nexuscore/contracts';
+import {
+  type EntitlementSnapshotResponse,
+  type PermissionKey,
+  REDIS_KEYS,
+  type ResolvePrincipalResponse,
+} from '@nexuscore/contracts';
 import { createLogger } from '@nexuscore/observability';
 import {
   configureServiceApp,
@@ -62,7 +67,10 @@ describe('billing-service subscriptions, entitlements and lifecycle (Phase 5)', 
   let lifecycle: SubscriptionLifecycleService;
   let provisioning: AccountProvisioningService;
   let coreSigner: ServiceTokenSigner;
-  const sessions = new Map<string, { userId: string; orgId: string; platformRole: 'user' | 'platform_admin' }>();
+  const sessions = new Map<
+    string,
+    { userId: string; orgId: string; platformRole: 'user' | 'platform_admin'; grants: PermissionKey[] }
+  >();
   const orgIds: string[] = [];
 
   beforeAll(async () => {
@@ -103,7 +111,7 @@ describe('billing-service subscriptions, entitlements and lifecycle (Phase 5)', 
                           authzVersion: 1,
                           membership: { id: randomUUID(), status: 'active', roleKeys: ['owner'], isOwner: true },
                           permissions: {
-                            orgGrants: ['billing.read', 'billing.manage'],
+                            orgGrants: s.grants,
                             orgDenies: [],
                             scopedGrants: [],
                             scopedDenies: [],
@@ -166,15 +174,22 @@ describe('billing-service subscriptions, entitlements and lifecycle (Phase 5)', 
   });
 
   /** Provisioned org (free plan) + an owner session. */
-  async function org(opts: { provision?: boolean; platformRole?: 'user' | 'platform_admin' } = {}) {
+  async function org(
+    opts: { provision?: boolean; platformRole?: 'user' | 'platform_admin'; grants?: PermissionKey[] } = {},
+  ) {
     const orgId = randomUUID();
     orgIds.push(orgId);
     const token = randomBytes(16).toString('hex');
-    sessions.set(token, { userId: randomUUID(), orgId, platformRole: opts.platformRole ?? 'user' });
+    sessions.set(token, {
+      userId: randomUUID(),
+      orgId,
+      platformRole: opts.platformRole ?? 'user',
+      grants: opts.grants ?? ['billing.read', 'billing.manage'],
+    });
     if (opts.provision !== false) await provisioning.ensure(orgId, `Org ${orgId.slice(0, 6)}`, { type: 'system' });
-    const call = async (method: string, path: string, body?: unknown) => {
+    const call = async (method: string, path: string, body?: unknown, targetOrg: string = orgId) => {
       const res = await fetch(
-        `${base}${path.startsWith('/admin') || path.startsWith('/public') ? path : `/orgs/${orgId}/billing${path}`}`,
+        `${base}${path.startsWith('/admin') || path.startsWith('/public') ? path : `/orgs/${targetOrg}/billing${path}`}`,
         {
           method,
           headers: { cookie: `better-auth.session_token=${token}.sig`, 'content-type': 'application/json' },
@@ -439,6 +454,137 @@ describe('billing-service subscriptions, entitlements and lifecycle (Phase 5)', 
     expect(refused.body.error?.meta?.rule).toBe('plan_in_use');
 
     await prisma.subscription.update({ where: { id: sub.id }, data: { planId: fallback.id } });
+  });
+
+  it('#8 subscription bypass: member without billing.manage cannot change plan, trial, cancel or resume', async () => {
+    const viewer = await org({ grants: ['billing.read'] });
+    const paid = await priceOf('starter');
+    const before = await prisma.subscription.findFirstOrThrow({ where: { organizationId: viewer.orgId } });
+    for (const [path, body] of [
+      ['/subscription/change-plan', { planPriceId: paid }],
+      ['/subscription/trial', { planPriceId: paid }],
+      ['/subscription/cancel', {}],
+      ['/subscription/resume', {}],
+    ] as const) {
+      const res = await viewer.call('POST', path, body);
+      expect([path, res.status, res.body.error?.code]).toEqual([path, 403, 'PERMISSION_DENIED']);
+    }
+    expect((await viewer.call('GET', '/subscription')).status).toBe(200);
+    const after = await prisma.subscription.findFirstOrThrow({ where: { organizationId: viewer.orgId } });
+    expect(after).toMatchObject({ planId: before.planId, status: before.status });
+    expect((await snapshot(viewer.orgId)).body.data.snapshot.version).toBe(1);
+  });
+
+  it('#8 subscription bypass: client-supplied plan/entitlement/status fields are rejected and never applied', async () => {
+    const tenant = await org();
+    const paid = await priceOf('starter');
+    const subBefore = await prisma.subscription.findFirstOrThrow({ where: { organizationId: tenant.orgId } });
+    const smuggles = [
+      { planPriceId: paid, planKey: 'enterprise' },
+      { planPriceId: paid, status: 'active', amountMinor: 0 },
+      { planPriceId: await priceOf('free'), entitlements: { 'flag.custom_roles': true } },
+    ];
+    for (const body of smuggles) {
+      const res = await tenant.call('POST', '/subscription/change-plan', body);
+      expect([JSON.stringify(body), res.status, res.body.error?.code]).toEqual([
+        JSON.stringify(body),
+        400,
+        'VALIDATION_FAILED',
+      ]);
+    }
+    // a paid plan cannot be obtained without payment, whatever the body says
+    const paidChange = await tenant.call('POST', '/subscription/change-plan', { planPriceId: paid });
+    expect(paidChange.status).toBe(422);
+    const smuggledTrial = await tenant.call('POST', '/subscription/trial', {
+      planPriceId: paid,
+      trialDays: 3650,
+      status: 'active',
+    });
+    expect(smuggledTrial.status).toBe(400);
+    const subAfter = await prisma.subscription.findFirstOrThrow({ where: { organizationId: tenant.orgId } });
+    expect(subAfter).toMatchObject({ planId: subBefore.planId, status: subBefore.status });
+    const snap = (await snapshot(tenant.orgId)).body.data.snapshot;
+    expect(snap.features['flag.custom_roles']!.enabled).toBe(false);
+    expect(snap.version).toBe(1);
+  });
+
+  it('#8 subscription bypass: a tenant owner cannot reach platform-admin or override routes, even for its own org', async () => {
+    const owner = await org();
+    for (const [m, path, body] of [
+      [
+        'PUT',
+        `/admin/billing/organizations/${owner.orgId}/entitlement-overrides`,
+        { featureKey: 'flag.custom_roles', enabled: true, reason: 'self grant' },
+      ],
+      ['DELETE', `/admin/billing/organizations/${owner.orgId}/entitlement-overrides/flag.custom_roles`, undefined],
+    ] as const) {
+      const res = await owner.call(m, path, body);
+      expect([m, res.status, res.body.error?.code]).toEqual([m, 403, 'PLATFORM_ROLE_REQUIRED']);
+    }
+    expect((await snapshot(owner.orgId)).body.data.snapshot.features['flag.custom_roles']!.enabled).toBe(false);
+  });
+
+  it('#8 internal entitlement/provisioning routes are not reachable with a user session, a wrong scope or on the public listener', async () => {
+    const tenant = await org();
+    const cookie = { cookie: 'better-auth.session_token=anything.sig' };
+    const viaUser = await fetch(`${internal}/entitlements/${tenant.orgId}`, { headers: cookie });
+    expect(viaUser.status).toBe(401);
+    const wrongScope = await fetch(`${internal}/accounts/${tenant.orgId}/ensure`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Service ${coreSigner.sign({ aud: 'billing-service', scope: ['entitlements:read'] })}`,
+      },
+      body: JSON.stringify({ organizationName: 'Hijack' }),
+    });
+    expect(wrongScope.status).toBe(401); // missing scope → SERVICE_UNAUTHORIZED
+    for (const path of [
+      `/internal/v1/entitlements/${tenant.orgId}`,
+      `/api/v1/internal/v1/entitlements/${tenant.orgId}`,
+    ]) {
+      const publicPort = new URL(base).origin;
+      const res = await fetch(`${publicPort}${path}`, {
+        headers: {
+          authorization: `Service ${coreSigner.sign({ aud: 'billing-service', scope: ['entitlements:read'] })}`,
+        },
+      });
+      expect([path, res.status]).toEqual([path, 404]);
+    }
+    // there is no internal route that changes plans or entitlements
+    const change = await fetch(`${internal}/subscriptions/${tenant.orgId}/change-plan`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Service ${coreSigner.sign({ aud: 'billing-service', scope: ['accounts:write'] })}`,
+      },
+      body: '{}',
+    });
+    expect(change.status).toBe(404);
+  });
+
+  it('#2/#8 cross-tenant: org A owner hitting org B /billing/* is refused and B is untouched', async () => {
+    const a = await org();
+    const b = await org();
+    const paid = await priceOf('starter');
+    const subB = await prisma.subscription.findFirstOrThrow({ where: { organizationId: b.orgId } });
+    for (const [m, path, body] of [
+      ['GET', '/subscription', undefined],
+      ['GET', '/subscription/history', undefined],
+      ['GET', '/entitlements', undefined],
+      ['GET', '/usage', undefined],
+      ['POST', '/subscription/change-plan', { planPriceId: paid }],
+      ['POST', '/subscription/trial', { planPriceId: paid }],
+      ['POST', '/subscription/cancel', {}],
+    ] as const) {
+      const res = await a.call(m, path, body, b.orgId);
+      expect([m, path, [403, 404].includes(res.status)]).toEqual([m, path, true]);
+      expect(res.body.data).toBeUndefined();
+    }
+    expect(await prisma.subscription.findFirstOrThrow({ where: { organizationId: b.orgId } })).toMatchObject({
+      planId: subB.planId,
+      status: subB.status,
+    });
+    expect((await snapshot(b.orgId)).body.data.snapshot.version).toBe(1);
   });
 
   it('core down → billing user API 503 (fail closed) while the internal API keeps answering', async () => {

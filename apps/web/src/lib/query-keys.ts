@@ -29,6 +29,9 @@ export const queryKeys = {
     roles: (orgId: string, query: object) => ['tenant', orgId, 'roles', query] as const,
     billingPlans: (orgId: string) => ['tenant', orgId, 'billing', 'plans'] as const,
     subscription: (orgId: string) => ['tenant', orgId, 'billing', 'subscription'] as const,
+    usage: (orgId: string) => ['tenant', orgId, 'billing', 'usage'] as const,
+    usageRecords: (orgId: string, cursor: string | null) =>
+      ['tenant', orgId, 'billing', 'usage-records', cursor] as const,
     permissionCatalog: (orgId: string) => ['tenant', orgId, 'permissions'] as const,
   },
   billing: {
