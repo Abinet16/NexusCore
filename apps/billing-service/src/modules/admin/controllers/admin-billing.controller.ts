@@ -6,6 +6,8 @@ import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query
 import { ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import {
   adminEnsureAccountRequestSchema,
+  adminVoidInvoiceRequestSchema,
+  type InvoiceView,
   addPlanPriceRequestSchema,
   adminListSubscriptionsQuerySchema,
   adminTransitionRequestSchema,
@@ -26,6 +28,7 @@ import { createZodDto, paginated, type PaginatedResult } from '@nexuscore/servic
 import { AccountProvisioningService } from '../../accounts/application/account-provisioning.service.js';
 import { type AdminPlanView, CatalogAdminService } from '../../catalog/application/catalog-admin.service.js';
 import { CatalogService } from '../../catalog/application/catalog.service.js';
+import { InvoicesService } from '../../invoices/application/invoices.service.js';
 import { EntitlementOverridesService } from '../../entitlements/application/entitlement-overrides.service.js';
 import { CurrentPrincipal, PlatformRoles } from '../../principal/platform-roles.decorator.js';
 import type { BillingPrincipal } from '../../principal/principal.types.js';
@@ -36,6 +39,7 @@ import { toDbStatus } from '../../shared/billing-mappers.js';
 
 class UpsertOverrideDto extends createZodDto(upsertEntitlementOverrideRequestSchema) {}
 class TransitionDto extends createZodDto(adminTransitionRequestSchema) {}
+class VoidInvoiceDto extends createZodDto(adminVoidInvoiceRequestSchema) {}
 class EnsureDto extends createZodDto(adminEnsureAccountRequestSchema) {}
 class CreatePlanDto extends createZodDto(createPlanRequestSchema) {}
 class UpdatePlanDto extends createZodDto(updatePlanRequestSchema) {}
@@ -56,6 +60,7 @@ export class AdminBillingController {
     private readonly subscriptions: SubscriptionsService,
     private readonly subscriptionRows: SubscriptionsRepository,
     private readonly provisioning: AccountProvisioningService,
+    private readonly invoices: InvoicesService,
   ) {}
 
   @Get('plans')
@@ -172,6 +177,17 @@ export class AdminBillingController {
     @Param('featureKey') featureKey: string,
   ): Promise<void> {
     await this.overrides.remove(organizationId, featureKey, admin(p));
+  }
+
+  @Post('invoices/:invoiceId/void')
+  @HttpCode(200)
+  @PlatformRoles('platform_admin')
+  voidInvoice(
+    @CurrentPrincipal() p: BillingPrincipal,
+    @Param('invoiceId') invoiceId: string,
+    @Body() body: VoidInvoiceDto,
+  ): Promise<InvoiceView> {
+    return this.invoices.adminVoid(invoiceId, admin(p), body.reason);
   }
 
   @Post('accounts/:organizationId/ensure')
