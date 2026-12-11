@@ -2,13 +2,14 @@
  * P5-5 — usage: consume (Redis + idempotent usage_records) → worker flush (usage_counters) → read endpoints
  * (billing.read), against the dev billing DB and Redis with core-api's principal resolution stubbed.
  */
-import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
+import { createPrivateKey, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Writable } from 'node:stream';
 
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
+import { Prisma } from '@nexuscore/db-billing';
 import { type PermissionKey, type ResolvePrincipalResponse } from '@nexuscore/contracts';
 import { createLogger } from '@nexuscore/observability';
 import {
@@ -18,6 +19,7 @@ import {
   type Listeners,
   REDIS_CLIENT,
   type Redis,
+  ServiceTokenSigner,
   startServiceListeners,
 } from '@nexuscore/service-kit';
 
@@ -52,6 +54,8 @@ describe('billing usage (P5-5)', () => {
   let usage: UsageService;
   let flush: UsageFlushService;
   let provisioning: AccountProvisioningService;
+  let internal: string;
+  let coreSigner: ServiceTokenSigner;
   const sessions = new Map<string, { orgId: string; perms: PermissionKey[] }>();
   const orgIds: string[] = [];
 
@@ -100,6 +104,8 @@ describe('billing usage (P5-5)', () => {
     configureServiceApp(app, { config: { NODE_ENV: 'test', SWAGGER_ENABLED: 'false' }, logger: silent });
     listeners = await startServiceListeners(app, { host: '127.0.0.1', port: 0, internalPort: 0 });
     base = `http://127.0.0.1:${listeners.publicPort}/api/v1`;
+    internal = `http://127.0.0.1:${listeners.internalPort}/internal/v1`;
+    coreSigner = new ServiceTokenSigner('core-api', createPrivateKey(coreKey.privatePem));
     redis = app.get<Redis>(REDIS_CLIENT);
     prisma = app.get(PrismaService);
     usage = app.get(UsageService);
@@ -172,5 +178,50 @@ describe('billing usage (P5-5)', () => {
     const { get } = await org([]);
     expect((await get('')).status).toBe(403);
     expect((await get('/records')).status).toBe(403);
+  });
+
+  describe('internal POST /internal/v1/usage/consume', () => {
+    const meter = 'meter.api_requests';
+    const consume = (body: unknown, headers: Record<string, string>, url = `${internal}/usage/consume`) =>
+      fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    const auth = (scope: ('usage:write' | 'entitlements:read')[]) => ({
+      authorization: `Service ${coreSigner.sign({ aud: 'billing-service', scope })}`,
+    });
+
+    it('valid token consumes (idempotent); wrong scope / user cookie 401; public listener 404', async () => {
+      const { orgId } = await org();
+      const body = { organizationId: orgId, meterKey: meter, quantity: 4, idempotencyKey: `i-${orgId}` };
+      const ok = await consume(body, auth(['usage:write']));
+      expect(ok.status).toBe(200);
+      expect(((await ok.json()) as { data: unknown }).data).toEqual({ used: 4, limit: 10_000, remaining: 9_996, applied: true });
+      const again = await consume(body, auth(['usage:write']));
+      expect(((await again.json()) as { data: unknown }).data).toMatchObject({ used: 4, applied: false });
+
+      expect((await consume(body, auth(['entitlements:read']))).status).toBe(401);
+      expect((await consume(body, { cookie: 'better-auth.session_token=abc.sig' })).status).toBe(401);
+      expect((await consume(body, {})).status).toBe(401);
+      expect((await consume(body, auth(['usage:write']), `${base.replace('/api/v1', '')}/internal/v1/usage/consume`)).status).toBe(404);
+      expect((await consume({ ...body, quantity: 0 }, auth(['usage:write']))).status).toBe(400);
+    });
+
+    it('hard limit exceeded → LIMIT_EXCEEDED', async () => {
+      const { orgId } = await org();
+      const free = await prisma.plan.findUniqueOrThrow({ where: { key: 'free' } });
+      const prev = free.metadata as Record<string, unknown> | null;
+      await prisma.plan.update({ where: { id: free.id }, data: { metadata: { ...(prev ?? {}), hardMeters: [meter] } } });
+      try {
+        const res = await consume({ organizationId: orgId, meterKey: meter, quantity: 10_001 }, auth(['usage:write']));
+        expect(res.status).toBe(403);
+        expect(((await res.json()) as Body).error?.code).toBe('LIMIT_EXCEEDED');
+        const fit = await consume({ organizationId: orgId, meterKey: meter, quantity: 10_000 }, auth(['usage:write']));
+        expect(((await fit.json()) as { data: unknown }).data).toMatchObject({ used: 10_000, remaining: 0 });
+        expect((await consume({ organizationId: orgId, meterKey: meter, quantity: 1 }, auth(['usage:write']))).status).toBe(403);
+      } finally {
+        await prisma.plan.update({
+          where: { id: free.id },
+          data: prev === null ? { metadata: Prisma.DbNull } : { metadata: prev as Prisma.InputJsonValue },
+        });
+      }
+    });
   });
 });
