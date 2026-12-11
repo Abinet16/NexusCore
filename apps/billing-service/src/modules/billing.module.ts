@@ -15,13 +15,16 @@ import { PublicPlansController } from './catalog/controllers/public-plans.contro
 import { CatalogAdminRepository } from './catalog/infrastructure/catalog-admin.repository.js';
 import { CatalogRepository } from './catalog/infrastructure/catalog.repository.js';
 import { EntitlementOverridesService } from './entitlements/application/entitlement-overrides.service.js';
+import { InvoicesService } from './invoices/application/invoices.service.js';
+import { InvoicesController } from './invoices/controllers/invoices.controller.js';
+import { InvoicesRepository } from './invoices/infrastructure/invoices.repository.js';
 import { UsageController } from './usage/controllers/usage.controller.js';
 import { SubscriptionsService } from './subscriptions/application/subscriptions.service.js';
 import { BillingController } from './subscriptions/controllers/billing.controller.js';
 
 @Module({
   imports: [InternalModule],
-  controllers: [BillingController, PublicPlansController, AdminBillingController, BillingInternalController, UsageController],
+  controllers: [BillingController, PublicPlansController, AdminBillingController, BillingInternalController, UsageController, InvoicesController],
   providers: [
     ...BILLING_DOMAIN_PROVIDERS,
     CatalogAdminRepository,
@@ -30,6 +33,8 @@ import { BillingController } from './subscriptions/controllers/billing.controlle
     CatalogService,
     CoreDirectoryAdapter,
     EntitlementOverridesService,
+    InvoicesRepository,
+    InvoicesService,
     SubscriptionsService,
   ],
 })
