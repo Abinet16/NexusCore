@@ -239,8 +239,7 @@ export class InvoicesService {
         resourceId: invoiceId,
         metadata: { number, totalMinor: Number(after.totalMinor), currency: after.currency },
       });
-      // TODO(P6 PDF): enqueue `invoice.render-pdf` { invoiceId } here once the worker job runner exists
-      // (no job/queue infrastructure in the repo yet).
+      // `invoice.render-pdf` is triggered by the `invoice.finalized` outbox event (worker, events.billing).
       return toInvoiceView(after);
     });
   }
