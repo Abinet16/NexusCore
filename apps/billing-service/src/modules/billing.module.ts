@@ -14,6 +14,8 @@ import { CatalogService } from './catalog/application/catalog.service.js';
 import { PublicPlansController } from './catalog/controllers/public-plans.controller.js';
 import { CatalogAdminRepository } from './catalog/infrastructure/catalog-admin.repository.js';
 import { CatalogRepository } from './catalog/infrastructure/catalog.repository.js';
+import { FeatureCatalogSyncRepository } from './catalog/infrastructure/feature-catalog-sync.repository.js';
+import { FeatureCatalogSyncService } from './catalog/application/feature-catalog-sync.service.js';
 import { EntitlementOverridesService } from './entitlements/application/entitlement-overrides.service.js';
 import { InvoicesService } from './invoices/application/invoices.service.js';
 import { InvoicesController } from './invoices/controllers/invoices.controller.js';
@@ -33,6 +35,8 @@ import { BillingController } from './subscriptions/controllers/billing.controlle
     CatalogService,
     CoreDirectoryAdapter,
     EntitlementOverridesService,
+    FeatureCatalogSyncRepository,
+    FeatureCatalogSyncService,
     InvoicesRepository,
     InvoicesService,
     SubscriptionsService,

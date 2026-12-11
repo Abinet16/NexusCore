@@ -17,6 +17,7 @@ export * from './billing/subscription.js';
 export * from './billing/payment-provider.js';
 export * from './billing/api.js';
 export * from './modules/manifest.js';
+export * from './modules/bundled.js';
 export * from './events/index.js';
 export * from './internal/service-auth.js';
 export * from './internal/core-internal.js';
