@@ -35,6 +35,8 @@ export const workerEnv = baseServiceEnv
     MAIL_FROM: z.string().min(3).default('NexusCore <no-reply@nexuscore.local>'),
     /** Concurrency of the `events.notifications` (email delivery) consumer. */
     NOTIFICATION_CONSUMER_CONCURRENCY: positiveInt(5, 50),
+    /** Local directory where `invoice.render-pdf` stores rendered invoice PDFs (MinIO is a stub). */
+    INVOICE_PDF_DIR: z.string().min(1).default('./var/invoices'),
     /** `tenancy` queue: interval of `invitation.expire-scan` (PENDING → EXPIRED past expires_at). */
     INVITATION_EXPIRY_SCAN_INTERVAL_MS: z.coerce.number().int().min(1000).max(86_400_000).default(300_000),
     /** `billing.lifecycle` queue: interval of the subscription / override scans (BILLING §7). */

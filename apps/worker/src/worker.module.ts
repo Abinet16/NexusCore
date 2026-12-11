@@ -89,6 +89,7 @@ export class WorkerModule {
         }),
         BillingDomainModule.forRoot({
           databaseUrl: config.BILLING_DATABASE_URL,
+          invoicePdfDir: config.INVOICE_PDF_DIR,
           ...(options.extraHandlers?.billing ? { extraEventHandlers: options.extraHandlers.billing } : {}),
         }),
         HealthModule.forRoot({
