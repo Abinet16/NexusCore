@@ -374,6 +374,12 @@ export const adminTransitionRequestSchema = z.strictObject({
 });
 export type AdminTransitionRequest = z.infer<typeof adminTransitionRequestSchema>;
 
+/** POST /admin/billing/invoices/:invoiceId/void — OPEN, unpaid invoices only. */
+export const adminVoidInvoiceRequestSchema = z.strictObject({
+  reason: z.string().trim().min(1).max(500).optional(),
+});
+export type AdminVoidInvoiceRequest = z.infer<typeof adminVoidInvoiceRequestSchema>;
+
 /** POST /admin/billing/accounts/:orgId/ensure */
 export const adminEnsureAccountRequestSchema = z.strictObject({
   organizationName: z.string().trim().min(1).max(200),

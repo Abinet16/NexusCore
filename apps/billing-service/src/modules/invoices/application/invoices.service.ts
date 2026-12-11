@@ -246,7 +246,7 @@ export class InvoicesService {
   }
 
   /** OPEN (nothing paid) → VOID. */
-  void(organizationId: string, invoiceId: string, actor: BillingActor, now = new Date()): Promise<InvoiceView> {
+  void(organizationId: string, invoiceId: string, actor: BillingActor, now = new Date(), reason?: string): Promise<InvoiceView> {
     return this.tx.run(async (tx) => {
       const invoice = await this.lockedInvoice(tx, organizationId, invoiceId);
       if (!canVoid(invoice.status, Number(invoice.amountPaidMinor))) {
@@ -261,10 +261,17 @@ export class InvoicesService {
         action: 'invoice.voided',
         resourceType: 'invoice',
         resourceId: invoiceId,
-        metadata: { number: invoice.number },
+        metadata: { number: invoice.number, ...(reason ? { reason } : {}) },
       });
       return toInvoiceView((await this.repo.find(organizationId, invoiceId, tx))!);
     });
+  }
+
+  /** Platform-admin void: resolves the owning organisation from the invoice id (404 when unknown). */
+  async adminVoid(invoiceId: string, actor: BillingActor, reason?: string): Promise<InvoiceView> {
+    const organizationId = UUID.test(invoiceId) ? await this.repo.organizationIdOf(invoiceId) : null;
+    if (!organizationId) throw notFound();
+    return this.void(organizationId, invoiceId, actor, new Date(), reason);
   }
 
   private async lockedInvoice(tx: BillingDbTransaction, organizationId: string, invoiceId: string) {

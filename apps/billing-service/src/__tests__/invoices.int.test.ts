@@ -47,7 +47,7 @@ describe('billing invoices (P6-1)', () => {
   let stub: Server;
   let invoices: InvoicesService;
   let provisioning: AccountProvisioningService;
-  const sessions = new Map<string, { orgId: string; perms: PermissionKey[] }>();
+  const sessions = new Map<string, { orgId: string; perms: PermissionKey[]; platformRole?: 'user' | 'platform_admin' }>();
   const orgIds: string[] = [];
   const YEAR = 2099;
   const when = new Date(Date.UTC(YEAR, 5, 1));
@@ -69,7 +69,7 @@ describe('billing invoices (P6-1)', () => {
           ? { authenticated: false }
           : {
               authenticated: true,
-              user: { id: randomUUID(), email: 'u@example.test', name: 'U', emailVerified: true, platformRole: 'user' },
+              user: { id: randomUUID(), email: 'u@example.test', name: 'U', emailVerified: true, platformRole: s.platformRole ?? 'user' },
               sessionTokenHash: hashSessionToken(token),
               userVersion: 0,
               ...(body.organizationId === undefined
@@ -116,11 +116,11 @@ describe('billing invoices (P6-1)', () => {
     await new Promise((r) => stub.close(r));
   });
 
-  async function org(perms: PermissionKey[] = ['billing.read']) {
+  async function org(perms: PermissionKey[] = ['billing.read'], platformRole: 'user' | 'platform_admin' = 'user') {
     const orgId = randomUUID();
     orgIds.push(orgId);
     const token = randomBytes(16).toString('hex');
-    sessions.set(token, { orgId, perms });
+    sessions.set(token, { orgId, perms, platformRole });
     await provisioning.ensure(orgId, `Org ${orgId.slice(0, 6)}`, { type: 'system' });
     const get = async (path: string, asOrg = orgId) => {
       const res = await fetch(`${base}/orgs/${asOrg}/billing/invoices${path}`, {
@@ -128,7 +128,15 @@ describe('billing invoices (P6-1)', () => {
       });
       return { status: res.status, body: (await res.json().catch(() => ({}))) as Body };
     };
-    return { orgId, get };
+    const post = async (path: string, body?: unknown) => {
+      const res = await fetch(`${base}${path}`, {
+        method: 'POST',
+        headers: { cookie: `better-auth.session_token=${token}.sig`, 'content-type': 'application/json' },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+      return { status: res.status, body: (await res.json().catch(() => ({}))) as Body };
+    };
+    return { orgId, get, post };
   }
 
   const system = { type: 'system' } as const;
@@ -206,5 +214,25 @@ describe('billing invoices (P6-1)', () => {
 
     const denied = await org([]);
     expect((await denied.get('')).status).toBe(403);
+  });
+
+  it('admin void: platform_admin only; double void rejected; org detail shows void', async () => {
+    const owner = await org();
+    const admin = await org([], 'platform_admin');
+    const inv = await invoices.createDraft({ organizationId: owner.orgId, planPriceId: await priceId() }, system);
+    await invoices.finalize(owner.orgId, inv.id, system, when);
+    const path = `/admin/billing/invoices/${inv.id}/void`;
+
+    expect((await owner.post(path, {})).status).toBe(403);
+    expect((await admin.post(`/admin/billing/invoices/${randomUUID()}/void`, {})).status).toBe(404);
+    const ok = await admin.post(path, { reason: 'issued in error' });
+    expect(ok.status).toBe(200);
+    expect(ok.body.data).toMatchObject({ id: inv.id, status: 'void' });
+    const again = await admin.post(path, {});
+    expect(again.status).toBe(409);
+    expect(again.body.error?.code).toBe('INVALID_STATE_TRANSITION');
+    expect((await owner.get(`/${inv.id}`)).body.data).toMatchObject({ status: 'void' });
+    const audits = await prisma.outboxEvent.findMany({ where: { organizationId: owner.orgId, type: 'audit.record_requested' } });
+    expect(JSON.stringify(audits.map((a) => a.payload))).toContain('issued in error');
   });
 });
