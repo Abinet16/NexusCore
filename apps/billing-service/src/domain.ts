@@ -13,3 +13,5 @@ export { AccountProvisioningService } from './modules/accounts/application/accou
 export { EntitlementsService } from './modules/entitlements/application/entitlements.service.js';
 export { UsageService } from './modules/usage/application/usage.service.js';
 export { USAGE_FLUSH_JOB, UsageFlushService } from './modules/usage/application/usage-flush.service.js';
+export { createInvoicePdfHandler, INVOICE_RENDER_PDF_JOB } from './modules/invoices/events/invoice-pdf.handler.js';
+export type { InvoicePdfStore } from './modules/invoices/infrastructure/invoice-pdf-store.js';

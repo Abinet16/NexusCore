@@ -212,7 +212,7 @@ export const EVENT_SUBSCRIPTIONS: Readonly<Partial<Record<EventType, readonly Ev
   'subscription.status_changed': ['events.core'],
   'subscription.plan_changed': ['events.core'],
   'entitlements.changed': ['events.core'],
-  'invoice.finalized': ['events.core'],
+  'invoice.finalized': ['events.core', 'events.billing'], // billing: invoice.render-pdf
   'invoice.overdue': ['events.core'],
   'payment.succeeded': ['events.core'],
   'payment.failed': ['events.core'],

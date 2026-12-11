@@ -51,6 +51,11 @@ export class InvoicesRepository {
     return { rows, total };
   }
 
+  /** Cross-tenant lookup for platform-admin routes only. */
+  async organizationIdOf(id: string): Promise<string | null> {
+    return (await this.db.invoice.findUnique({ where: { id }, select: { organizationId: true } }))?.organizationId ?? null;
+  }
+
   find(organizationId: string, id: string, tx?: BillingDbTransaction): Promise<InvoiceRecord | null> {
     return this.scoped(organizationId, tx).invoice.findFirst({ where: { id }, include: invoiceWithItems });
   }

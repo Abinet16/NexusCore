@@ -20,13 +20,14 @@ import { EntitlementOverridesService } from './entitlements/application/entitlem
 import { InvoicesService } from './invoices/application/invoices.service.js';
 import { InvoicesController } from './invoices/controllers/invoices.controller.js';
 import { InvoicesRepository } from './invoices/infrastructure/invoices.repository.js';
+import { PAYMENTS_CONTROLLERS, PAYMENTS_PROVIDERS } from './payments/payments.providers.js';
 import { UsageController } from './usage/controllers/usage.controller.js';
 import { SubscriptionsService } from './subscriptions/application/subscriptions.service.js';
 import { BillingController } from './subscriptions/controllers/billing.controller.js';
 
 @Module({
   imports: [InternalModule],
-  controllers: [BillingController, PublicPlansController, AdminBillingController, BillingInternalController, UsageController, InvoicesController],
+  controllers: [BillingController, PublicPlansController, AdminBillingController, BillingInternalController, UsageController, InvoicesController, ...PAYMENTS_CONTROLLERS],
   providers: [
     ...BILLING_DOMAIN_PROVIDERS,
     CatalogAdminRepository,
@@ -40,6 +41,7 @@ import { BillingController } from './subscriptions/controllers/billing.controlle
     InvoicesRepository,
     InvoicesService,
     SubscriptionsService,
+    ...PAYMENTS_PROVIDERS,
   ],
 })
 export class BillingModule {}

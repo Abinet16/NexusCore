@@ -39,3 +39,6 @@ pnpm-debug.log*
 test-results/
 playwright-report/
 blob-report/
+
+# local invoice PDFs (worker INVOICE_PDF_DIR)
+var/

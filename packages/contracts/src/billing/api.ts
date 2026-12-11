@@ -269,6 +269,15 @@ export const listInvoicesQuerySchema = z.strictObject({
 });
 export type ListInvoicesQuery = z.infer<typeof listInvoicesQuerySchema>;
 
+/** POST /orgs/:orgId/billing/invoices/:invoiceId/pay [Idem] — amount/currency always come from the invoice. */
+export const payInvoiceRequestSchema = z.strictObject({
+  /** Omitted → routed by invoice currency (USD → stripe, ETB → chapa). */
+  provider: z.enum(['stripe', 'chapa', 'arifpay']).optional(),
+  successUrl: z.url().optional(),
+  cancelUrl: z.url().optional(),
+});
+export type PayInvoiceRequest = z.infer<typeof payInvoiceRequestSchema>;
+
 /** GET /orgs/:orgId/billing/usage */
 export const usageQuerySchema = z.strictObject({
   featureKey: featureKeySchema.optional(),
@@ -373,6 +382,12 @@ export const adminTransitionRequestSchema = z.strictObject({
   note: z.string().trim().max(500).optional(),
 });
 export type AdminTransitionRequest = z.infer<typeof adminTransitionRequestSchema>;
+
+/** POST /admin/billing/invoices/:invoiceId/void — OPEN, unpaid invoices only. */
+export const adminVoidInvoiceRequestSchema = z.strictObject({
+  reason: z.string().trim().min(1).max(500).optional(),
+});
+export type AdminVoidInvoiceRequest = z.infer<typeof adminVoidInvoiceRequestSchema>;
 
 /** POST /admin/billing/accounts/:orgId/ensure */
 export const adminEnsureAccountRequestSchema = z.strictObject({
