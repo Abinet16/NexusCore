@@ -1,6 +1,8 @@
 /**
  * billing-service internal API (consumed by core-api and worker). Base: /internal/v1 on :4200.
  */
+import { z } from 'zod';
+
 import type { EntitlementSnapshot } from '../billing/features.js';
 import type { SubscriptionStatus } from '../billing/subscription.js';
 
@@ -34,4 +36,21 @@ export interface EnsureBillingAccountResponse {
   organizationId: string;
   created: boolean;
   entitlementsVersion: number;
+}
+
+/** POST /internal/v1/usage/consume — scope usage:write (hard limit exceeded → 403 LIMIT_EXCEEDED). */
+export const consumeUsageRequestSchema = z.strictObject({
+  organizationId: z.uuid(),
+  meterKey: z.string().trim().min(1).max(100),
+  quantity: z.number().int().positive(),
+  idempotencyKey: z.string().trim().min(1).max(200).optional(),
+});
+export type ConsumeUsageRequest = z.infer<typeof consumeUsageRequestSchema>;
+export interface ConsumeUsageResponse {
+  used: number;
+  limit: number | null;
+  /** null when unlimited. */
+  remaining: number | null;
+  /** false when `idempotencyKey` was already applied (nothing added). */
+  applied: boolean;
 }

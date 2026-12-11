@@ -19,6 +19,7 @@ export const INTERNAL_SCOPES = {
   ENTITLEMENTS_READ: 'entitlements:read',
   ACCOUNTS_READ: 'accounts:read',
   ACCOUNTS_WRITE: 'accounts:write',
+  USAGE_WRITE: 'usage:write',
 } as const;
 export type InternalScope = (typeof INTERNAL_SCOPES)[keyof typeof INTERNAL_SCOPES];
 
@@ -27,14 +28,14 @@ export const INTERNAL_SCOPE_MATRIX: Readonly<
   Record<ServiceName, Partial<Record<ServiceName, readonly InternalScope[]>>>
 > = {
   'core-api': {
-    'billing-service': ['entitlements:read', 'accounts:read', 'accounts:write'],
+    'billing-service': ['entitlements:read', 'accounts:read', 'accounts:write', 'usage:write'],
   },
   'billing-service': {
     'core-api': ['authz:resolve', 'organizations:read'],
   },
   worker: {
     'core-api': ['organizations:read'],
-    'billing-service': ['entitlements:read', 'accounts:write'],
+    'billing-service': ['entitlements:read', 'accounts:write', 'usage:write'],
   },
 };
 
