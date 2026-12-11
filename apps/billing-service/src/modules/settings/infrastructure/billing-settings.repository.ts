@@ -15,6 +15,10 @@ export interface BillingSettings {
   fallbackPlanKey: string;
   defaultPlanKey: string;
   trialReminderDays: number;
+  /** Platform tax rate in basis points (`billing.tax_rate_bps`, default 0). */
+  taxRateBps: number;
+  /** Days from issue to due (`billing.payment_terms_days`, default 0). */
+  paymentTermsDays: number;
 }
 
 const KEYS = [
@@ -23,10 +27,14 @@ const KEYS = [
   'billing.fallback_plan_key',
   'billing.default_plan_key',
   'billing.trial_reminder_days',
+  'billing.tax_rate_bps',
+  'billing.payment_terms_days',
 ] as const;
 
 const days = (value: unknown, fallback: number) =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 3650 ? value : fallback;
+const bps = (value: unknown, fallback: number) =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 10_000 ? value : fallback;
 const key = (value: unknown, fallback: string) =>
   typeof value === 'string' && /^[a-z0-9][a-z0-9_-]*$/.test(value) ? value : fallback;
 
@@ -44,6 +52,8 @@ export class BillingSettingsRepository {
       fallbackPlanKey: key(value('billing.fallback_plan_key'), d['billing.fallback_plan_key']),
       defaultPlanKey: key(value('billing.default_plan_key'), d['billing.default_plan_key']),
       trialReminderDays: days(value('billing.trial_reminder_days'), d['billing.trial_reminder_days']),
+      taxRateBps: bps(value('billing.tax_rate_bps'), d['billing.tax_rate_bps']),
+      paymentTermsDays: days(value('billing.payment_terms_days'), d['billing.payment_terms_days']),
     };
   }
 }
