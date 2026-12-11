@@ -18,6 +18,8 @@ import type { HealthIndicator } from '@nexuscore/service-kit';
 
 import { AccountProvisioningService } from '../modules/accounts/application/account-provisioning.service.js';
 import { createOrgProvisioningHandler } from '../modules/accounts/events/org-provisioning.handler.js';
+import { createInvoicePdfHandler } from '../modules/invoices/events/invoice-pdf.handler.js';
+import { LocalInvoicePdfStore } from '../modules/invoices/infrastructure/invoice-pdf-store.js';
 import { BILLING_DOMAIN_PROVIDERS } from './billing-domain.providers.js';
 import type { BillingEventHandler } from './billing-event-handler.js';
 import { BILLING_DB, type BillingDbClient } from './tokens.js';
@@ -68,6 +70,8 @@ export interface BillingDomainOptions {
   /** `BILLING_DATABASE_URL` (role `nexus_billing`, `?schema=billing`). */
   databaseUrl: string;
   /** Additional handlers (tests, feature flags); appended to {@link billingEventHandlers}. */
+  /** Local directory for rendered invoice PDFs; when unset the `invoice.render-pdf` handler is not registered. */
+  invoicePdfDir?: string;
   extraEventHandlers?: readonly BillingEventHandler[];
 }
 
@@ -88,6 +92,7 @@ export class BillingDomainModule {
           inject: [AccountProvisioningService],
           useFactory: (provisioning: AccountProvisioningService) => [
             ...billingEventHandlers(provisioning),
+            ...(options.invoicePdfDir ? [createInvoicePdfHandler(new LocalInvoicePdfStore(options.invoicePdfDir))] : []),
             ...(options.extraEventHandlers ?? []),
           ],
         },
