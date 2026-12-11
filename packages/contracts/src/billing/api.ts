@@ -269,6 +269,15 @@ export const listInvoicesQuerySchema = z.strictObject({
 });
 export type ListInvoicesQuery = z.infer<typeof listInvoicesQuerySchema>;
 
+/** POST /orgs/:orgId/billing/invoices/:invoiceId/pay [Idem] — amount/currency always come from the invoice. */
+export const payInvoiceRequestSchema = z.strictObject({
+  /** Omitted → routed by invoice currency (USD → stripe, ETB → chapa). */
+  provider: z.enum(['stripe', 'chapa', 'arifpay']).optional(),
+  successUrl: z.url().optional(),
+  cancelUrl: z.url().optional(),
+});
+export type PayInvoiceRequest = z.infer<typeof payInvoiceRequestSchema>;
+
 /** GET /orgs/:orgId/billing/usage */
 export const usageQuerySchema = z.strictObject({
   featureKey: featureKeySchema.optional(),
