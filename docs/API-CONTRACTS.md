@@ -352,5 +352,6 @@ Private ports only (core-api `:4100`, billing-service `:4200`); never routed by 
 | billing-service | `GET /internal/v1/entitlements/:orgId` | `entitlements:read` | core-api, worker | → `EntitlementSnapshotResponse` (fallback plan snapshot if account not yet provisioned) |
 | billing-service | `GET /internal/v1/accounts/:orgId/deletion-eligibility` | `accounts:read` | core-api | → `DeletionEligibilityResponse` |
 | billing-service | `POST /internal/v1/accounts/:orgId/ensure` | `accounts:write` | core-api, worker | `EnsureBillingAccountRequest` → `EnsureBillingAccountResponse` (idempotent) |
+| billing-service | `POST /internal/v1/usage/consume` | `usage:write` | core-api, worker | `ConsumeUsageRequest { organizationId, meterKey, quantity, idempotencyKey? }` → `ConsumeUsageResponse { used, limit, remaining, applied }` (hard limit → `LIMIT_EXCEEDED`) |
 
 Rules: internal endpoints are read-mostly and idempotent; no end-user business mutations are exposed internally (those go through events). Timeouts and circuit breakers per ADR-0014. Breaking changes require a new path version (`/internal/v2`) and both versions live for one release.
