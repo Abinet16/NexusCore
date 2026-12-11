@@ -1,6 +1,6 @@
 # NexusCore — Development Progress
 
-Last updated: 2026-12-08 (Phase 4 chunk B) · Maintained by: Master Orchestrator
+Last updated: 2026-12-11 (Phase 5 complete in code; Phase 6 started) · Maintained by: Master Orchestrator
 
 ## Phase status
 
@@ -10,8 +10,8 @@ Last updated: 2026-12-08 (Phase 4 chunk B) · Maintained by: Master Orchestrator
 | 2 | Monorepo & infrastructure foundation | **Implemented (chunks A–D); M0 verified locally — CI not yet run on GitHub; 2 HIGH dependency findings need a decision** | See “Phase 2 — Week 1 status” below |
 | 3 | Authentication & multi-tenancy | **Implemented (chunks A + B, P3-1…P3-8); M1 verified locally end-to-end through the web UI — CI not yet run on GitHub** | See “Phase 3 — chunk A status” and “Phase 3 — chunk B status” below |
 | 4 | Membership & authorization | **Implemented (chunks A + B, P4-1…P4-10); M2 verified locally end-to-end through the web UI — CI not yet run on GitHub** | See “Phase 4 — chunk A status” and “Phase 4 — chunk B status” below |
-| 5 | Subscription & entitlement engine | **Chunk A (backend) partially implemented** — see “Phase 5 — chunk A status” | P5-1 admin write CRUD, P5-5 usage, P5-7 web outstanding |
-| 6 | Payment integrations & invoicing | Not started | |
+| 5 | Subscription & entitlement engine | **Implemented (P5-1…P5-8)**; some branches awaiting merge | See “Phase 5 — chunk B status” below |
+| 6 | Payment integrations & invoicing | **In progress** — P6-1 invoices, P6-2 payments core (fake provider only) on branches | See “Phase 6 — status” below |
 | 7 | Audit logs, settings & notifications | Not started | |
 | 8 | Plugin & module infrastructure | Not started | |
 | 9 | Frontend dashboard & administration | Not started | |
@@ -331,6 +331,33 @@ M2 Playwright flow (two browser contexts, real services): owner registers → ve
 Verification (2026-12-08): `pnpm turbo run lint typecheck test build` 40/40; `pnpm test:int` all pass (db-core 7, db-billing 6, billing-service 27, core-api 75, worker 6); `pnpm test:e2e:internal` 13/13; `pnpm test:e2e:web` 2/2 (M2 now starts a Starter trial via the API before creating a custom role); drift clean (no schema change); seeds idempotent.
 
 Deviations: no Idempotency-Key enforcement (P6-2); hard meters not enforced (P5-5 open); core test harness runs a signed billing stub (unlimited snapshot) by default; existing tests adjusted for the new audit/outbox consumers and one non-deterministic `findFirst`.
+
+## Phase 5 — chunk B status (2026-12-09…11, one feature branch per item)
+
+| Item | Branch | State |
+|---|---|---|
+| P5-1 admin plan/price/entitlement CRUD + admin list `includeInactive` | `feat/billing-admin-plans` | Merged (PR #4) |
+| P5-1 FeatureCatalogSync (empty bundled manifest list until Phase 8) | `feat/billing-feature-catalog-sync` | Pushed, PR pending |
+| P5-5 usage metering, flush job, usage endpoints, request meter | `feat/billing-usage-metering` | Merged (PR #2) |
+| P5-5 internal `POST /internal/v1/usage/consume` (`usage:write` scope) | `feat/billing-internal-usage-consume` | Pushed, PR pending |
+| P5-5 request-meter tests + fix: metering capped at 100 ms so it never stalls requests | `test/core-api-request-meter` | Pushed, PR pending |
+| P5-7 web pricing page, billing overview, plan change | `feat/web-billing-overview` | Merged (PR #3) |
+| P5-7 web usage view | `feat/web-usage-view` | Pushed, PR pending |
+| P5-8 subscription-bypass + billing-down tests (no bugs found) | `test/billing-security-failure-modes` | Pushed, PR pending |
+
+## Phase 6 — status
+
+| Item | Branch | State |
+|---|---|---|
+| P6-1 invoices: drafts, finalise, gap-free numbering, tax (default 0%), void, org list/detail | `feat/billing-invoices` | Pushed, PR pending |
+| P6-1 admin invoice void endpoint | `feat/billing-admin-invoice-void` (stacked on invoices) | Pushed, PR pending |
+| P6-1 invoice PDF on `invoice.finalized` (local store, `INVOICE_PDF_DIR`) | `feat/worker-invoice-pdf-job` (stacked on invoices) | Pushed, PR pending |
+| P6-2 payments core: provider registry, `applyResult`, Idempotency-Key, invoice pay endpoint | `feat/billing-payments-core` (stacked on invoices) | Pushed, PR pending |
+| P6-3…P6-10 webhooks, Stripe/Chapa/ArifPay adapters, checkout flows, renewals, web, tests | — | Not started |
+
+**Open decisions:**
+- `invoice_items_amount_ck` rejects negative `PRORATION` lines, but BILLING §7 proration needs downgrade credits. Options: allow negative PRORATION (recommended) or book credits as ADJUSTMENT.
+- The fake payment provider is registered for stripe/chapa outside production; staging must run with production config.
 
 ## Database changes
 
