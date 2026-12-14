@@ -19,6 +19,8 @@ export const billingServiceEnv = baseServiceEnv.extend({
   CHAPA_WEBHOOK_SECRET: optionalSecret,
   ARIFPAY_API_KEY: optionalSecret,
   ARIFPAY_WEBHOOK_SECRET: optionalSecret,
+  // HMAC secret of the FakePaymentProvider webhooks (dev/test only; the fake is never registered in production).
+  FAKE_PROVIDER_WEBHOOK_SECRET: z.string().min(8).default('dev-fake-webhook-secret'),
 });
 
 export type BillingServiceConfig = z.infer<typeof billingServiceEnv>;

@@ -1,5 +1,5 @@
 /** In-memory provider for test/dev only (never registered in production). Results are scripted via `setResult`. */
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 
 import type {
   CheckoutInput,
@@ -10,17 +10,24 @@ import type {
   RefundResult,
   VerifyPaymentInput,
   NormalizedWebhookEvent,
+  NormalizedWebhookEventType,
+  WebhookInput,
 } from '@nexuscore/contracts';
+
+import { InvalidWebhookSignatureError } from '../../domain/webhook-errors.js';
 
 export class FakePaymentProvider implements PaymentProvider {
   readonly capabilities;
   readonly sessions = new Map<string, CheckoutInput>();
   failNextCheckout = false;
+  /** Makes the next `verifyPayment` reject (simulates a provider outage while processing a webhook). */
+  failNextVerify = false;
   private readonly results = new Map<string, Partial<PaymentResult>>();
 
   constructor(
     readonly key: PaymentProviderKey = 'stripe',
     currencies: string[] = ['USD'],
+    private readonly webhookSecret = 'dev-fake-webhook-secret',
   ) {
     this.capabilities = { savedPaymentMethods: false, refunds: true, partialRefunds: true, currencies };
   }
@@ -45,6 +52,10 @@ export class FakePaymentProvider implements PaymentProvider {
   }
 
   verifyPayment(input: VerifyPaymentInput): Promise<PaymentResult> {
+    if (this.failNextVerify) {
+      this.failNextVerify = false;
+      return Promise.reject(new Error('fake provider verify outage'));
+    }
     const session = this.sessions.get(input.providerReference);
     return Promise.resolve({
       providerReference: input.providerReference,
@@ -60,7 +71,29 @@ export class FakePaymentProvider implements PaymentProvider {
     return Promise.resolve({ providerRefundId: `fake_re_${randomUUID()}`, status: 'succeeded' });
   }
 
-  verifyWebhook(): Promise<NormalizedWebhookEvent> {
-    return Promise.reject(new Error('FakePaymentProvider has no webhooks.'));
+  /** Hex HMAC-SHA256 of the raw body, as sent in the `x-fake-signature` header. */
+  sign(rawBody: Uint8Array | string): string {
+    return createHmac('sha256', this.webhookSecret).update(rawBody).digest('hex');
+  }
+
+  /** Body: `{ id, type, providerReference?, occurredAt? }`; signature header `x-fake-signature`. */
+  verifyWebhook(input: WebhookInput): Promise<NormalizedWebhookEvent> {
+    try {
+      const header = input.headers['x-fake-signature'];
+      const given = Buffer.from(typeof header === 'string' ? header : '', 'hex');
+      const expected = Buffer.from(this.sign(input.rawBody), 'hex');
+      if (given.length !== expected.length || !timingSafeEqual(given, expected)) throw new InvalidWebhookSignatureError();
+      const body = JSON.parse(Buffer.from(input.rawBody).toString('utf8')) as Record<string, unknown>;
+      if (typeof body.id !== 'string' || typeof body.type !== 'string') throw new InvalidWebhookSignatureError('Malformed webhook body.');
+      return Promise.resolve({
+        providerEventId: body.id,
+        type: body.type as NormalizedWebhookEventType,
+        ...(typeof body.providerReference === 'string' ? { providerReference: body.providerReference } : {}),
+        occurredAt: typeof body.occurredAt === 'string' ? new Date(body.occurredAt) : new Date(),
+        payload: body,
+      });
+    } catch (err) {
+      return Promise.reject(err instanceof InvalidWebhookSignatureError ? err : new InvalidWebhookSignatureError());
+    }
   }
 }
