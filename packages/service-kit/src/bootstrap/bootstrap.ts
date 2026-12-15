@@ -83,7 +83,13 @@ export function configureServiceApp(app: NestExpressApplication, options: Config
   app.setGlobalPrefix(prefix, {
     exclude: ['health/{*path}', 'internal/{*path}', ...(options.globalPrefixExclude ?? [])],
   });
-  app.useBodyParser('json', { limit: '1mb' });
+  // Webhook routes need the exact bytes for signature verification (SECURITY §3.6): keep `req.rawBody`.
+  app.useBodyParser('json', {
+    limit: '1mb',
+    verify: (req: { url?: string; rawBody?: Buffer }, _res: unknown, buf: Buffer) => {
+      if (req.url?.includes('/webhooks/')) req.rawBody = buf;
+    },
+  });
   app.disable('x-powered-by');
   app.set('query parser', 'simple');
 

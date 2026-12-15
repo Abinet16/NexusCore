@@ -9,6 +9,9 @@ import type { Provider } from '@nestjs/common';
 
 import type { BillingServiceConfig } from '../../config/billing-service.config.js';
 import { PaymentsService } from './application/payments.service.js';
+import { WebhooksService } from './application/webhooks.service.js';
+import { AdminWebhookEventsController, WebhooksController } from './controllers/webhooks.controller.js';
+import { WebhooksRepository } from './infrastructure/webhooks.repository.js';
 import { PaymentsController } from './controllers/payments.controller.js';
 import { IdempotencyInterceptor } from './controllers/idempotency.interceptor.js';
 import { PaymentProviderRegistry } from './domain/provider-registry.js';
@@ -16,20 +19,24 @@ import { FakePaymentProvider } from './infrastructure/providers/fake-payment.pro
 import { PaymentsRepository } from './infrastructure/payments.repository.js';
 import { PAYMENT_PROVIDER_REGISTRY } from './payments.tokens.js';
 
-export const buildProviders = (config: Pick<BillingServiceConfig, 'NODE_ENV'>): PaymentProvider[] => {
+export const buildProviders = (config: Pick<BillingServiceConfig, 'NODE_ENV'> & Partial<Pick<BillingServiceConfig, 'FAKE_PROVIDER_WEBHOOK_SECRET'>>): PaymentProvider[] => {
   const real: PaymentProvider[] = []; // real adapters: P6 follow-ups
   if (config.NODE_ENV === 'production') return real;
   const taken = new Set(real.map((p) => p.key));
   return [
     ...real,
-    ...[new FakePaymentProvider('stripe', ['USD']), new FakePaymentProvider('chapa', ['ETB'])].filter((p) => !taken.has(p.key)),
+    ...[new FakePaymentProvider('stripe', ['USD'], config.FAKE_PROVIDER_WEBHOOK_SECRET),
+      new FakePaymentProvider('chapa', ['ETB'], config.FAKE_PROVIDER_WEBHOOK_SECRET),
+    ].filter((p) => !taken.has(p.key)),
   ];
 };
 
-export const PAYMENTS_CONTROLLERS = [PaymentsController];
+export const PAYMENTS_CONTROLLERS = [PaymentsController, WebhooksController, AdminWebhookEventsController];
 export const PAYMENTS_PROVIDERS: Provider[] = [
   PaymentsRepository,
   PaymentsService,
+  WebhooksRepository,
+  WebhooksService,
   IdempotencyInterceptor,
   {
     provide: PAYMENT_PROVIDER_REGISTRY,
