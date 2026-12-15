@@ -15,6 +15,8 @@ import { WebhooksRepository } from './infrastructure/webhooks.repository.js';
 import { PaymentsController } from './controllers/payments.controller.js';
 import { IdempotencyInterceptor } from './controllers/idempotency.interceptor.js';
 import { PaymentProviderRegistry } from './domain/provider-registry.js';
+import { ChapaClient } from './infrastructure/providers/chapa-client.js';
+import { ChapaPaymentProvider } from './infrastructure/providers/chapa-payment.provider.js';
 import { StripeClient } from './infrastructure/providers/stripe-client.js';
 import { StripePaymentProvider } from './infrastructure/providers/stripe-payment.provider.js';
 import { FakePaymentProvider } from './infrastructure/providers/fake-payment.provider.js';
@@ -22,10 +24,13 @@ import { PaymentsRepository } from './infrastructure/payments.repository.js';
 import { PAYMENT_PROVIDER_REGISTRY } from './payments.tokens.js';
 
 export const buildProviders = (config: Pick<BillingServiceConfig, 'NODE_ENV'> &
-    Partial<Pick<BillingServiceConfig, 'FAKE_PROVIDER_WEBHOOK_SECRET' | 'STRIPE_SECRET_KEY' | 'STRIPE_WEBHOOK_SECRET'>>): PaymentProvider[] => {
-  const real: PaymentProvider[] = []; // chapa / arifpay: P6 follow-ups
+    Partial<Pick<BillingServiceConfig, 'FAKE_PROVIDER_WEBHOOK_SECRET' | 'STRIPE_SECRET_KEY' | 'STRIPE_WEBHOOK_SECRET' | 'CHAPA_SECRET_KEY' | 'CHAPA_WEBHOOK_SECRET'>>): PaymentProvider[] => {
+  const real: PaymentProvider[] = []; // arifpay: P6 follow-up
   if (config.STRIPE_SECRET_KEY && config.STRIPE_WEBHOOK_SECRET) {
     real.push(new StripePaymentProvider(new StripeClient({ secretKey: config.STRIPE_SECRET_KEY }), config.STRIPE_WEBHOOK_SECRET));
+  }
+  if (config.CHAPA_SECRET_KEY && config.CHAPA_WEBHOOK_SECRET) {
+    real.push(new ChapaPaymentProvider(new ChapaClient({ secretKey: config.CHAPA_SECRET_KEY }), config.CHAPA_WEBHOOK_SECRET));
   }
   if (config.NODE_ENV === 'production') return real;
   const taken = new Set(real.map((p) => p.key));
