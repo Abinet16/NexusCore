@@ -23,7 +23,8 @@ export class WebhooksController {
   @HttpCode(200)
   ingest(@Param('provider') provider: string, @Req() req: Request & { rawBody?: Buffer }): Promise<{ received: true }> {
     if (!req.rawBody) throw new AppException('BAD_REQUEST', 'A JSON body is required.');
-    return this.webhooks.ingest(provider, req.rawBody, req.headers);
+    // Expose the request URL (query token auth for ArifPay); set last so clients cannot spoof it.
+    return this.webhooks.ingest(provider, req.rawBody, { ...req.headers, 'x-nexuscore-request-url': req.originalUrl });
   }
 }
 
