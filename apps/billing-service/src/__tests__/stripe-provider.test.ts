@@ -62,7 +62,7 @@ describe('StripePaymentProvider checkout / verify', () => {
     expect(form.get('line_items[0][price_data][currency]')).toBe('usd');
     expect(form.get('metadata[paymentId]')).toBe('pay_1');
     expect(form.get('metadata[invoiceId]')).toBe('inv_1');
-    expect(form.get('metadata[orgId]')).toBe('org_1');
+    expect(form.get('metadata[organizationId]')).toBe('org_1');
     expect(form.get('success_url')).toBe('https://app/ok');
   });
 
@@ -96,5 +96,66 @@ describe('buildProviders stripe registration', () => {
     const real = buildProviders({ NODE_ENV: 'production', STRIPE_SECRET_KEY: 'sk', STRIPE_WEBHOOK_SECRET: 'wh' });
     expect(real.map((p) => p.constructor.name)).toEqual(['StripePaymentProvider']);
     expect(buildProviders({ NODE_ENV: 'production', STRIPE_SECRET_KEY: 'sk' })).toEqual([]);
+  });
+});
+
+describe('StripePaymentProvider PaymentIntent metadata mapping', () => {
+  const p = make(jest.fn());
+  const wh = (rawBody: Buffer) => p.verifyWebhook({ rawBody, headers: { 'stripe-signature': sign(rawBody.toString()) } });
+  const meta = { paymentId: 'pay_1', invoiceId: 'inv_1', organizationId: 'org_1' };
+
+  it('maps payment_intent.* to our payment id + org via metadata (no providerReference)', async () => {
+    const ev = await wh(event('payment_intent.succeeded', { id: 'pi_1', metadata: meta }));
+    expect(ev).toMatchObject({ type: 'payment.succeeded', paymentId: 'pay_1', organizationId: 'org_1' });
+    expect(ev.providerReference).toBeUndefined();
+    await expect(wh(event('payment_intent.payment_failed', { id: 'pi_1', metadata: meta }))).resolves.toMatchObject({ type: 'payment.failed', paymentId: 'pay_1' });
+  });
+  it('does not map when metadata is incomplete or on other objects', async () => {
+    const noOrg = await wh(event('payment_intent.succeeded', { id: 'pi_1', metadata: { paymentId: 'pay_1' } }));
+    expect(noOrg.paymentId).toBeUndefined();
+    const session = await wh(event('checkout.session.completed', { id: 'cs_1', metadata: meta }));
+    expect(session).toMatchObject({ providerReference: 'cs_1' });
+    expect(session.paymentId).toBeUndefined();
+  });
+  it('also stamps metadata on the PaymentIntent at checkout', async () => {
+    const f = jest.fn().mockImplementation(() => json({ id: 'cs_9', url: 'https://c/9' }));
+    await make(f as never).createCheckoutSession({
+      paymentId: 'pay_1', idempotencyKey: 'k', organizationId: 'org_1', invoiceId: 'inv_1', amount: { amountMinor: 100, currency: 'USD' },
+      description: 'd', customer: { email: 'a@b.co' }, successUrl: 's', cancelUrl: 'c', webhookUrl: 'x', savePaymentMethod: false,
+      expiresAt: new Date(NOW + 3_600_000), metadata: {},
+    });
+    const form = new URLSearchParams((f.mock.calls[0] as [string, RequestInit])[1].body as string);
+    expect(form.get('payment_intent_data[metadata][paymentId]')).toBe('pay_1');
+    expect(form.get('payment_intent_data[metadata][invoiceId]')).toBe('inv_1');
+    expect(form.get('payment_intent_data[metadata][organizationId]')).toBe('org_1');
+  });
+});
+
+describe('StripePaymentProvider.refundPayment', () => {
+  const input = { paymentId: 'pay_1', providerReference: 'cs_1', amount: { amountMinor: 500, currency: 'USD' }, reason: 'dup', idempotencyKey: 're_attempt_1' };
+
+  it('resolves the intent from the session, posts /v1/refunds with the idempotency key', async () => {
+    const f = jest.fn()
+      .mockImplementationOnce(() => json({ id: 'cs_1', payment_intent: 'pi_7' }))
+      .mockImplementationOnce(() => json({ id: 're_1', status: 'succeeded' }));
+    await expect(make(f as never).refundPayment(input)).resolves.toEqual({ providerRefundId: 're_1', status: 'succeeded' });
+    const [url, init] = f.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe('https://api.stripe.com/v1/refunds');
+    expect((init.headers as Record<string, string>)['Idempotency-Key']).toBe('re_attempt_1');
+    const form = new URLSearchParams(init.body as string);
+    expect(form.get('payment_intent')).toBe('pi_7');
+    expect(form.get('amount')).toBe('500');
+    expect(form.get('metadata[paymentId]')).toBe('pay_1');
+  });
+  it('uses a pi_ reference directly and maps pending / failed statuses', async () => {
+    const f = jest.fn().mockImplementationOnce(() => json({ id: 're_2', status: 'pending' })).mockImplementationOnce(() => json({ id: 're_3', status: 'failed' }));
+    const p = make(f as never);
+    await expect(p.refundPayment({ ...input, providerReference: 'pi_9' })).resolves.toMatchObject({ status: 'pending' });
+    await expect(p.refundPayment({ ...input, providerReference: 'pi_9' })).resolves.toMatchObject({ status: 'failed' });
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+  it('maps Stripe errors to PAYMENT_PROVIDER_ERROR', async () => {
+    const f = jest.fn().mockImplementation(() => json({ error: {} }, 400));
+    await expect(make(f as never).refundPayment({ ...input, providerReference: 'pi_9' })).rejects.toMatchObject({ code: 'PAYMENT_PROVIDER_ERROR' });
   });
 });

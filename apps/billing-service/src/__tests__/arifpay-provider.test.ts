@@ -91,3 +91,11 @@ describe('buildProviders arifpay registration', () => {
     expect(buildProviders({ NODE_ENV: 'production', ARIFPAY_API_KEY: 'k' })).toEqual([]);
   });
 });
+
+describe('ArifPayPaymentProvider.refundPayment', () => {
+  it('is unsupported (no refund API in docs/BILLING.md) and flagged NOT_SUPPORTED', async () => {
+    const p = make(jest.fn());
+    expect(p.capabilities.refunds).toBe(false);
+    await expect(p.refundPayment()).rejects.toMatchObject({ code: 'PAYMENT_PROVIDER_ERROR', meta: { code: 'NOT_SUPPORTED' } });
+  });
+});
