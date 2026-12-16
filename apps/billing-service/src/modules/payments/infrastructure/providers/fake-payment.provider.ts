@@ -7,6 +7,7 @@ import type {
   PaymentProvider,
   PaymentProviderKey,
   PaymentResult,
+  RefundInput,
   RefundResult,
   VerifyPaymentInput,
   NormalizedWebhookEvent,
@@ -67,8 +68,18 @@ export class FakePaymentProvider implements PaymentProvider {
     });
   }
 
-  refundPayment(): Promise<RefundResult> {
-    return Promise.resolve({ providerRefundId: `fake_re_${randomUUID()}`, status: 'succeeded' });
+  /** Every refund call (for assertions); `failNextRefund` makes the next one reject, `nextRefundStatus` scripts its status. */
+  readonly refunds: RefundInput[] = [];
+  failNextRefund = false;
+  nextRefundStatus: RefundResult['status'] = 'succeeded';
+
+  refundPayment(input: RefundInput): Promise<RefundResult> {
+    this.refunds.push(input);
+    if (this.failNextRefund) {
+      this.failNextRefund = false;
+      return Promise.reject(new Error('fake provider refund outage'));
+    }
+    return Promise.resolve({ providerRefundId: `fake_re_${randomUUID()}`, status: this.nextRefundStatus });
   }
 
   /** Hex HMAC-SHA256 of the raw body, as sent in the `x-fake-signature` header. */
@@ -89,6 +100,9 @@ export class FakePaymentProvider implements PaymentProvider {
         providerEventId: body.id,
         type: body.type as NormalizedWebhookEventType,
         ...(typeof body.providerReference === 'string' ? { providerReference: body.providerReference } : {}),
+        ...(typeof body.paymentId === 'string' && typeof body.organizationId === 'string'
+          ? { paymentId: body.paymentId, organizationId: body.organizationId }
+          : {}),
         occurredAt: typeof body.occurredAt === 'string' ? new Date(body.occurredAt) : new Date(),
         payload: body,
       });
