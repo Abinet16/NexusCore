@@ -9,6 +9,8 @@ import { BillingInternalController } from '../internal/billing-internal.controll
 import { InternalModule } from '../internal/internal.module.js';
 import { CoreDirectoryAdapter } from './accounts/infrastructure/core-directory.adapter.js';
 import { AdminBillingController } from './admin/controllers/admin-billing.controller.js';
+import { CheckoutService } from './checkout/application/checkout.service.js';
+import { CheckoutController } from './checkout/controllers/checkout.controller.js';
 import { CatalogAdminService } from './catalog/application/catalog-admin.service.js';
 import { CatalogService } from './catalog/application/catalog.service.js';
 import { PublicPlansController } from './catalog/controllers/public-plans.controller.js';
@@ -27,9 +29,10 @@ import { BillingController } from './subscriptions/controllers/billing.controlle
 
 @Module({
   imports: [InternalModule],
-  controllers: [BillingController, PublicPlansController, AdminBillingController, BillingInternalController, UsageController, InvoicesController, ...PAYMENTS_CONTROLLERS],
+  controllers: [BillingController, CheckoutController, PublicPlansController, AdminBillingController, BillingInternalController, UsageController, InvoicesController, ...PAYMENTS_CONTROLLERS],
   providers: [
     ...BILLING_DOMAIN_PROVIDERS,
+    CheckoutService,
     CatalogAdminRepository,
     CatalogAdminService,
     CatalogRepository,
