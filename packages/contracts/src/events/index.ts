@@ -147,6 +147,10 @@ export type PaymentEvent = IntegrationEvent<
     amountMinor: number;
     currency: string;
     failureCode?: string;
+    /** `payment.refunded`: this refund / cumulative refunded amount. */
+    refundId?: string;
+    refundedMinor?: number;
+    amountRefundedMinor?: number;
   }
 >;
 /** Billing asks core to persist an audit entry (core owns audit_logs). */
