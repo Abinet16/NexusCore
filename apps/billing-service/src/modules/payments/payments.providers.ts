@@ -8,6 +8,7 @@ import { SERVICE_CONFIG } from '@nexuscore/service-kit';
 import type { Provider } from '@nestjs/common';
 
 import type { BillingServiceConfig } from '../../config/billing-service.config.js';
+import { PaidInvoiceIntentService } from '../checkout/application/paid-invoice-intent.service.js';
 import { PaymentsService } from './application/payments.service.js';
 import { WebhooksService } from './application/webhooks.service.js';
 import { AdminWebhookEventsController, WebhooksController } from './controllers/webhooks.controller.js';
@@ -54,6 +55,7 @@ export const buildProviders = (config: Pick<BillingServiceConfig, 'NODE_ENV'> &
 export const PAYMENTS_CONTROLLERS = [PaymentsController, WebhooksController, AdminWebhookEventsController];
 export const PAYMENTS_PROVIDERS: Provider[] = [
   PaymentsRepository,
+  PaidInvoiceIntentService,
   PaymentsService,
   WebhooksRepository,
   WebhooksService,

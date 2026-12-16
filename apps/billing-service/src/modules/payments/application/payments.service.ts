@@ -22,6 +22,8 @@ import { AppException, InjectConfig, writeOutboxEvent } from '@nexuscore/service
 import type { BillingServiceConfig } from '../../../config/billing-service.config.js';
 import type { BillingDbTransaction } from '../../../domain/billing-event-handler.js';
 import { BillingTransactionHost } from '../../../domain/tokens.js';
+import { PaidInvoiceIntentService } from '../../checkout/application/paid-invoice-intent.service.js';
+import { EntitlementsVersionPublisher } from '../../entitlements/infrastructure/entitlements-version.adapter.js';
 import { actorUserIdOf, type BillingActor, eventActorOf, requestAudit, SYSTEM_ACTOR } from '../../shared/billing-actor.js';
 import { canTransitionPayment, type PaymentState, toPaymentState } from '../domain/payment-state.js';
 import { PaymentProviderRegistry } from '../domain/provider-registry.js';
@@ -59,6 +61,11 @@ export interface ApplyOutcome {
   changed: boolean;
 }
 
+interface Applied extends ApplyOutcome {
+  /** Entitlements version after a subscription change caused by the paid invoice (published post-commit). */
+  entitlementsVersion?: number;
+}
+
 @Injectable()
 export class PaymentsService {
   constructor(
@@ -66,6 +73,8 @@ export class PaymentsService {
     private readonly repo: PaymentsRepository,
     @Inject(PAYMENT_PROVIDER_REGISTRY) private readonly registry: PaymentProviderRegistry,
     @InjectConfig() private readonly config: BillingServiceConfig,
+    private readonly intents: PaidInvoiceIntentService,
+    private readonly versions: EntitlementsVersionPublisher,
   ) {}
 
   /** Creates a PENDING attempt for an OPEN invoice and starts a provider checkout. */
@@ -165,14 +174,26 @@ export class PaymentsService {
    * state forward only, validates the confirmed amount/currency, and on success marks the invoice paid in the
    * same transaction. Repeating the same result is a no-op.
    */
-  applyResult(
+  async applyResult(
     organizationId: string,
     paymentId: string,
     result: PaymentResult | undefined,
     actor: BillingActor = SYSTEM_ACTOR,
     forced?: { status: PaymentState; failureCode: string; failureMessage?: string },
   ): Promise<ApplyOutcome> {
-    return this.tx.run(async (tx) => {
+    const { entitlementsVersion, ...outcome } = await this.applyResultInTx(organizationId, paymentId, result, actor, forced);
+    if (entitlementsVersion !== undefined) await this.versions.publish(organizationId, entitlementsVersion);
+    return outcome;
+  }
+
+  private applyResultInTx(
+    organizationId: string,
+    paymentId: string,
+    result: PaymentResult | undefined,
+    actor: BillingActor,
+    forced?: { status: PaymentState; failureCode: string; failureMessage?: string },
+  ): Promise<Applied> {
+    return this.tx.run(async (tx): Promise<Applied> => {
       if (!UUID.test(paymentId) || !(await this.repo.lock(tx, organizationId, paymentId))) {
         throw new AppException('NOT_FOUND', 'Payment not found.');
       }
@@ -238,9 +259,10 @@ export class PaymentsService {
         outcome: target === 'FAILED' ? 'failure' : 'success',
         metadata: { from: from.toLowerCase(), invoiceId: payment.invoiceId, ...(failureCode ? { failureCode } : {}) },
       });
-      if (target === 'SUCCEEDED' && payment.invoiceId) await this.settleInvoice(tx, organizationId, after, actor, now);
-      return { payment: after, changed: true };
-    });
+      const entitlementsVersion =
+        target === 'SUCCEEDED' && payment.invoiceId ? await this.settleInvoice(tx, organizationId, after, actor, now) : undefined;
+      return { payment: after, changed: true, ...(entitlementsVersion !== undefined ? { entitlementsVersion } : {}) };
+    }, { timeout: 15_000 });
   }
 
   /** Owning organization of a payment (platform-admin routes carry no org). */
@@ -383,7 +405,14 @@ export class PaymentsService {
     });
   }
 
-  private async settleInvoice(tx: BillingDbTransaction, organizationId: string, payment: PaymentRow, actor: BillingActor, now: Date) {
+  /** Marks the invoice paid and applies its checkout intent; returns the new entitlements version if one changed. */
+  private async settleInvoice(
+    tx: BillingDbTransaction,
+    organizationId: string,
+    payment: PaymentRow,
+    actor: BillingActor,
+    now: Date,
+  ): Promise<number | undefined> {
     const invoiceId = payment.invoiceId!;
     await this.repo.lockInvoice(tx, organizationId, invoiceId);
     const invoice = await this.repo.invoice(tx, organizationId, invoiceId);
@@ -396,7 +425,7 @@ export class PaymentsService {
         resourceId: payment.id,
         metadata: { invoiceId, invoiceStatus: invoice?.status.toLowerCase() ?? 'missing' },
       });
-      return;
+      return undefined;
     }
     const paid = Number(invoice.amountPaidMinor) + Number(payment.amountMinor);
     const due = Math.max(0, Number(invoice.totalMinor) - paid);
@@ -406,7 +435,7 @@ export class PaymentsService {
       amountDueMinor: BigInt(due),
       ...(fully ? { status: 'PAID', paidAt: payment.paidAt ?? now } : {}),
     });
-    if (!fully) return;
+    if (!fully) return undefined;
     await writeOutboxEvent<InvoiceEvent['type'], InvoiceEvent['payload']>(tx, {
       source: 'billing-service',
       type: EVENT_TYPES.INVOICE_PAID,
@@ -431,5 +460,6 @@ export class PaymentsService {
       resourceId: invoiceId,
       metadata: { number: invoice.number, paymentId: payment.id },
     });
+    return this.intents.apply(tx, organizationId, invoice, actor, now);
   }
 }
