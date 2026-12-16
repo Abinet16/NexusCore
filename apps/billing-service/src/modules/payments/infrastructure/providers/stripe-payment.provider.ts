@@ -1,6 +1,7 @@
 /**
  * Stripe adapter (BILLING §4): hosted Checkout Session (mode=payment), server-side verify, Stripe-Signature webhooks.
- * TODO(P6): refunds, saved payment methods / off-session charges, payment_intent.* → payment reference mapping.
+ * payment_intent.* webhooks map to our payment through metadata (paymentId + organizationId). Refunds: POST /v1/refunds.
+ * TODO(P6): saved payment methods / off-session charges.
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
@@ -12,6 +13,7 @@ import type {
   PaymentProvider,
   PaymentResult,
   ProviderPaymentStatus,
+  RefundInput,
   RefundResult,
   VerifyPaymentInput,
   WebhookInput,
@@ -43,7 +45,7 @@ const EVENT_TYPES: Record<string, NormalizedWebhookEventType> = {
 
 export class StripePaymentProvider implements PaymentProvider {
   readonly key = 'stripe' as const;
-  readonly capabilities = { savedPaymentMethods: false, refunds: false, partialRefunds: false, currencies: ['USD'] };
+  readonly capabilities = { savedPaymentMethods: false, refunds: true, partialRefunds: true, currencies: ['USD'] };
 
   constructor(
     private readonly client: StripeClient,
@@ -71,8 +73,8 @@ export class StripePaymentProvider implements PaymentProvider {
             },
           },
         ],
-        metadata: { paymentId: input.paymentId, invoiceId: input.invoiceId, orgId: input.organizationId },
-        payment_intent_data: { metadata: { paymentId: input.paymentId, invoiceId: input.invoiceId, orgId: input.organizationId } },
+        metadata: { paymentId: input.paymentId, invoiceId: input.invoiceId, organizationId: input.organizationId },
+        payment_intent_data: { metadata: { paymentId: input.paymentId, invoiceId: input.invoiceId, organizationId: input.organizationId } },
       },
       input.paymentId,
     );
@@ -102,9 +104,27 @@ export class StripePaymentProvider implements PaymentProvider {
     };
   }
 
-  refundPayment(): Promise<RefundResult> {
-    // TODO(P6): POST /v1/refunds with Idempotency-Key.
-    return Promise.reject(new AppException('PAYMENT_PROVIDER_ERROR', 'Stripe refunds are not implemented yet.'));
+  /** `providerReference` is our stored Checkout Session id (or a PaymentIntent id); the intent is resolved first. */
+  async refundPayment(input: RefundInput): Promise<RefundResult> {
+    let intent = input.providerReference;
+    if (!intent.startsWith('pi_')) {
+      const s = await this.client.get<StripeSession>(`/v1/checkout/sessions/${encodeURIComponent(intent)}`);
+      const pi = typeof s.payment_intent === 'object' ? s.payment_intent?.id : s.payment_intent;
+      if (!pi) throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment has no Stripe PaymentIntent to refund.');
+      intent = pi;
+    }
+    const r = await this.client.post<{ id?: string; status?: string }>(
+      '/v1/refunds',
+      {
+        payment_intent: intent,
+        amount: input.amount.amountMinor,
+        metadata: { paymentId: input.paymentId, ...(input.reason ? { reason: input.reason.slice(0, 500) } : {}) },
+      },
+      input.idempotencyKey,
+    );
+    if (!r.id) throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment provider returned an invalid refund.');
+    const status = r.status === 'succeeded' ? 'succeeded' : r.status === 'failed' || r.status === 'canceled' ? 'failed' : 'pending';
+    return { providerRefundId: r.id, status };
   }
 
   verifyWebhook(input: WebhookInput): Promise<NormalizedWebhookEvent> {
@@ -143,17 +163,22 @@ export class StripePaymentProvider implements PaymentProvider {
       id?: unknown;
       type?: unknown;
       created?: unknown;
-      data?: { object?: { id?: string; object?: string } };
+      data?: { object?: { id?: string; object?: string; metadata?: Record<string, unknown> } };
     };
     if (typeof body.id !== 'string' || typeof body.type !== 'string') throw new InvalidWebhookSignatureError('Malformed webhook body.');
     const type = EVENT_TYPES[body.type] ?? 'unknown';
     const obj = body.data?.object;
-    // Only checkout sessions carry our stored reference; payment_intent.* is ignored downstream (TODO: map via metadata.paymentId).
+    // Checkout sessions carry our stored reference; payment_intent.* is mapped to our payment through its metadata.
     const providerReference = body.type === 'checkout.session.completed' && typeof obj?.id === 'string' ? obj.id : undefined;
+    const isIntent = body.type === 'payment_intent.succeeded' || body.type === 'payment_intent.payment_failed';
+    const meta = isIntent ? obj?.metadata : undefined;
+    const paymentId = typeof meta?.paymentId === 'string' ? meta.paymentId : undefined;
+    const organizationId = typeof meta?.organizationId === 'string' ? meta.organizationId : undefined;
     return {
       providerEventId: body.id,
       type,
       ...(providerReference ? { providerReference } : {}),
+      ...(paymentId && organizationId ? { paymentId, organizationId } : {}),
       occurredAt: typeof body.created === 'number' ? new Date(body.created * 1000) : new Date(this.now()),
       payload: { id: body.id, type: body.type, objectId: obj?.id ?? null },
     };
