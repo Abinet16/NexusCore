@@ -2,7 +2,7 @@
  * P5-0…P5-3, P5-6, P5-8 — billing-service against the dev billing DB (migrated + seeded) and Redis, with
  * core-api's internal API played by a stub (principal resolution, org summary, usage gauges).
  * Covers: provisioning / ensure idempotency, internal entitlements API (signed, fallback for unknown orgs),
- * `ent:ver` publication, trial start (once), plan change without payment (free ↔ paid → payment_required),
+ * `ent:ver` publication, trial start (once), plan change without payment (free → paid starts a checkout, P6-7),
  * cancel at period end / resume / immediate cancel, lifecycle scans (trial expiry, grace → suspended →
  * expired, cancel at period end, free renewal), suspended → snapshot readOnly, platform-admin routes
  * (role required, overrides bump the version), and core down → user API 503 while lifecycle jobs continue.
@@ -192,7 +192,11 @@ describe('billing-service subscriptions, entitlements and lifecycle (Phase 5)', 
         `${base}${path.startsWith('/admin') || path.startsWith('/public') ? path : `/orgs/${targetOrg}/billing${path}`}`,
         {
           method,
-          headers: { cookie: `better-auth.session_token=${token}.sig`, 'content-type': 'application/json' },
+          headers: {
+            cookie: `better-auth.session_token=${token}.sig`,
+            'content-type': 'application/json',
+            ...(path === '/subscription/change-plan' ? { 'idempotency-key': `itest-${randomUUID()}` } : {}),
+          },
           ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
         },
       );
@@ -248,11 +252,9 @@ describe('billing-service subscriptions, entitlements and lifecycle (Phase 5)', 
     const o = await org();
     const starter = await priceOf('starter');
     const pay = await o.call('POST', '/subscription/change-plan', { planPriceId: starter });
-    expect(pay.status).toBe(422);
-    expect(pay.body.error).toMatchObject({
-      code: 'BUSINESS_RULE_VIOLATION',
-      meta: { rule: 'payment_required', trialAvailable: true },
-    });
+    // P6-7: free → paid answers with an invoice + checkout; the plan only switches after payment
+    expect(pay.status).toBe(200);
+    expect(pay.body.data).toMatchObject({ subscription: { plan: { key: 'free' } }, checkout: { checkoutUrl: expect.any(String) } });
     // a smuggled amount is rejected, never interpreted
     expect((await o.call('POST', '/subscription/change-plan', { planPriceId: starter, amountMinor: 0 })).status).toBe(
       400,
@@ -494,7 +496,7 @@ describe('billing-service subscriptions, entitlements and lifecycle (Phase 5)', 
     }
     // a paid plan cannot be obtained without payment, whatever the body says
     const paidChange = await tenant.call('POST', '/subscription/change-plan', { planPriceId: paid });
-    expect(paidChange.status).toBe(422);
+    expect(paidChange.status).toBe(200); // checkout started, nothing granted before payment
     const smuggledTrial = await tenant.call('POST', '/subscription/trial', {
       planPriceId: paid,
       trialDays: 3650,
