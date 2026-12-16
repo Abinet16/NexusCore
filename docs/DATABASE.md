@@ -127,7 +127,7 @@ ALTER TABLE invoices ADD CONSTRAINT invoices_totals_ck CHECK (
   AND amount_paid_minor >= 0 AND tax_rate_bps BETWEEN 0 AND 10000);
 ALTER TABLE invoice_items ADD CONSTRAINT invoice_items_amount_ck CHECK (
   quantity > 0 AND amount_minor = quantity * unit_amount_minor
-  AND (amount_minor >= 0 OR type IN ('DISCOUNT','ADJUSTMENT')));
+  AND (amount_minor >= 0 OR type IN ('DISCOUNT','ADJUSTMENT','PRORATION')));
 ALTER TABLE payments ADD CONSTRAINT payments_amount_ck CHECK (amount_minor > 0 AND amount_refunded_minor BETWEEN 0 AND amount_minor);
 ALTER TABLE refunds ADD CONSTRAINT refunds_amount_ck CHECK (amount_minor > 0);
 ALTER TABLE invoices    ADD CONSTRAINT invoices_currency_ck    CHECK (currency ~ '^[A-Z]{3}$');

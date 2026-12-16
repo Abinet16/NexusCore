@@ -356,7 +356,7 @@ Deviations: no Idempotency-Key enforcement (P6-2); hard meters not enforced (P5-
 | P6-3…P6-10 webhooks, Stripe/Chapa/ArifPay adapters, checkout flows, renewals, web, tests | — | Not started |
 
 **Open decisions:**
-- `invoice_items_amount_ck` rejects negative `PRORATION` lines, but BILLING §7 proration needs downgrade credits. Options: allow negative PRORATION (recommended) or book credits as ADJUSTMENT.
+- DECIDED (P6-7): proration credits are negative `PRORATION` items; migration `20261216090000_invoice_items_allow_negative_proration` relaxes `invoice_items_amount_ck`.
 - The fake payment provider is registered for stripe/chapa outside production; staging must run with production config.
 
 ## Database changes
