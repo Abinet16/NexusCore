@@ -35,6 +35,26 @@ export interface CreateDraftInput {
   metadata?: Record<string, unknown>;
 }
 
+export interface DraftItemInput {
+  type: 'SUBSCRIPTION' | 'PRORATION';
+  description: string;
+  /** Signed minor units (negative = credit, PRORATION only); quantity is always 1. */
+  amountMinor: number;
+  planPriceId: string;
+  periodStart: Date;
+  periodEnd: Date;
+}
+
+export interface CreateItemsDraftInput {
+  organizationId: string;
+  subscriptionId?: string;
+  currency: string;
+  items: DraftItemInput[];
+  periodStart: Date;
+  periodEnd: Date;
+  metadata?: Record<string, unknown>;
+}
+
 const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 const num = (v: bigint): number => Number(v);
 
@@ -170,6 +190,53 @@ export class InvoicesService {
         resourceType: 'invoice',
         resourceId: invoice.id,
         metadata: { totalMinor: totals.totalMinor, currency: price.currency },
+      });
+      return toInvoiceView(invoice);
+    });
+  }
+
+  /** Creates a DRAFT from explicit lines (proration: negative PRORATION credit + charge); prices are computed server-side. */
+  createDraftWithItems(input: CreateItemsDraftInput, actor: BillingActor): Promise<InvoiceView> {
+    return this.tx.run(async (tx) => {
+      const account = await this.repo.account(tx, input.organizationId);
+      if (!account) throw new AppException('NOT_FOUND', 'Billing account not found.');
+      if (input.items.length === 0) throw new AppException('BUSINESS_RULE_VIOLATION', 'Invoice has no items.');
+      const { taxRateBps } = await this.settings.read(tx);
+      const totals = computeTotals(
+        input.items.map((i) => ({ type: i.type, amountMinor: i.amountMinor })),
+        { taxRateBps, taxExempt: account.taxExempt },
+      );
+      const invoice = await this.repo.create(
+        tx,
+        {
+          organizationId: input.organizationId,
+          subscriptionId: input.subscriptionId ?? null,
+          status: 'DRAFT',
+          currency: input.currency,
+          ...totals,
+          amountDueMinor: totals.totalMinor,
+          periodStart: input.periodStart,
+          periodEnd: input.periodEnd,
+          ...(input.metadata ? { metadata: input.metadata as never } : {}),
+        },
+        input.items.map((i) => ({
+          type: i.type,
+          description: i.description,
+          quantity: 1,
+          unitAmountMinor: i.amountMinor,
+          amountMinor: i.amountMinor,
+          planPriceId: i.planPriceId,
+          periodStart: i.periodStart,
+          periodEnd: i.periodEnd,
+        })),
+      );
+      await requestAudit(tx, {
+        organizationId: input.organizationId,
+        actor,
+        action: 'invoice.drafted',
+        resourceType: 'invoice',
+        resourceId: invoice.id,
+        metadata: { totalMinor: totals.totalMinor, currency: input.currency },
       });
       return toInvoiceView(invoice);
     });
