@@ -106,6 +106,12 @@ export interface NormalizedWebhookEvent {
   providerEventId: string;
   type: NormalizedWebhookEventType;
   providerReference?: string;
+  /**
+   * Our payment id + owning organization, for events whose provider object carries no stored reference
+   * (e.g. Stripe `payment_intent.*`, mapped via metadata). Consumers MUST check the payment's org matches.
+   */
+  paymentId?: string;
+  organizationId?: string;
   providerRefundId?: string;
   occurredAt: Date;
   payload: Record<string, unknown>;
