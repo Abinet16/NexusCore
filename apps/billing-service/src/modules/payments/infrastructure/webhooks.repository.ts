@@ -43,6 +43,11 @@ export class WebhooksRepository {
     return this.db.payment.findFirst({ where: { provider, providerReference } });
   }
 
+  /** Lookup by our payment id; the organization must match the one claimed by the (signed) event. */
+  paymentById(provider: DbProvider, id: string, organizationId: string): Promise<Payment | null> {
+    return this.db.payment.findFirst({ where: { id, provider, organizationId } });
+  }
+
   list(where: Prisma.WebhookEventWhereInput, take: number, after?: { receivedAt: Date; id: string }): Promise<WebhookEventRow[]> {
     return this.db.webhookEvent.findMany({
       where: {

@@ -77,6 +77,8 @@ export class WebhooksService {
       payload: {
         type: event.type,
         providerReference: event.providerReference ?? null,
+        paymentId: event.paymentId ?? null,
+        organizationId: event.organizationId ?? null,
         occurredAt: event.occurredAt.toISOString(),
         data: event.payload,
       } as never,
@@ -92,15 +94,22 @@ export class WebhooksService {
     if (!(await this.repo.claim(id))) return; // already handled / in flight
     const event = (await this.repo.find(id))!;
     try {
-      const payload = event.payload as { providerReference?: string | null };
-      const ref = payload.providerReference ?? undefined;
+      const payload = event.payload as { providerReference?: string | null; paymentId?: string | null; organizationId?: string | null };
       const provider = this.registry.get(event.provider.toLowerCase() as PaymentProviderKey);
-      const payment = ref && PAYMENT_EVENTS.has(event.eventType) ? await this.repo.paymentByReference(event.provider, ref) : null;
-      if (!payment || !provider) {
+      let payment = null;
+      if (PAYMENT_EVENTS.has(event.eventType)) {
+        if (payload.providerReference) payment = await this.repo.paymentByReference(event.provider, payload.providerReference);
+        // No stored reference (e.g. Stripe payment_intent.*): look up by our id; the org must match (tenant safety).
+        else if (payload.paymentId && payload.organizationId && UUID.test(payload.paymentId) && UUID.test(payload.organizationId)) {
+          payment = await this.repo.paymentById(event.provider, payload.paymentId, payload.organizationId);
+        }
+      }
+      const ref = payment?.providerReference ?? undefined;
+      if (!payment || !provider || !ref) {
         await this.repo.finish(id, { status: 'IGNORED', processedAt: new Date(), lastError: null });
         return;
       }
-      const result = await provider.verifyPayment({ paymentId: payment.id, providerReference: ref! });
+      const result = await provider.verifyPayment({ paymentId: payment.id, providerReference: ref });
       await this.payments.applyResult(payment.organizationId, payment.id, result, actor);
       await this.repo.finish(id, {
         status: 'PROCESSED',
