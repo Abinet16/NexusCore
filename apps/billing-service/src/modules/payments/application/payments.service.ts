@@ -15,16 +15,17 @@ import {
   type PaymentEvent,
   type PaymentProviderKey,
   type PaymentResult,
+  type RefundView,
 } from '@nexuscore/contracts';
 import { AppException, InjectConfig, writeOutboxEvent } from '@nexuscore/service-kit';
 
 import type { BillingServiceConfig } from '../../../config/billing-service.config.js';
 import type { BillingDbTransaction } from '../../../domain/billing-event-handler.js';
 import { BillingTransactionHost } from '../../../domain/tokens.js';
-import { type BillingActor, eventActorOf, requestAudit, SYSTEM_ACTOR } from '../../shared/billing-actor.js';
+import { actorUserIdOf, type BillingActor, eventActorOf, requestAudit, SYSTEM_ACTOR } from '../../shared/billing-actor.js';
 import { canTransitionPayment, type PaymentState, toPaymentState } from '../domain/payment-state.js';
 import { PaymentProviderRegistry } from '../domain/provider-registry.js';
-import { type PaymentRow, PaymentsRepository } from '../infrastructure/payments.repository.js';
+import { type PaymentRow, PaymentsRepository, type RefundRow } from '../infrastructure/payments.repository.js';
 import { PAYMENT_PROVIDER_REGISTRY } from '../payments.tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -38,6 +39,19 @@ export interface PayContext {
   /** Fallback customer email when the billing profile has none. */
   userEmail: string;
 }
+
+const toRefundView = (r: RefundRow): RefundView => ({
+  id: r.id,
+  paymentId: r.paymentId,
+  organizationId: r.organizationId,
+  provider: lower(r.provider),
+  amountMinor: Number(r.amountMinor),
+  currency: r.currency,
+  status: r.status.toLowerCase() as RefundView['status'],
+  providerRefundId: r.providerRefundId,
+  reason: r.reason,
+  createdAt: r.createdAt.toISOString(),
+});
 
 export interface ApplyOutcome {
   payment: PaymentRow;
@@ -226,6 +240,146 @@ export class PaymentsService {
       });
       if (target === 'SUCCEEDED' && payment.invoiceId) await this.settleInvoice(tx, organizationId, after, actor, now);
       return { payment: after, changed: true };
+    });
+  }
+
+  /** Owning organization of a payment (platform-admin routes carry no org). */
+  async organizationOf(paymentId: string): Promise<string> {
+    const orgId = UUID.test(paymentId) ? await this.repo.organizationOf(paymentId) : null;
+    if (!orgId) throw new AppException('NOT_FOUND', 'Payment not found.');
+    return orgId;
+  }
+
+  /**
+   * Refunds (part of) a SUCCEEDED / PARTIALLY_REFUNDED payment. Amount defaults to the remaining refundable
+   * amount and may never exceed it (in-flight refunds reserve their share). A PENDING `refunds` row is written
+   * first (idempotent on `refund:<org>:<key>`), the provider is called outside any transaction with the refund id
+   * as its idempotency key, then the result is applied: payment totals/status, audit and `payment.refunded`.
+   */
+  async refund(
+    organizationId: string,
+    paymentId: string,
+    amountMinor: number | undefined,
+    reason: string,
+    actor: BillingActor,
+    idempotencyKey: string = randomUUID(),
+  ): Promise<RefundView> {
+    const key = `refund:${organizationId}:${idempotencyKey}`;
+    const prepared = await this.tx.run(async (tx) => {
+      if (!UUID.test(paymentId) || !(await this.repo.lock(tx, organizationId, paymentId))) throw new AppException('NOT_FOUND', 'Payment not found.');
+      const existing = await this.repo.refundByKey(tx, organizationId, key);
+      if (existing) {
+        if (existing.paymentId !== paymentId) throw new AppException('IDEMPOTENCY_KEY_REUSED', 'Idempotency-Key was already used for another payment.');
+        return { replay: existing, refund: undefined, payment: undefined, provider: undefined } as const;
+      }
+      const payment = (await this.repo.find(organizationId, paymentId, tx))!;
+      if (payment.status !== 'SUCCEEDED' && payment.status !== 'PARTIALLY_REFUNDED') {
+        throw new AppException('INVALID_STATE_TRANSITION', `Payment is ${payment.status.toLowerCase()} and cannot be refunded.`, {
+          meta: { from: payment.status.toLowerCase(), to: 'refunded' },
+        });
+      }
+      const provider = this.registry.get(lower(payment.provider));
+      if (!provider?.capabilities.refunds || !payment.providerReference) {
+        throw new AppException('BUSINESS_RULE_VIOLATION', `${payment.provider.toLowerCase()} payments cannot be refunded through the API.`, {
+          meta: { rule: 'refunds_not_supported' },
+        });
+      }
+      const reserved = await this.repo.pendingRefundedMinor(tx, organizationId, paymentId);
+      const remaining = Number(payment.amountMinor - payment.amountRefundedMinor - reserved);
+      const amount = amountMinor ?? remaining;
+      if (amount <= 0 || amount > remaining) {
+        throw new AppException('BUSINESS_RULE_VIOLATION', `Refund amount must be between 1 and the remaining refundable amount (${remaining}).`, {
+          meta: { rule: 'refund_exceeds_remaining', remainingMinor: remaining },
+        });
+      }
+      if (amount < remaining && !provider.capabilities.partialRefunds) {
+        throw new AppException('BUSINESS_RULE_VIOLATION', 'This provider does not support partial refunds.', { meta: { rule: 'partial_refund_unsupported' } });
+      }
+      const refund = await this.repo.createRefund(tx, {
+        paymentId,
+        organizationId,
+        provider: payment.provider,
+        amountMinor: BigInt(amount),
+        currency: payment.currency,
+        status: 'PENDING',
+        reason,
+        idempotencyKey: key,
+        requestedById: actorUserIdOf(actor),
+      });
+      return { replay: undefined, refund, payment, provider } as const;
+    });
+    if (prepared.replay) return toRefundView(prepared.replay);
+
+    const { refund, payment, provider } = prepared;
+    let outcome;
+    try {
+      outcome = await provider.refundPayment({
+        paymentId,
+        providerReference: payment.providerReference!,
+        amount: { amountMinor: Number(refund.amountMinor), currency: payment.currency },
+        reason,
+        idempotencyKey: refund.id,
+      });
+    } catch (err) {
+      await this.tx.run(async (tx) => {
+        await this.repo.updateRefund(tx, organizationId, refund.id, { status: 'FAILED' });
+        await requestAudit(tx, {
+          organizationId,
+          actor,
+          action: 'payment.refund_failed',
+          resourceType: 'payment',
+          resourceId: paymentId,
+          outcome: 'failure',
+          metadata: { refundId: refund.id, amountMinor: Number(refund.amountMinor) },
+        });
+      });
+      throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment provider could not process the refund.', { cause: err });
+    }
+
+    return this.tx.run(async (tx) => {
+      await this.repo.lock(tx, organizationId, paymentId);
+      await this.repo.updateRefund(tx, organizationId, refund.id, {
+        status: outcome.status.toUpperCase() as 'PENDING',
+        providerRefundId: outcome.providerRefundId,
+      });
+      const amount = Number(refund.amountMinor);
+      if (outcome.status === 'succeeded') {
+        const current = (await this.repo.find(organizationId, paymentId, tx))!;
+        const refunded = Number(current.amountRefundedMinor) + amount;
+        const full = refunded >= Number(current.amountMinor);
+        await this.repo.update(tx, organizationId, paymentId, {
+          amountRefundedMinor: BigInt(refunded),
+          status: full ? 'REFUNDED' : 'PARTIALLY_REFUNDED',
+        });
+        await writeOutboxEvent<PaymentEvent['type'], PaymentEvent['payload']>(tx, {
+          source: 'billing-service',
+          type: EVENT_TYPES.PAYMENT_REFUNDED,
+          aggregateType: 'payment',
+          aggregateId: paymentId,
+          organizationId,
+          actor: eventActorOf(actor),
+          payload: {
+            paymentId,
+            invoiceId: payment.invoiceId,
+            provider: lower(payment.provider),
+            amountMinor: Number(payment.amountMinor),
+            currency: payment.currency,
+            refundId: refund.id,
+            refundedMinor: amount,
+            amountRefundedMinor: refunded,
+          },
+        });
+      }
+      await requestAudit(tx, {
+        organizationId,
+        actor,
+        action: outcome.status === 'failed' ? 'payment.refund_failed' : outcome.status === 'pending' ? 'payment.refund_requested' : 'payment.refunded',
+        resourceType: 'payment',
+        resourceId: paymentId,
+        outcome: outcome.status === 'failed' ? 'failure' : 'success',
+        metadata: { refundId: refund.id, amountMinor: amount, reason, status: outcome.status },
+      });
+      return toRefundView((await this.repo.findRefund(tx, organizationId, refund.id))!);
     });
   }
 
