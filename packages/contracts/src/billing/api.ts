@@ -8,6 +8,7 @@ import { z } from 'zod';
 
 import { CURSOR_LIMIT_DEFAULT, CURSOR_LIMIT_MAX, PAGE_SIZE_DEFAULT, PAGE_SIZE_MAX } from '../api/pagination.js';
 import type { FeatureType, MeterResetPeriod } from './features.js';
+import type { PaymentProviderKey } from './payment-provider.js';
 import {
   type BillingInterval,
   type InvoiceItemType,
@@ -388,6 +389,26 @@ export const adminVoidInvoiceRequestSchema = z.strictObject({
   reason: z.string().trim().min(1).max(500).optional(),
 });
 export type AdminVoidInvoiceRequest = z.infer<typeof adminVoidInvoiceRequestSchema>;
+
+/** POST /admin/billing/payments/:paymentId/refund [Idem] — omit `amountMinor` to refund the remaining amount. */
+export const adminRefundPaymentRequestSchema = z.strictObject({
+  amountMinor: z.number().int().positive().optional(),
+  reason: z.string().trim().min(1).max(500),
+});
+export type AdminRefundPaymentRequest = z.infer<typeof adminRefundPaymentRequestSchema>;
+
+export interface RefundView {
+  id: string;
+  paymentId: string;
+  organizationId: string;
+  provider: PaymentProviderKey;
+  amountMinor: number;
+  currency: string;
+  status: 'pending' | 'succeeded' | 'failed';
+  providerRefundId: string | null;
+  reason: string | null;
+  createdAt: string;
+}
 
 /** POST /admin/billing/accounts/:orgId/ensure */
 export const adminEnsureAccountRequestSchema = z.strictObject({
