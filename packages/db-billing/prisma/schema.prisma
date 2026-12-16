@@ -485,7 +485,7 @@ model InvoiceItem {
   description     String
   quantity        Int             @default(1)
   unitAmountMinor BigInt          @map("unit_amount_minor")
-  amountMinor     BigInt          @map("amount_minor") // quantity * unit (negative for DISCOUNT/ADJUSTMENT)
+  amountMinor     BigInt          @map("amount_minor") // quantity * unit (negative for DISCOUNT/ADJUSTMENT/PRORATION)
   planPriceId     String?         @map("plan_price_id") @db.Uuid
   featureId       String?         @map("feature_id") @db.Uuid
   periodStart     DateTime?       @map("period_start")
