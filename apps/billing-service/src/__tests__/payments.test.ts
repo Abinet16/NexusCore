@@ -42,7 +42,7 @@ describe('PaymentProviderRegistry', () => {
     expect(() => new PaymentProviderRegistry([stripe, stripe])).toThrow(/Duplicate/);
   });
   it('registers the fake provider only outside production', () => {
-    expect(buildProviders({ NODE_ENV: 'test' }).map((p) => p.key)).toEqual(['stripe', 'chapa']);
+    expect(buildProviders({ NODE_ENV: 'test' }).map((p) => p.key)).toEqual(['stripe', 'chapa', 'arifpay']);
     expect(buildProviders({ NODE_ENV: 'production' })).toEqual([]);
   });
 });
