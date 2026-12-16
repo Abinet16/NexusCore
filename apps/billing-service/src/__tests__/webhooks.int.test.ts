@@ -55,6 +55,7 @@ describe('billing webhooks (P6-3)', () => {
   const YEAR = 2099;
   const when = new Date(Date.UTC(YEAR, 5, 1));
   const cleanup = async () => {
+    await prisma.refund.deleteMany({ where: { organizationId: { in: orgIds } } });
     await prisma.payment.deleteMany({ where: { organizationId: { in: orgIds } } });
     await prisma.invoice.deleteMany({ where: { organizationId: { in: orgIds } } });
     await prisma.invoice.deleteMany({ where: { number: { startsWith: `INV-${YEAR}-` } } });
@@ -227,5 +228,51 @@ describe('billing webhooks (P6-3)', () => {
     expect(await prisma.invoice.findUniqueOrThrow({ where: { id: inv.id } })).toMatchObject({ status: 'PAID' });
     expect((await admin(`/${failed.id}/retry`, adm.cookie, 'POST')).status).toBe(409); // no longer failed
     expect((await admin('/not-a-uuid/retry', adm.cookie, 'POST')).status).toBe(404);
+  });
+  it('maps a reference-less payment_intent event via paymentId, only when the organization matches', async () => {
+    const a = await pendingPayment();
+    const b = await pendingPayment();
+    const spoof = evId();
+    await deliver('stripe', { id: spoof, type: 'payment.succeeded', paymentId: a.pay.id, organizationId: b.orgId });
+    expect(await prisma.webhookEvent.findFirstOrThrow({ where: { providerEventId: spoof } })).toMatchObject({ status: 'IGNORED' });
+    expect((await prisma.payment.findUniqueOrThrow({ where: { id: a.pay.id } })).status).toBe('PENDING');
+    const id = evId();
+    await deliver('stripe', { id, type: 'payment.succeeded', paymentId: a.pay.id, organizationId: a.orgId });
+    expect(await prisma.webhookEvent.findFirstOrThrow({ where: { providerEventId: id } })).toMatchObject({ status: 'PROCESSED', paymentId: a.pay.id });
+    expect(await prisma.payment.findUniqueOrThrow({ where: { id: a.pay.id } })).toMatchObject({ status: 'SUCCEEDED' });
+  });
+
+  it('admin refund: partial then remaining, bounded, idempotent, audited, platform_admin only', async () => {
+    const { pay, orgId } = await pendingPayment();
+    await deliver('stripe', { id: evId(), type: 'payment.succeeded', providerReference: pay.providerReference });
+    const total = Number(pay.amountMinor);
+    const adm = login('platform_admin');
+    const post = (id: string, body: unknown, cookie: string, key: string | null = randomUUID()) =>
+      fetch(`${base}/admin/billing/payments/${id}/refund`, {
+        method: 'POST',
+        headers: { cookie, 'content-type': 'application/json', ...(key ? { 'idempotency-key': key } : {}) },
+        body: JSON.stringify(body),
+      });
+    expect((await post(pay.id, { reason: 'x' }, login('user').cookie)).status).toBe(403);
+    expect((await post(pay.id, { reason: 'x' }, adm.cookie, null)).status).toBe(400);
+    expect((await post(randomUUID(), { reason: 'x' }, adm.cookie)).status).toBe(404);
+
+    const key = randomUUID();
+    const first = await post(pay.id, { amountMinor: 100, reason: 'goodwill' }, adm.cookie, key);
+    expect(first.status).toBe(200);
+    expect(((await first.json()) as { data: object }).data).toMatchObject({ amountMinor: 100, status: 'succeeded', paymentId: pay.id });
+    expect((await post(pay.id, { amountMinor: 100, reason: 'goodwill' }, adm.cookie, key)).headers.get('idempotent-replayed')).toBe('true');
+    expect(fake('stripe').refunds.filter((r) => r.paymentId === pay.id)).toHaveLength(1);
+    expect(await prisma.payment.findUniqueOrThrow({ where: { id: pay.id } })).toMatchObject({ status: 'PARTIALLY_REFUNDED', amountRefundedMinor: 100n });
+
+    expect((await post(pay.id, { amountMinor: total, reason: 'too much' }, adm.cookie)).status).toBe(422);
+    const rest = await post(pay.id, { reason: 'rest' }, adm.cookie);
+    expect(((await rest.json()) as { data: object }).data).toMatchObject({ amountMinor: total - 100, status: 'succeeded' });
+    expect(await prisma.payment.findUniqueOrThrow({ where: { id: pay.id } })).toMatchObject({ status: 'REFUNDED', amountRefundedMinor: BigInt(total) });
+    expect((await post(pay.id, { reason: 'again' }, adm.cookie)).status).toBe(409);
+
+    const events = await prisma.outboxEvent.findMany({ where: { organizationId: orgId, type: 'payment.refunded' } });
+    expect(events).toHaveLength(2);
+    expect(await prisma.refund.count({ where: { paymentId: pay.id, status: 'SUCCEEDED' } })).toBe(2);
   });
 });
