@@ -8,7 +8,7 @@ import { z } from 'zod';
 
 import { CURSOR_LIMIT_DEFAULT, CURSOR_LIMIT_MAX, PAGE_SIZE_DEFAULT, PAGE_SIZE_MAX } from '../api/pagination.js';
 import type { FeatureType, MeterResetPeriod } from './features.js';
-import type { PaymentProviderKey } from './payment-provider.js';
+import type { CheckoutResponse, PaymentProviderKey } from './payment-provider.js';
 import {
   type BillingInterval,
   type InvoiceItemType,
@@ -109,15 +109,22 @@ export interface SubscriptionEventView {
   createdAt: string;
 }
 
-/** POST …/billing/subscription/change-plan — Phase 5: changes that need no payment only. */
+/**
+ * POST …/billing/subscription/change-plan. Free / scheduled changes need no payment (`invoice`, `checkout` null).
+ * Paid changes (new paid plan, upgrade) answer with the open invoice and a hosted checkout; the plan switches
+ * only after the payment succeeds (`subscription` is still the current one).
+ */
 export interface ChangePlanResponse {
   subscription: SubscriptionView;
   effective: 'immediate' | 'period_end';
-  /** Proration / first invoice — Phase 6 (always null in Phase 5). */
-  invoice: null;
-  /** Hosted checkout — Phase 6 (always null in Phase 5). */
-  checkoutUrl: null;
+  /** Proration / first invoice when a payment is needed. */
+  invoice: InvoiceSummaryView | null;
+  checkoutUrl: string | null;
+  checkout: CheckoutResponse | null;
 }
+
+/** POST …/billing/subscription/checkout — a free plan answers with the subscription, a paid plan with a checkout. */
+export type CheckoutSubscriptionResponse = CheckoutResponse | { subscription: SubscriptionView };
 
 export interface InvoiceSummaryView {
   id: string;
@@ -197,8 +204,12 @@ export interface AdminSubscriptionView extends SubscriptionView {
 
 /** `meta.rule` values of billing 409/422 answers. */
 export const BILLING_RULES = {
-  /** The requested change needs a payment (new paid subscription, upgrade) — checkout arrives in Phase 6. */
+  /** The requested change needs a payment that cannot be started here (e.g. past-due: pay the open invoice). */
   PAYMENT_REQUIRED: 'payment_required',
+  /** Checkout does not apply to the current subscription (use change-plan / pay the open invoice). */
+  CHECKOUT_NOT_APPLICABLE: 'checkout_not_applicable',
+  /** Proration would not result in an amount to charge (credit ≥ charge, or the period has elapsed). */
+  PRORATION_NOT_POSITIVE: 'proration_not_positive',
   TRIAL_ALREADY_USED: 'trial_already_used',
   TRIAL_NOT_AVAILABLE: 'trial_not_available',
   /** A trial can only replace a free (or no) subscription. */
@@ -243,12 +254,22 @@ export type ListPlansQuery = z.infer<typeof listPlansQuerySchema>;
 export const startTrialRequestSchema = z.strictObject({ planPriceId: z.uuid() });
 export type StartTrialRequest = z.infer<typeof startTrialRequestSchema>;
 
-/** POST /orgs/:orgId/billing/subscription/change-plan (provider accepted for Phase 6, ignored in Phase 5). */
+/** POST /orgs/:orgId/billing/subscription/change-plan [Idem] (`provider` / urls used when a payment is needed). */
 export const changePlanRequestSchema = z.strictObject({
   planPriceId: z.uuid(),
   provider: z.enum(['stripe', 'chapa', 'arifpay']).optional(),
+  successUrl: z.url().optional(),
+  cancelUrl: z.url().optional(),
 });
 export type ChangePlanRequest = z.infer<typeof changePlanRequestSchema>;
+
+/** POST /orgs/:orgId/billing/subscription/checkout [Idem] */
+export const checkoutRequestSchema = z.strictObject({
+  planPriceId: z.uuid(),
+  provider: z.enum(['stripe', 'chapa', 'arifpay']),
+  successUrl: z.url().optional(),
+  cancelUrl: z.url().optional(),
+});
 
 /** POST /orgs/:orgId/billing/subscription/cancel */
 export const cancelSubscriptionRequestSchema = z.strictObject({
