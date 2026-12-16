@@ -2,7 +2,8 @@ import { createHmac } from 'node:crypto';
 
 import { InvalidWebhookSignatureError } from '../modules/payments/domain/webhook-errors.js';
 import { ChapaClient } from '../modules/payments/infrastructure/providers/chapa-client.js';
-import { ChapaPaymentProvider, fromMajorUnits, toMajorUnitString } from '../modules/payments/infrastructure/providers/chapa-payment.provider.js';
+import { ChapaPaymentProvider } from '../modules/payments/infrastructure/providers/chapa-payment.provider.js';
+import { fromMajorUnits, toMajorUnitString } from '../modules/payments/infrastructure/providers/money.js';
 import { buildProviders } from '../modules/payments/payments.providers.js';
 
 const SECRET = 'chapa_wh';
