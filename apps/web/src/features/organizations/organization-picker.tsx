@@ -1,7 +1,7 @@
 'use client';
 
 import type { MyOrganization } from '@nexuscore/contracts';
-import { Alert, Button, Card, Empty, List, Skeleton, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Empty, Listy, Skeleton, Tag, Typography } from 'antd';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
@@ -16,44 +16,45 @@ import { OrganizationAvatar } from './organization-avatar';
 
 function OrganizationList({ organizations }: { organizations: MyOrganization[] }) {
   return (
-    <List
-      itemLayout="horizontal"
-      dataSource={organizations}
-      aria-label="Your organizations"
-      renderItem={(org) => (
-        <List.Item
-          actions={[
+    <div role="list" aria-label="Your organizations">
+      <Listy<MyOrganization>
+        items={organizations}
+        rowKey="id"
+        virtual={false}
+        itemRender={(org) => (
+          <div
+            role="listitem"
+            className="flex items-center gap-4 border-b border-[var(--color-border)] py-3 last:border-b-0"
+          >
+            <OrganizationAvatar name={org.name} logoUrl={org.logoUrl} />
+            <div className="min-w-0 flex-1">
+              <Link
+                href={workspacePath(org.slug)}
+                onClick={() => rememberLastOrganization(org.slug)}
+                className="font-medium"
+              >
+                {org.name}
+              </Link>
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-[var(--color-text-muted)]">
+                <span>/o/{org.slug}</span>
+                {org.roles.map((role) => (
+                  <Tag key={role.id}>{role.name}</Tag>
+                ))}
+                {org.status !== 'active' ? <Tag color="red">{org.status}</Tag> : null}
+              </div>
+            </div>
             <Link
-              key="open"
               href={workspacePath(org.slug)}
               onClick={() => rememberLastOrganization(org.slug)}
               className="text-[var(--color-brand)] hover:underline"
               aria-label={`Open ${org.name}`}
             >
               Open
-            </Link>,
-          ]}
-        >
-          <List.Item.Meta
-            avatar={<OrganizationAvatar name={org.name} logoUrl={org.logoUrl} />}
-            title={
-              <Link href={workspacePath(org.slug)} onClick={() => rememberLastOrganization(org.slug)}>
-                {org.name}
-              </Link>
-            }
-            description={
-              <span className="flex flex-wrap items-center gap-2">
-                <span>/o/{org.slug}</span>
-                {org.roles.map((role) => (
-                  <Tag key={role.id}>{role.name}</Tag>
-                ))}
-                {org.status !== 'active' ? <Tag color="red">{org.status}</Tag> : null}
-              </span>
-            }
-          />
-        </List.Item>
-      )}
-    />
+            </Link>
+          </div>
+        )}
+      />
+    </div>
   );
 }
 
