@@ -7,6 +7,7 @@ import type { BillingDbTransaction } from '../../../domain/billing-event-handler
 import { BILLING_DB, type BillingDbClient } from '../../../domain/tokens.js';
 
 export type PaymentRow = Prisma.PaymentGetPayload<object>;
+export type RefundRow = Prisma.RefundGetPayload<object>;
 
 @Injectable()
 export class PaymentsRepository {
@@ -51,5 +52,32 @@ export class PaymentsRepository {
 
   billingEmail(tx: BillingDbTransaction, organizationId: string): Promise<{ billingEmail: string | null; legalName: string | null } | null> {
     return tx.billingAccount.findUnique({ where: { organizationId }, select: { billingEmail: true, legalName: true } });
+  }
+
+  /** Cross-tenant lookup of the owning organization (platform-admin routes only). */
+  async organizationOf(id: string): Promise<string | null> {
+    return (await this.db.payment.findUnique({ where: { id }, select: { organizationId: true } }))?.organizationId ?? null;
+  }
+
+  createRefund(tx: BillingDbTransaction, data: Prisma.RefundUncheckedCreateInput): Promise<RefundRow> {
+    return this.scoped(data.organizationId, tx).refund.create({ data });
+  }
+
+  refundByKey(tx: BillingDbTransaction, organizationId: string, idempotencyKey: string): Promise<RefundRow | null> {
+    return this.scoped(organizationId, tx).refund.findFirst({ where: { idempotencyKey } });
+  }
+
+  findRefund(tx: BillingDbTransaction, organizationId: string, id: string): Promise<RefundRow | null> {
+    return this.scoped(organizationId, tx).refund.findFirst({ where: { id } });
+  }
+
+  async updateRefund(tx: BillingDbTransaction, organizationId: string, id: string, data: Prisma.RefundUncheckedUpdateInput): Promise<void> {
+    await this.scoped(organizationId, tx).refund.updateMany({ where: { id }, data });
+  }
+
+  /** Sum of refunds still in flight (they reserve part of the refundable amount). */
+  async pendingRefundedMinor(tx: BillingDbTransaction, organizationId: string, paymentId: string): Promise<bigint> {
+    const r = await this.scoped(organizationId, tx).refund.aggregate({ where: { paymentId, status: 'PENDING' }, _sum: { amountMinor: true } });
+    return r._sum.amountMinor ?? 0n;
   }
 }
