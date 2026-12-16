@@ -1,9 +1,9 @@
 /**
  * SubscriptionsService — customer subscription operations of Phase 5 (API-CONTRACTS §6.9; BILLING §3, §7):
  * current subscription, history, trial start, cancel / resume and plan changes that need NO payment.
- * Anything that needs money (new paid subscription, upgrade, conversion of a trial to another paid plan,
- * paying past-due) answers 422 BUSINESS_RULE_VIOLATION `meta.rule = payment_required` — checkout and
- * proration arrive with Phase 6 (BILLING §5.1: a paid subscription is only created on successful payment).
+ * Anything that needs money (new paid subscription, upgrade) is handled by CheckoutService (P6-7) before this
+ * service is reached; what still arrives here and needs money (past-due / suspended) answers 422
+ * `payment_required` (pay the open invoice).
  * Every change runs in an EntitlementChangeService unit of work (account lock, version bump, events, audit).
  */
 import { Injectable } from '@nestjs/common';
@@ -26,6 +26,7 @@ import { EntitlementsRepository } from '../../entitlements/infrastructure/entitl
 import { type BillingActor, requestAudit } from '../../shared/billing-actor.js';
 import { toStatus } from '../../shared/billing-mappers.js';
 import { addDays, addInterval } from '../domain/periods.js';
+import { pricePerDay } from '../domain/proration.js';
 import {
   type PriceWithPlan,
   type SubscriptionRecord,
@@ -38,17 +39,13 @@ const rule = (rule: string, message: string, meta: Record<string, string | numbe
   new AppException('BUSINESS_RULE_VIOLATION', message, { meta: { rule, ...meta } });
 
 export const paymentRequired = (price: PriceWithPlan, trialAvailable: boolean) =>
-  rule(BILLING_RULES.PAYMENT_REQUIRED, 'This change requires a payment. Online checkout is not available yet.', {
+  rule(BILLING_RULES.PAYMENT_REQUIRED, 'This change requires a payment. Pay the open invoice or start a checkout.', {
     planPriceId: price.id,
     planKey: price.plan.key,
     amountMinor: Number(price.amountMinor),
     currency: price.currency,
     trialAvailable,
   });
-
-/** Price per day in minor units (comparison of upgrades / downgrades across intervals). */
-const pricePerDay = (p: { amountMinor: bigint; interval: string; intervalCount: number }) =>
-  Number(p.amountMinor) / ((p.interval === 'YEAR' ? 365 : 30) * p.intervalCount);
 
 @Injectable()
 export class SubscriptionsService {
@@ -89,7 +86,7 @@ export class SubscriptionsService {
     await this.provisioning.ensure(organizationId, org.name, { type: 'system' });
   }
 
-  private async customerPrice(planPriceId: string): Promise<PriceWithPlan> {
+  async customerPrice(planPriceId: string): Promise<PriceWithPlan> {
     const price = await this.subscriptions.priceWithPlan(planPriceId);
     if (!price || !price.isActive || !price.plan.isActive || !price.plan.isPublic)
       throw rule(BILLING_RULES.PRICE_NOT_AVAILABLE, 'This price is not available.', { planPriceId });
@@ -197,6 +194,7 @@ export class SubscriptionsService {
       effective: result.effective,
       invoice: null,
       checkoutUrl: null,
+      checkout: null,
     };
   }
 
