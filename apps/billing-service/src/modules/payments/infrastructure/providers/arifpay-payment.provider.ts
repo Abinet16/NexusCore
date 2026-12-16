@@ -99,8 +99,10 @@ export class ArifPayPaymentProvider implements PaymentProvider {
   }
 
   refundPayment(): Promise<RefundResult> {
-    // TODO(P6): ArifPay refunds are manual in the MVP.
-    return Promise.reject(new AppException('PAYMENT_PROVIDER_ERROR', 'ArifPay refunds are not implemented yet.'));
+    // docs/BILLING.md defines no ArifPay refund API (manual refunds only), so this is unsupported by design.
+    return Promise.reject(
+      new AppException('PAYMENT_PROVIDER_ERROR', 'ArifPay refunds are not supported via API; refund manually with the provider.', { meta: { code: 'NOT_SUPPORTED' } }),
+    );
   }
 
   verifyWebhook(input: WebhookInput): Promise<NormalizedWebhookEvent> {

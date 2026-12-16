@@ -83,8 +83,10 @@ export class ChapaPaymentProvider implements PaymentProvider {
   }
 
   refundPayment(): Promise<RefundResult> {
-    // TODO(P6): Chapa refund API where enabled on the account.
-    return Promise.reject(new AppException('PAYMENT_PROVIDER_ERROR', 'Chapa refunds are not implemented yet.'));
+    // docs/BILLING.md defines no Chapa refund API (manual refunds only), so this is unsupported by design.
+    return Promise.reject(
+      new AppException('PAYMENT_PROVIDER_ERROR', 'Chapa refunds are not supported via API; refund manually with the provider.', { meta: { code: 'NOT_SUPPORTED' } }),
+    );
   }
 
   verifyWebhook(input: WebhookInput): Promise<NormalizedWebhookEvent> {
