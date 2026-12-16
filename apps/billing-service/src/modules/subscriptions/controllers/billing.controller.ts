@@ -7,8 +7,6 @@ import { Body, Controller, Get, HttpCode, Post, Query } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   cancelSubscriptionRequestSchema,
-  changePlanRequestSchema,
-  type ChangePlanResponse,
   emptyCommandRequestSchema,
   type EntitlementSnapshot,
   listPlansQuerySchema,
@@ -35,7 +33,6 @@ import { SubscriptionsService } from '../application/subscriptions.service.js';
 
 class ListPlansQueryDto extends createZodDto(listPlansQuerySchema) {}
 class StartTrialDto extends createZodDto(startTrialRequestSchema) {}
-class ChangePlanDto extends createZodDto(changePlanRequestSchema) {}
 class CancelDto extends createZodDto(cancelSubscriptionRequestSchema) {}
 class EmptyDto extends createZodDto(emptyCommandRequestSchema) {}
 class HistoryQueryDto extends createZodDto(subscriptionHistoryQuerySchema) {}
@@ -81,14 +78,6 @@ export class BillingController {
   @ApiOperation({ summary: 'Start the one trial of the organization (replaces a free subscription)' })
   trial(@CurrentTenant() t: BillingTenant, @Body() body: StartTrialDto): Promise<SubscriptionView> {
     return this.subscriptions.startTrial(t.organizationId, body.planPriceId, actorOf(t));
-  }
-
-  @Post('subscription/change-plan')
-  @HttpCode(200)
-  @RequirePermissions('billing.manage')
-  @ApiOperation({ summary: 'Change plan without payment (paid changes → 422 payment_required until Phase 6)' })
-  changePlan(@CurrentTenant() t: BillingTenant, @Body() body: ChangePlanDto): Promise<ChangePlanResponse> {
-    return this.subscriptions.changePlan(t.organizationId, body.planPriceId, actorOf(t));
   }
 
   @Post('subscription/cancel')
