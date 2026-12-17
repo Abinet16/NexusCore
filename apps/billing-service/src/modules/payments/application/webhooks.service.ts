@@ -16,6 +16,7 @@ import { InvalidWebhookSignatureError } from '../domain/webhook-errors.js';
 import { PaymentProviderRegistry } from '../domain/provider-registry.js';
 import { type WebhookEventRow, WebhooksRepository } from '../infrastructure/webhooks.repository.js';
 import { PAYMENT_PROVIDER_REGISTRY } from '../payments.tokens.js';
+import { PaymentMethodsService, type WebhookPaymentMethod } from './payment-methods.service.js';
 import { PaymentsService } from './payments.service.js';
 
 const PAYMENT_EVENTS = new Set(['payment.succeeded', 'payment.failed', 'payment.pending', 'checkout.expired']);
@@ -51,6 +52,7 @@ export class WebhooksService {
   constructor(
     private readonly repo: WebhooksRepository,
     private readonly payments: PaymentsService,
+    private readonly methods: PaymentMethodsService,
     private readonly tx: BillingTransactionHost,
     @Inject(PAYMENT_PROVIDER_REGISTRY) private readonly registry: PaymentProviderRegistry,
     @Inject(LOGGER) private readonly logger: Logger,
@@ -96,6 +98,16 @@ export class WebhooksService {
     try {
       const payload = event.payload as { providerReference?: string | null; paymentId?: string | null; organizationId?: string | null };
       const provider = this.registry.get(event.provider.toLowerCase() as PaymentProviderKey);
+      if (event.eventType === 'payment_method.attached' || event.eventType === 'payment_method.detached') {
+        const data = (event.payload as { data?: WebhookPaymentMethod }).data ?? {};
+        const applied = await this.methods.applyWebhook(
+          event.provider.toLowerCase() as PaymentProviderKey,
+          event.eventType === 'payment_method.attached' ? 'attached' : 'detached',
+          data,
+        );
+        await this.repo.finish(id, { status: applied ? 'PROCESSED' : 'IGNORED', processedAt: new Date(), lastError: null });
+        return;
+      }
       let payment = null;
       if (PAYMENT_EVENTS.has(event.eventType)) {
         if (payload.providerReference) payment = await this.repo.paymentByReference(event.provider, payload.providerReference);
