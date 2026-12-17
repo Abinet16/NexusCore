@@ -13,6 +13,7 @@ import {
   type BillingInterval,
   type InvoiceItemType,
   type InvoiceStatus,
+  type PaymentStatus,
   SUBSCRIPTION_STATUSES,
   SUBSCRIPTION_TRANSITION_REASONS,
   type SubscriptionStatus,
@@ -167,6 +168,58 @@ export interface InvoiceView extends InvoiceSummaryView {
   items: InvoiceItemView[];
 }
 
+/** GET/PUT …/billing/profile. `taxExempt` is platform-managed (read-only for tenants). */
+export interface BillingProfileView {
+  legalName: string | null;
+  email: string | null;
+  addressLine1: string | null;
+  addressLine2: string | null;
+  city: string | null;
+  region: string | null;
+  postalCode: string | null;
+  country: string | null;
+  taxId: string | null;
+  taxExempt: boolean;
+}
+
+/** GET …/billing/payments[/:paymentId] */
+export interface PaymentView {
+  id: string;
+  invoiceId: string | null;
+  subscriptionId: string | null;
+  paymentMethodId: string | null;
+  provider: PaymentProviderKey;
+  status: PaymentStatus;
+  amountMinor: number;
+  amountRefundedMinor: number;
+  currency: string;
+  failureCode: string | null;
+  failureMessage: string | null;
+  expiresAt: string | null;
+  paidAt: string | null;
+  createdAt: string;
+}
+
+/** Tokenised saved method — brand / last4 / expiry only, never a PAN. */
+export interface PaymentMethodView {
+  id: string;
+  provider: PaymentProviderKey;
+  type: 'card' | 'bank_account' | 'mobile_wallet' | 'other';
+  brand: string | null;
+  last4: string | null;
+  expMonth: number | null;
+  expYear: number | null;
+  isDefault: boolean;
+  status: 'active' | 'expired' | 'detached';
+  createdAt: string;
+}
+
+/** POST …/billing/payment-methods/setup — hosted setup page (`setupUrl`) or `clientSecret` for Elements. */
+export interface PaymentMethodSetupResponse {
+  setupUrl?: string;
+  clientSecret?: string;
+}
+
 export interface UsageSummary {
   featureKey: string;
   type: FeatureType;
@@ -225,6 +278,8 @@ export const BILLING_RULES = {
   UNKNOWN_FEATURE: 'unknown_feature',
   FEATURE_TYPE_MISMATCH: 'feature_type_mismatch',
   PLAN_IN_USE: 'plan_in_use',
+  /** The chosen payment provider cannot do this (e.g. saved payment methods on Chapa / ArifPay). */
+  PROVIDER_NOT_SUPPORTED: 'provider_not_supported',
 } as const;
 export type BillingRule = (typeof BILLING_RULES)[keyof typeof BILLING_RULES];
 
@@ -281,6 +336,35 @@ export type CancelSubscriptionRequest = z.infer<typeof cancelSubscriptionRequest
 /** GET /orgs/:orgId/billing/subscription/history [page] */
 export const subscriptionHistoryQuerySchema = z.strictObject({ ...pageQuery });
 export type SubscriptionHistoryQuery = z.infer<typeof subscriptionHistoryQuerySchema>;
+
+/** PUT /orgs/:orgId/billing/profile — provided fields are updated, `null` clears; `taxExempt` is not accepted. */
+const profileText = (max: number) => z.string().trim().min(1).max(max).nullable().optional();
+export const billingProfileInputSchema = z.strictObject({
+  legalName: profileText(200),
+  email: z.email().max(254).nullable().optional(),
+  addressLine1: profileText(200),
+  addressLine2: profileText(200),
+  city: profileText(100),
+  region: profileText(100),
+  postalCode: profileText(20),
+  country: z.string().regex(/^[A-Z]{2}$/, 'must be an ISO-3166 alpha-2 code (upper-case)').nullable().optional(),
+  taxId: profileText(64),
+});
+export type BillingProfileInput = z.infer<typeof billingProfileInputSchema>;
+
+/** GET /orgs/:orgId/billing/payments [page] */
+export const listPaymentsQuerySchema = z.strictObject({
+  ...pageQuery,
+  status: z
+    .enum(['pending', 'requires_action', 'processing', 'succeeded', 'failed', 'cancelled', 'expired', 'refunded', 'partially_refunded'])
+    .optional(),
+  invoiceId: z.uuid().optional(),
+});
+export type ListPaymentsQuery = z.infer<typeof listPaymentsQuerySchema>;
+
+/** POST /orgs/:orgId/billing/payment-methods/setup [Idem] */
+export const setupPaymentMethodRequestSchema = z.strictObject({ provider: z.enum(['stripe', 'chapa', 'arifpay']).default('stripe') });
+export type SetupPaymentMethodRequest = z.infer<typeof setupPaymentMethodRequestSchema>;
 
 /** GET /orgs/:orgId/billing/invoices [page] */
 export const listInvoicesQuerySchema = z.strictObject({
