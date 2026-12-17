@@ -3,6 +3,8 @@ import {
   AccountProvisioningService,
   BILLING_DB,
   BILLING_LIFECYCLE_JOBS,
+  RENEWAL_JOBS,
+  RenewalsService,
   SubscriptionLifecycleService,
   UsageFlushService,
   USAGE_FLUSH_JOB,
@@ -90,6 +92,7 @@ export class WorkerModule {
         BillingDomainModule.forRoot({
           databaseUrl: config.BILLING_DATABASE_URL,
           invoicePdfDir: config.INVOICE_PDF_DIR,
+          paymentProviders: config,
           ...(options.extraHandlers?.billing ? { extraEventHandlers: options.extraHandlers.billing } : {}),
         }),
         HealthModule.forRoot({
@@ -142,12 +145,13 @@ export class WorkerModule {
         },
         {
           provide: SCHEDULED_JOBS,
-          inject: [CORE_DB, SubscriptionLifecycleService, AccountProvisioningService, UsageFlushService],
+          inject: [CORE_DB, SubscriptionLifecycleService, AccountProvisioningService, UsageFlushService, RenewalsService],
           useFactory: (
             coreDb: CoreDbClient,
             lifecycle: SubscriptionLifecycleService,
             provisioning: AccountProvisioningService,
             usageFlush: UsageFlushService,
+            renewals: RenewalsService,
           ): ScheduledJob[] => [
             ...[
               [BILLING_LIFECYCLE_JOBS.TRIAL_EXPIRY_SCAN, () => lifecycle.trialExpiryScan()],
@@ -161,6 +165,32 @@ export class WorkerModule {
               everyMs: config.BILLING_LIFECYCLE_SCAN_INTERVAL_MS,
               run: run as () => Promise<unknown>,
             })),
+            {
+              queue: BILLING_LIFECYCLE_QUEUE,
+              name: RENEWAL_JOBS.RENEWAL_SCAN,
+              everyMs: config.BILLING_RENEWAL_SCAN_INTERVAL_MS,
+              run: () =>
+                renewals.renewalScan(new Date(), {
+                  leadHours: config.BILLING_RENEWAL_LEAD_HOURS,
+                  batchSize: config.BILLING_SCAN_BATCH_SIZE,
+                }),
+            },
+            {
+              queue: BILLING_LIFECYCLE_QUEUE,
+              name: RENEWAL_JOBS.COLLECT_SCAN,
+              everyMs: config.BILLING_COLLECT_SCAN_INTERVAL_MS,
+              run: () => renewals.collectScan(new Date(), { batchSize: config.BILLING_SCAN_BATCH_SIZE }),
+            },
+            {
+              queue: BILLING_LIFECYCLE_QUEUE,
+              name: RENEWAL_JOBS.RECONCILE_SCAN,
+              everyMs: config.BILLING_RECONCILE_SCAN_INTERVAL_MS,
+              run: () =>
+                renewals.reconcileScan(new Date(), {
+                  minAgeMinutes: config.BILLING_RECONCILE_MIN_AGE_MINUTES,
+                  batchSize: config.BILLING_SCAN_BATCH_SIZE,
+                }),
+            },
             {
               queue: BILLING_LIFECYCLE_QUEUE,
               name: USAGE_FLUSH_JOB,

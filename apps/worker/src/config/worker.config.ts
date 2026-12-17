@@ -43,6 +43,26 @@ export const workerEnv = baseServiceEnv
     BILLING_LIFECYCLE_SCAN_INTERVAL_MS: z.coerce.number().int().min(1000).max(86_400_000).default(300_000),
     /** `billing.provisioning-scan` (ARCHITECTURE §7): repair of orgs without a provisioned billing account. */
     BILLING_USAGE_FLUSH_INTERVAL_MS: z.coerce.number().int().min(1000).max(3_600_000).default(60_000),
+    /** `billing.lifecycle` queue: renewal invoices (`subscription.renewal-scan`), created this many hours before period end. */
+    BILLING_RENEWAL_SCAN_INTERVAL_MS: z.coerce.number().int().min(1000).max(86_400_000).default(300_000),
+    BILLING_RENEWAL_LEAD_HOURS: z.coerce.number().int().min(0).max(720).default(1),
+    /** `invoice.collect-scan`: off-session charge attempts of open renewal invoices (day 0, +1, +3, +5 after due). */
+    BILLING_COLLECT_SCAN_INTERVAL_MS: z.coerce.number().int().min(1000).max(86_400_000).default(300_000),
+    /** `payment.reconcile-scan`: in-flight payments older than BILLING_RECONCILE_MIN_AGE_MINUTES are verified at the provider. */
+    BILLING_RECONCILE_SCAN_INTERVAL_MS: z.coerce.number().int().min(1000).max(86_400_000).default(900_000),
+    BILLING_RECONCILE_MIN_AGE_MINUTES: z.coerce.number().int().min(1).max(1440).default(10),
+    /** Max subscriptions / invoices / payments handled per scan run. */
+    BILLING_SCAN_BATCH_SIZE: positiveInt(100, 1000),
+    /** Payment providers (same variables as billing-service; the worker verifies and charges through them). */
+    STRIPE_SECRET_KEY: z.string().optional(),
+    STRIPE_WEBHOOK_SECRET: z.string().optional(),
+    CHAPA_SECRET_KEY: z.string().optional(),
+    CHAPA_WEBHOOK_SECRET: z.string().optional(),
+    ARIFPAY_API_KEY: z.string().optional(),
+    ARIFPAY_WEBHOOK_SECRET: z.string().optional(),
+    ARIFPAY_BENEFICIARY_ACCOUNT: z.string().optional().transform((v) => v || undefined),
+    ARIFPAY_BENEFICIARY_BANK: z.string().optional().transform((v) => v || undefined),
+    FAKE_PROVIDER_WEBHOOK_SECRET: z.string().min(8).default('dev-fake-webhook-secret'),
     BILLING_PROVISIONING_SCAN_INTERVAL_MS: z.coerce.number().int().min(1000).max(86_400_000).default(3_600_000),
   });
 
