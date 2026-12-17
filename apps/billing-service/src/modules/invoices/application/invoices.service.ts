@@ -243,7 +243,13 @@ export class InvoicesService {
   }
 
   /** DRAFT → OPEN. Locks the invoice row, takes the next number, snapshots tax + billing details. */
-  finalize(organizationId: string, invoiceId: string, actor: BillingActor, now = new Date()): Promise<InvoiceView> {
+  finalize(
+    organizationId: string,
+    invoiceId: string,
+    actor: BillingActor,
+    now = new Date(),
+    opts: { dueAt?: Date } = {},
+  ): Promise<InvoiceView> {
     return this.tx.run(async (tx) => {
       const invoice = await this.lockedInvoice(tx, organizationId, invoiceId);
       if (!canFinalize(invoice.status)) {
@@ -260,7 +266,7 @@ export class InvoicesService {
       );
       const year = now.getUTCFullYear();
       const number = formatInvoiceNumber(year, await this.repo.nextSequenceValue(tx, invoiceSequenceId(year)));
-      const dueAt = addDays(now, settings.paymentTermsDays);
+      const dueAt = opts.dueAt ?? addDays(now, settings.paymentTermsDays);
       await this.repo.update(tx, organizationId, invoiceId, {
         status: 'OPEN',
         number,
