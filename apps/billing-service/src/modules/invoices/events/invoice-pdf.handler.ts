@@ -18,6 +18,59 @@ const payloadSchema = z.object({ invoiceId: z.uuid() });
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
 
+type RenderableInvoice = {
+  number: string | null;
+  currency: string;
+  billingDetails: unknown;
+  issuedAt: Date | null;
+  dueAt: Date | null;
+  taxRateBps: number;
+  subtotalMinor: bigint;
+  discountMinor: bigint;
+  taxMinor: bigint;
+  totalMinor: bigint;
+  amountPaidMinor: bigint;
+  amountDueMinor: bigint;
+  items: { description: string; quantity: number; unitAmountMinor: bigint; amountMinor: bigint }[];
+};
+
+/** Renders a finalised invoice (with items) to PDF bytes; shared by the worker job and the on-demand API path. */
+export function renderInvoiceRecordPdf(invoice: RenderableInvoice, organizationId: string, seller: InvoicePdfParty = { name: 'NexusCore' }): Buffer {
+  const d = (invoice.billingDetails ?? {}) as Record<string, unknown>;
+  const buyer: InvoicePdfParty = {
+    name: str(d.legalName) ?? organizationId,
+    lines: [
+      str(d.addressLine1),
+      str(d.addressLine2),
+      [str(d.postalCode), str(d.city), str(d.region)].filter(Boolean).join(' '),
+      str(d.country),
+      str(d.email),
+      str(d.taxId) ? `Tax ID: ${str(d.taxId)}` : null,
+    ].filter((l): l is string => !!l),
+  };
+  return renderInvoicePdf({
+    number: invoice.number ?? '',
+    currency: invoice.currency,
+    seller,
+    buyer,
+    issuedAt: invoice.issuedAt,
+    dueAt: invoice.dueAt,
+    items: invoice.items.map((i) => ({
+      description: i.description,
+      quantity: i.quantity,
+      unitAmountMinor: Number(i.unitAmountMinor),
+      amountMinor: Number(i.amountMinor),
+    })),
+    subtotalMinor: Number(invoice.subtotalMinor),
+    discountMinor: Number(invoice.discountMinor),
+    taxRateBps: invoice.taxRateBps,
+    taxMinor: Number(invoice.taxMinor),
+    totalMinor: Number(invoice.totalMinor),
+    amountPaidMinor: Number(invoice.amountPaidMinor),
+    amountDueMinor: Number(invoice.amountDueMinor),
+  });
+}
+
 export function createInvoicePdfHandler(
   store: InvoicePdfStore,
   seller: InvoicePdfParty = { name: 'NexusCore' },
@@ -34,39 +87,7 @@ export function createInvoicePdfHandler(
         include: { items: { orderBy: { createdAt: 'asc' } } },
       });
       if (!invoice?.number) return; // gone or not finalised: nothing to render
-      const d = (invoice.billingDetails ?? {}) as Record<string, unknown>;
-      const buyer: InvoicePdfParty = {
-        name: str(d.legalName) ?? organizationId,
-        lines: [
-          str(d.addressLine1),
-          str(d.addressLine2),
-          [str(d.postalCode), str(d.city), str(d.region)].filter(Boolean).join(' '),
-          str(d.country),
-          str(d.email),
-          str(d.taxId) ? `Tax ID: ${str(d.taxId)}` : null,
-        ].filter((l): l is string => !!l),
-      };
-      const bytes = renderInvoicePdf({
-        number: invoice.number,
-        currency: invoice.currency,
-        seller,
-        buyer,
-        issuedAt: invoice.issuedAt,
-        dueAt: invoice.dueAt,
-        items: invoice.items.map((i) => ({
-          description: i.description,
-          quantity: i.quantity,
-          unitAmountMinor: Number(i.unitAmountMinor),
-          amountMinor: Number(i.amountMinor),
-        })),
-        subtotalMinor: Number(invoice.subtotalMinor),
-        discountMinor: Number(invoice.discountMinor),
-        taxRateBps: invoice.taxRateBps,
-        taxMinor: Number(invoice.taxMinor),
-        totalMinor: Number(invoice.totalMinor),
-        amountPaidMinor: Number(invoice.amountPaidMinor),
-        amountDueMinor: Number(invoice.amountDueMinor),
-      });
+      const bytes = renderInvoiceRecordPdf(invoice, organizationId, seller);
       await store.put(invoicePdfKey(organizationId, invoiceId), bytes);
     },
   };
