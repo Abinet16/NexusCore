@@ -1,7 +1,7 @@
 'use client';
 
 import { CORE_PERMISSIONS, type SubscriptionStatus } from '@nexuscore/contracts';
-import { Alert, App, Button, Card, Descriptions, Popconfirm, Skeleton, Tag } from 'antd';
+import { Alert, App, Button, Card, Descriptions, Popconfirm, Skeleton, Tabs, Tag } from 'antd';
 
 import { errorMessage } from '@/lib/error-messages';
 
@@ -9,7 +9,12 @@ import { formatDate } from '../authorization/format';
 import { PermissionGate } from '../authorization/permission-gate';
 import { useWorkspace } from '../workspace/workspace-context';
 import { useChangePlan, useOrgPlans, useSubscription } from './api';
+import { BillingProfileForm } from './billing-profile';
+import { InvoicesSection } from './invoices';
+import { PaymentMethodsSection } from './payment-methods';
+import { PaymentsHistory } from './payments-history';
 import { PlanCard } from './plan-card';
+import { redirectTo, rememberPendingInvoice, returnUrl } from './redirect';
 import { UsageSection } from './usage-summary';
 
 const STATUS_COLOR: Record<SubscriptionStatus, string> = {
@@ -32,10 +37,8 @@ export function BillingPage() {
 
   const sub = subscription.data;
 
-  return (
-    <section className="flex flex-col gap-6">
-      <h1 className="text-2xl font-semibold">Billing</h1>
-
+  const overview = (
+    <div className="flex flex-col gap-6">
       <Card title="Subscription">
         {subscription.isPending ? <Skeleton active paragraph={{ rows: 3 }} /> : null}
         {subscription.isError ? <Alert type="error" showIcon title={errorMessage(subscription.error)} /> : null}
@@ -101,15 +104,26 @@ export function BillingPage() {
                           title={`Change to ${plan.name}?`}
                           okText="Change plan"
                           onConfirm={() =>
-                            changePlan.mutateAsync({ planPriceId: price.id }).then(
-                              (res) =>
-                                void message.success(
-                                  res.effective === 'immediate'
-                                    ? `Switched to ${plan.name}.`
-                                    : `${plan.name} starts at the end of the current period.`,
-                                ),
-                              (error: unknown) => void message.error(errorMessage(error)),
-                            )
+                            changePlan
+                              .mutateAsync({
+                                planPriceId: price.id,
+                                successUrl: returnUrl(organization.slug, 'success'),
+                                cancelUrl: returnUrl(organization.slug, 'cancel'),
+                              })
+                              .then(
+                                (res) => {
+                                  if (res.checkout?.checkoutUrl) {
+                                    if (res.invoice) rememberPendingInvoice(res.invoice.id);
+                                    return redirectTo(res.checkout.checkoutUrl);
+                                  }
+                                  void message.success(
+                                    res.effective === 'immediate'
+                                      ? `Switched to ${plan.name}.`
+                                      : `${plan.name} starts at the end of the current period.`,
+                                  );
+                                },
+                                (error: unknown) => void message.error(errorMessage(error)),
+                              )
                           }
                         >
                           <Button size="small" loading={changePlan.isPending}>
@@ -124,6 +138,25 @@ export function BillingPage() {
           </div>
         ) : null}
       </div>
+    </div>
+  );
+
+  return (
+    <section className="flex flex-col gap-4">
+      <h1 className="text-2xl font-semibold">Billing</h1>
+      <Tabs
+        items={[
+          { key: 'overview', label: 'Overview', children: overview },
+          { key: 'invoices', label: 'Invoices', children: <InvoicesSection /> },
+          {
+            key: 'payment-methods',
+            label: 'Payment methods',
+            children: <PaymentMethodsSection />,
+          },
+          { key: 'payments', label: 'Payments', children: <PaymentsHistory /> },
+          { key: 'profile', label: 'Billing profile', children: <BillingProfileForm /> },
+        ]}
+      />
     </section>
   );
 }
