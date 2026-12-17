@@ -25,6 +25,19 @@ export class PaymentsRepository {
     return this.scoped(organizationId, tx).payment.findFirst({ where: { id } });
   }
 
+  async list(
+    organizationId: string,
+    q: { page: number; pageSize: number; status?: PaymentRow['status']; invoiceId?: string },
+  ): Promise<{ rows: PaymentRow[]; total: number }> {
+    const where: Prisma.PaymentWhereInput = { ...(q.status ? { status: q.status } : {}), ...(q.invoiceId ? { invoiceId: q.invoiceId } : {}) };
+    const client = this.scoped(organizationId);
+    const [rows, total] = await Promise.all([
+      client.payment.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (q.page - 1) * q.pageSize, take: q.pageSize }),
+      client.payment.count({ where }),
+    ]);
+    return { rows, total };
+  }
+
   async update(tx: BillingDbTransaction, organizationId: string, id: string, data: Prisma.PaymentUncheckedUpdateInput): Promise<void> {
     await this.scoped(organizationId, tx).payment.updateMany({ where: { id }, data });
   }
