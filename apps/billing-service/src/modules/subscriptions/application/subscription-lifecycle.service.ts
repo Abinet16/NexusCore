@@ -5,8 +5,8 @@
  *   trial-expiry-scan      TRIALING past trial_ends_at → cancelled (cancel_at_period_end) | active (free
  *                          plan) | expired (no payment method — saved methods / charges are Phase 6)
  *   period-end-scan        ACTIVE past current_period_end → cancelled (cancel_at_period_end) | scheduled
- *                          downgrade applied (plan_changed) | free plan renewed (period rolled);
- *                          paid renewals (invoice + charge) are Phase 6 and left untouched
+ *                          downgrade to a free plan applied (plan_changed) | free plan renewed (period rolled);
+ *                          paid renewals (invoice, charge, period roll) belong to RenewalsService
  *   grace-scan             ACTIVE with an OPEN invoice past due → past_due (invoice_overdue);
  *                          PAST_DUE longer than billing.grace_period_days (7) → suspended
  *   suspension-scan        SUSPENDED longer than billing.suspension_days (30) → expired; OPEN invoices of
@@ -141,7 +141,14 @@ export class SubscriptionLifecycleService {
         });
         return true;
       }
-      if (sub.scheduledPlanPrice && sub.scheduledChangeAt && sub.scheduledChangeAt <= now) {
+      // A scheduled change to a PAID price is applied by the renewal invoice (RenewalsService); only a free
+      // target needs no payment and switches here.
+      if (
+        sub.scheduledPlanPrice &&
+        sub.scheduledPlanPrice.amountMinor === 0n &&
+        sub.scheduledChangeAt &&
+        sub.scheduledChangeAt <= now
+      ) {
         const next = sub.scheduledPlanPrice;
         const start = sub.currentPeriodEnd;
         await this.transitions.apply(tx, sub, {
@@ -171,7 +178,7 @@ export class SubscriptionLifecycleService {
         });
         return true;
       }
-      return false; // paid renewal: invoice + collection (Phase 6)
+      return false; // paid renewal: invoice + collection + period roll (RenewalsService); unpaid → grace-scan
     });
   }
 
