@@ -3,6 +3,9 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 
 import type {
   ChargeInput,
+  EnsureCustomerInput,
+  SetupInput,
+  SetupResult,
   CheckoutInput,
   CheckoutResult,
   PaymentProvider,
@@ -34,6 +37,13 @@ export class FakePaymentProvider implements PaymentProvider {
     private readonly webhookSecret = 'dev-fake-webhook-secret',
   ) {
     this.capabilities = { savedPaymentMethods: false, refunds: true, partialRefunds: true, currencies };
+    // Like the real adapters, only the stripe key supports saved-method setup (chapa / arifpay → not supported).
+    if (key !== 'stripe') {
+      const self = this as Partial<PaymentProvider>;
+      self.createPaymentMethodSetup = undefined;
+      self.ensureCustomer = undefined;
+      self.detachPaymentMethod = undefined;
+    }
   }
 
   createCheckoutSession(input: CheckoutInput): Promise<CheckoutResult> {
@@ -70,6 +80,24 @@ export class FakePaymentProvider implements PaymentProvider {
       raw: { fake: true },
       ...this.results.get(input.providerReference),
     });
+  }
+
+  /** Saved-method setup (always available on the fake so the API can be exercised without a real provider). */
+  readonly setups: SetupInput[] = [];
+  readonly detached: string[] = [];
+
+  ensureCustomer(input: EnsureCustomerInput): Promise<{ providerCustomerId: string }> {
+    return Promise.resolve({ providerCustomerId: input.existingProviderCustomerId ?? `fake_cus_${randomUUID()}` });
+  }
+
+  createPaymentMethodSetup(input: SetupInput): Promise<SetupResult> {
+    this.setups.push(input);
+    return Promise.resolve({ setupUrl: `https://fake-pay.test/setup/${input.providerCustomerId}` });
+  }
+
+  detachPaymentMethod(input: { providerPaymentMethodId: string }): Promise<void> {
+    this.detached.push(input.providerPaymentMethodId);
+    return Promise.resolve();
   }
 
   /** Off-session charges (renewals): enable with `enableSavedPaymentMethods()`; script the outcome with `nextChargeStatus`. */

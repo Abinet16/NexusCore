@@ -1,13 +1,17 @@
 /**
  * Stripe adapter (BILLING §4): hosted Checkout Session (mode=payment), server-side verify, Stripe-Signature webhooks.
  * payment_intent.* webhooks map to our payment through metadata (paymentId + organizationId). Refunds: POST /v1/refunds.
- * TODO(P6): saved payment methods / off-session charges.
+ * Saved methods: customer + Checkout mode=setup + detach; completion arrives as `payment_method.attached` (card
+ * brand / last4 / expiry only). TODO(P6): off-session charges.
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 import type {
   CheckoutInput,
   CheckoutResult,
+  EnsureCustomerInput,
+  SetupInput,
+  SetupResult,
   NormalizedWebhookEvent,
   NormalizedWebhookEventType,
   PaymentProvider,
@@ -41,6 +45,8 @@ const EVENT_TYPES: Record<string, NormalizedWebhookEventType> = {
   'checkout.session.completed': 'payment.succeeded',
   'payment_intent.succeeded': 'payment.succeeded',
   'payment_intent.payment_failed': 'payment.failed',
+  'payment_method.attached': 'payment_method.attached',
+  'payment_method.detached': 'payment_method.detached',
 };
 
 export class StripePaymentProvider implements PaymentProvider {
@@ -85,6 +91,39 @@ export class StripePaymentProvider implements PaymentProvider {
       checkoutUrl: session.url,
       expiresAt: session.expires_at ? new Date(session.expires_at * 1000) : input.expiresAt,
     };
+  }
+
+  async ensureCustomer(input: EnsureCustomerInput): Promise<{ providerCustomerId: string }> {
+    if (input.existingProviderCustomerId) return { providerCustomerId: input.existingProviderCustomerId };
+    const c = await this.client.post<{ id?: string }>(
+      '/v1/customers',
+      { email: input.email, ...(input.name ? { name: input.name } : {}), metadata: { organizationId: input.organizationId } },
+      `customer:${input.organizationId}`,
+    );
+    if (!c.id) throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment provider returned an invalid customer.');
+    return { providerCustomerId: c.id };
+  }
+
+  /** Hosted Checkout in setup mode: the card is saved on the customer, no charge is made. */
+  async createPaymentMethodSetup(input: SetupInput): Promise<SetupResult> {
+    const session = await this.client.post<StripeSession>(
+      '/v1/checkout/sessions',
+      {
+        mode: 'setup',
+        customer: input.providerCustomerId,
+        currency: 'usd',
+        success_url: input.successUrl,
+        cancel_url: input.cancelUrl,
+        metadata: { organizationId: input.organizationId },
+      },
+      input.idempotencyKey,
+    );
+    if (!session.url) throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment provider returned an invalid setup session.');
+    return { setupUrl: session.url };
+  }
+
+  async detachPaymentMethod(input: { providerPaymentMethodId: string }): Promise<void> {
+    await this.client.post(`/v1/payment_methods/${encodeURIComponent(input.providerPaymentMethodId)}/detach`, {});
   }
 
   async verifyPayment(input: VerifyPaymentInput): Promise<PaymentResult> {
@@ -163,7 +202,16 @@ export class StripePaymentProvider implements PaymentProvider {
       id?: unknown;
       type?: unknown;
       created?: unknown;
-      data?: { object?: { id?: string; object?: string; metadata?: Record<string, unknown> } };
+      data?: {
+        object?: {
+          id?: string;
+          object?: string;
+          metadata?: Record<string, unknown>;
+          customer?: string | null;
+          type?: string;
+          card?: { brand?: string; last4?: string; exp_month?: number; exp_year?: number };
+        };
+      };
     };
     if (typeof body.id !== 'string' || typeof body.type !== 'string') throw new InvalidWebhookSignatureError('Malformed webhook body.');
     const type = EVENT_TYPES[body.type] ?? 'unknown';
@@ -171,6 +219,7 @@ export class StripePaymentProvider implements PaymentProvider {
     // Checkout sessions carry our stored reference; payment_intent.* is mapped to our payment through its metadata.
     const providerReference = body.type === 'checkout.session.completed' && typeof obj?.id === 'string' ? obj.id : undefined;
     const isIntent = body.type === 'payment_intent.succeeded' || body.type === 'payment_intent.payment_failed';
+    const isMethod = type === 'payment_method.attached' || type === 'payment_method.detached';
     const meta = isIntent ? obj?.metadata : undefined;
     const paymentId = typeof meta?.paymentId === 'string' ? meta.paymentId : undefined;
     const organizationId = typeof meta?.organizationId === 'string' ? meta.organizationId : undefined;
@@ -180,7 +229,22 @@ export class StripePaymentProvider implements PaymentProvider {
       ...(providerReference ? { providerReference } : {}),
       ...(paymentId && organizationId ? { paymentId, organizationId } : {}),
       occurredAt: typeof body.created === 'number' ? new Date(body.created * 1000) : new Date(this.now()),
-      payload: { id: body.id, type: body.type, objectId: obj?.id ?? null },
+      payload: isMethod
+        ? {
+            id: body.id,
+            type: body.type,
+            objectId: obj?.id ?? null,
+            providerCustomerId: typeof obj?.customer === 'string' ? obj.customer : null,
+            paymentMethod: {
+              id: obj?.id,
+              type: obj?.type,
+              brand: obj?.card?.brand ?? null,
+              last4: obj?.card?.last4 ?? null,
+              expMonth: obj?.card?.exp_month ?? null,
+              expYear: obj?.card?.exp_year ?? null,
+            },
+          }
+        : { id: body.id, type: body.type, objectId: obj?.id ?? null },
     };
   }
 }
