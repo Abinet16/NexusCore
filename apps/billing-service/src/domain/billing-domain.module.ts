@@ -20,7 +20,10 @@ import { AccountProvisioningService } from '../modules/accounts/application/acco
 import { createOrgProvisioningHandler } from '../modules/accounts/events/org-provisioning.handler.js';
 import { createInvoicePdfHandler } from '../modules/invoices/events/invoice-pdf.handler.js';
 import { LocalInvoicePdfStore } from '../modules/invoices/infrastructure/invoice-pdf-store.js';
-import { BILLING_DOMAIN_PROVIDERS } from './billing-domain.providers.js';
+import { PaymentProviderRegistry } from '../modules/payments/domain/provider-registry.js';
+import { PAYMENT_PROVIDER_REGISTRY } from '../modules/payments/payments.tokens.js';
+import { buildProviders } from '../modules/payments/payments.providers.js';
+import { BILLING_DOMAIN_PROVIDERS, BILLING_WORKER_PAYMENT_PROVIDERS } from './billing-domain.providers.js';
 import type { BillingEventHandler } from './billing-event-handler.js';
 import { BILLING_DB, type BillingDbClient } from './tokens.js';
 
@@ -73,6 +76,8 @@ export interface BillingDomainOptions {
   /** Local directory for rendered invoice PDFs; when unset the `invoice.render-pdf` handler is not registered. */
   invoicePdfDir?: string;
   extraEventHandlers?: readonly BillingEventHandler[];
+  /** Provider credentials (same keys as billing-service); without them the worker has no payment providers. */
+  paymentProviders?: Parameters<typeof buildProviders>[0];
 }
 
 @Module({})
@@ -87,6 +92,12 @@ export class BillingDomainModule {
           useFactory: () => new PrismaClient({ datasourceUrl: options.databaseUrl, log: ['warn', 'error'] }),
         },
         ...BILLING_DOMAIN_PROVIDERS,
+        ...BILLING_WORKER_PAYMENT_PROVIDERS,
+        {
+          provide: PAYMENT_PROVIDER_REGISTRY,
+          useFactory: () =>
+            new PaymentProviderRegistry(options.paymentProviders ? buildProviders(options.paymentProviders) : []),
+        },
         {
           provide: BILLING_EVENT_HANDLERS,
           inject: [AccountProvisioningService],
@@ -99,7 +110,14 @@ export class BillingDomainModule {
         BillingDbLifecycle,
         BillingDomainDbHealthIndicator,
       ],
-      exports: [BILLING_DB, BILLING_EVENT_HANDLERS, BillingDomainDbHealthIndicator, ...BILLING_DOMAIN_PROVIDERS],
+      exports: [
+        BILLING_DB,
+        BILLING_EVENT_HANDLERS,
+        BillingDomainDbHealthIndicator,
+        PAYMENT_PROVIDER_REGISTRY,
+        ...BILLING_DOMAIN_PROVIDERS,
+        ...BILLING_WORKER_PAYMENT_PROVIDERS,
+      ],
     };
   }
 }

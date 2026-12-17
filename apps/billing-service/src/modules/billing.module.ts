@@ -4,7 +4,7 @@
  */
 import { Module } from '@nestjs/common';
 
-import { BILLING_DOMAIN_PROVIDERS } from '../domain/billing-domain.providers.js';
+import { BILLING_DOMAIN_PROVIDERS, BILLING_RENEWAL_PROVIDERS } from '../domain/billing-domain.providers.js';
 import { BillingInternalController } from '../internal/billing-internal.controller.js';
 import { InternalModule } from '../internal/internal.module.js';
 import { CoreDirectoryAdapter } from './accounts/infrastructure/core-directory.adapter.js';
@@ -45,6 +45,7 @@ import { BillingController } from './subscriptions/controllers/billing.controlle
     InvoicesService,
     SubscriptionsService,
     ...PAYMENTS_PROVIDERS,
+    ...BILLING_RENEWAL_PROVIDERS,
   ],
 })
 export class BillingModule {}
