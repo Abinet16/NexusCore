@@ -13,6 +13,9 @@ import { PaymentsService } from './application/payments.service.js';
 import { WebhooksService } from './application/webhooks.service.js';
 import { AdminWebhookEventsController, WebhooksController } from './controllers/webhooks.controller.js';
 import { WebhooksRepository } from './infrastructure/webhooks.repository.js';
+import { BillingPaymentsController } from './controllers/billing-payments.controller.js';
+import { PaymentMethodsService } from './application/payment-methods.service.js';
+import { PaymentsQueryService } from './application/payments-query.service.js';
 import { PaymentsController } from './controllers/payments.controller.js';
 import { IdempotencyInterceptor } from './controllers/idempotency.interceptor.js';
 import { PaymentProviderRegistry } from './domain/provider-registry.js';
@@ -52,11 +55,13 @@ export const buildProviders = (config: Pick<BillingServiceConfig, 'NODE_ENV'> &
   ];
 };
 
-export const PAYMENTS_CONTROLLERS = [PaymentsController, WebhooksController, AdminWebhookEventsController];
+export const PAYMENTS_CONTROLLERS = [PaymentsController, BillingPaymentsController, WebhooksController, AdminWebhookEventsController];
 export const PAYMENTS_PROVIDERS: Provider[] = [
   PaymentsRepository,
   PaidInvoiceIntentService,
   PaymentsService,
+  PaymentsQueryService,
+  PaymentMethodsService,
   WebhooksRepository,
   WebhooksService,
   IdempotencyInterceptor,

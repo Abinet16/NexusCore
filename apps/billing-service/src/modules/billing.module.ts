@@ -9,6 +9,7 @@ import { BillingInternalController } from '../internal/billing-internal.controll
 import { InternalModule } from '../internal/internal.module.js';
 import { CoreDirectoryAdapter } from './accounts/infrastructure/core-directory.adapter.js';
 import { AdminBillingController } from './admin/controllers/admin-billing.controller.js';
+import { BillingProfileController } from './accounts/controllers/billing-profile.controller.js';
 import { CheckoutService } from './checkout/application/checkout.service.js';
 import { CheckoutController } from './checkout/controllers/checkout.controller.js';
 import { CatalogAdminService } from './catalog/application/catalog-admin.service.js';
@@ -19,6 +20,8 @@ import { CatalogRepository } from './catalog/infrastructure/catalog.repository.j
 import { FeatureCatalogSyncRepository } from './catalog/infrastructure/feature-catalog-sync.repository.js';
 import { FeatureCatalogSyncService } from './catalog/application/feature-catalog-sync.service.js';
 import { EntitlementOverridesService } from './entitlements/application/entitlement-overrides.service.js';
+import { BillingProfileService } from './accounts/application/billing-profile.service.js';
+import { InvoicePdfService } from './invoices/application/invoice-pdf.service.js';
 import { InvoicesService } from './invoices/application/invoices.service.js';
 import { InvoicesController } from './invoices/controllers/invoices.controller.js';
 import { InvoicesRepository } from './invoices/infrastructure/invoices.repository.js';
@@ -29,7 +32,7 @@ import { BillingController } from './subscriptions/controllers/billing.controlle
 
 @Module({
   imports: [InternalModule],
-  controllers: [BillingController, CheckoutController, PublicPlansController, AdminBillingController, BillingInternalController, UsageController, InvoicesController, ...PAYMENTS_CONTROLLERS],
+  controllers: [BillingProfileController, BillingController, CheckoutController, PublicPlansController, AdminBillingController, BillingInternalController, UsageController, InvoicesController, ...PAYMENTS_CONTROLLERS],
   providers: [
     ...BILLING_DOMAIN_PROVIDERS,
     CheckoutService,
@@ -43,6 +46,8 @@ import { BillingController } from './subscriptions/controllers/billing.controlle
     FeatureCatalogSyncService,
     InvoicesRepository,
     InvoicesService,
+    InvoicePdfService,
+    BillingProfileService,
     SubscriptionsService,
     ...PAYMENTS_PROVIDERS,
     ...BILLING_RENEWAL_PROVIDERS,
