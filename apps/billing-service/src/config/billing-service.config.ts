@@ -21,6 +21,8 @@ export const billingServiceEnv = baseServiceEnv.extend({
   ARIFPAY_WEBHOOK_SECRET: optionalSecret,
   ARIFPAY_BENEFICIARY_ACCOUNT: z.string().optional().transform((v) => v || undefined),
   ARIFPAY_BENEFICIARY_BANK: z.string().optional().transform((v) => v || undefined),
+  // Local directory of rendered invoice PDFs (same value as the worker's INVOICE_PDF_DIR; MinIO/S3 is a stub).
+  INVOICE_PDF_DIR: z.string().min(1).default('./var/invoices'),
   // HMAC secret of the FakePaymentProvider webhooks (dev/test only; the fake is never registered in production).
   FAKE_PROVIDER_WEBHOOK_SECRET: z.string().min(8).default('dev-fake-webhook-secret'),
 });
