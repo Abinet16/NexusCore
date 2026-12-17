@@ -2,6 +2,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 
 import type {
+  ChargeInput,
   CheckoutInput,
   CheckoutResult,
   PaymentProvider,
@@ -23,6 +24,8 @@ export class FakePaymentProvider implements PaymentProvider {
   failNextCheckout = false;
   /** Makes the next `verifyPayment` reject (simulates a provider outage while processing a webhook). */
   failNextVerify = false;
+  /** Provider references whose `verifyPayment` keeps rejecting until removed (targeted outage). */
+  readonly failVerifyFor = new Set<string>();
   private readonly results = new Map<string, Partial<PaymentResult>>();
 
   constructor(
@@ -57,6 +60,7 @@ export class FakePaymentProvider implements PaymentProvider {
       this.failNextVerify = false;
       return Promise.reject(new Error('fake provider verify outage'));
     }
+    if (this.failVerifyFor.has(input.providerReference)) return Promise.reject(new Error('fake provider verify outage'));
     const session = this.sessions.get(input.providerReference);
     return Promise.resolve({
       providerReference: input.providerReference,
@@ -65,6 +69,34 @@ export class FakePaymentProvider implements PaymentProvider {
       paidAt: new Date(),
       raw: { fake: true },
       ...this.results.get(input.providerReference),
+    });
+  }
+
+  /** Off-session charges (renewals): enable with `enableSavedPaymentMethods()`; script the outcome with `nextChargeStatus`. */
+  readonly charges: ChargeInput[] = [];
+  nextChargeStatus: PaymentResult['status'] = 'succeeded';
+  failNextCharge = false;
+
+  enableSavedPaymentMethods(enabled = true): void {
+    (this.capabilities as { savedPaymentMethods: boolean }).savedPaymentMethods = enabled;
+  }
+
+  chargeSavedPaymentMethod(input: ChargeInput): Promise<PaymentResult> {
+    this.charges.push(input);
+    if (this.failNextCharge) {
+      this.failNextCharge = false;
+      return Promise.reject(new Error('fake provider charge outage'));
+    }
+    const providerReference = `fake_pi_${randomUUID()}`;
+    const failed = this.nextChargeStatus === 'failed';
+    this.sessions.set(providerReference, { amount: input.amount } as CheckoutInput);
+    return Promise.resolve({
+      providerReference,
+      status: this.nextChargeStatus,
+      amount: input.amount,
+      ...(this.nextChargeStatus === 'succeeded' ? { paidAt: new Date() } : {}),
+      ...(failed ? { failureCode: 'card_declined', failureMessage: 'Declined.' } : {}),
+      raw: { fake: true, offSession: true },
     });
   }
 
