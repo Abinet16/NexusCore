@@ -5,6 +5,8 @@
  *
  *   intent new_subscription  free / trial / no subscription → active on the paid plan (new period from now)
  *   intent upgrade           plan switches now (period kept, or restarted for an interval change)
+ *   intent renewal           period rolled to the invoice period (+ scheduled downgrade applied); past_due /
+ *                            suspended → active
  *   no intent + subscription past_due / suspended → active (`payment_succeeded`): renewal paid
  *
  * A stale intent (subscription changed since checkout started) is audited and skipped; the payment stays.
@@ -98,6 +100,40 @@ export class PaidInvoiceIntentService {
             scheduledChangeAt: null,
           },
           planChange: { fromPlanKey: live.plan.key, toPlanKey: price.plan.key, effective: 'immediate' },
+          metadata: { invoiceId: invoice.id },
+        });
+        return;
+      }
+      if (intent.kind === 'renewal') {
+        const periodStart = new Date(intent.periodStart);
+        const status = live ? toStatus(live.status) : null;
+        if (
+          !live ||
+          live.id !== intent.subscriptionId ||
+          !(status === 'active' || status === 'past_due' || status === 'suspended') ||
+          live.currentPeriodEnd.getTime() !== periodStart.getTime()
+        ) {
+          return stale('subscription_changed');
+        }
+        const switching = live.planPriceId !== price.id;
+        await this.transitions.apply(tx, live, {
+          to: 'active',
+          reason: status === 'active' ? (switching ? 'plan_changed' : 'renewed') : 'payment_succeeded',
+          actor,
+          now,
+          patch: {
+            currentPeriodStart: periodStart,
+            currentPeriodEnd: new Date(intent.periodEnd),
+            ...(switching
+              ? { planId: price.plan.id, planPriceId: price.id, currency: price.currency }
+              : {}),
+            ...(live.scheduledPlanPriceId && (switching || live.scheduledPlanPriceId === price.id)
+              ? { scheduledPlanPriceId: null, scheduledChangeAt: null }
+              : {}),
+          },
+          ...(switching
+            ? { planChange: { fromPlanKey: live.plan.key, toPlanKey: price.plan.key, effective: 'period_end' as const } }
+            : {}),
           metadata: { invoiceId: invoice.id },
         });
         return;

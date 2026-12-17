@@ -9,6 +9,14 @@ export type CheckoutIntent =
       subscriptionId: string;
       /** Interval change: the new period starts when the payment succeeds. */
       restartPeriod: boolean;
+    }
+  | {
+      /** Renewal of `subscriptionId` for [periodStart, periodEnd) on `planPriceId` (current or scheduled-downgrade price). */
+      kind: 'renewal';
+      planPriceId: string;
+      subscriptionId: string;
+      periodStart: string;
+      periodEnd: string;
     };
 
 const isStr = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
@@ -24,6 +32,21 @@ export function parseIntent(metadata: unknown): CheckoutIntent | null {
       fromPlanPriceId: raw.fromPlanPriceId,
       subscriptionId: raw.subscriptionId,
       restartPeriod: raw.restartPeriod === true,
+    };
+  }
+  if (
+    raw.kind === 'renewal' &&
+    isStr(raw.planPriceId) &&
+    isStr(raw.subscriptionId) &&
+    isStr(raw.periodStart) &&
+    isStr(raw.periodEnd)
+  ) {
+    return {
+      kind: 'renewal',
+      planPriceId: raw.planPriceId,
+      subscriptionId: raw.subscriptionId,
+      periodStart: raw.periodStart,
+      periodEnd: raw.periodEnd,
     };
   }
   return null;
