@@ -32,6 +32,12 @@ export const queryKeys = {
     usage: (orgId: string) => ['tenant', orgId, 'billing', 'usage'] as const,
     usageRecords: (orgId: string, cursor: string | null) =>
       ['tenant', orgId, 'billing', 'usage-records', cursor] as const,
+    invoices: (orgId: string, page: number) => ['tenant', orgId, 'billing', 'invoices', 'list', page] as const,
+    invoice: (orgId: string, invoiceId: string) =>
+      ['tenant', orgId, 'billing', 'invoices', 'detail', invoiceId] as const,
+    payments: (orgId: string, page: number) => ['tenant', orgId, 'billing', 'payments', page] as const,
+    paymentMethods: (orgId: string) => ['tenant', orgId, 'billing', 'payment-methods'] as const,
+    billingProfile: (orgId: string) => ['tenant', orgId, 'billing', 'profile'] as const,
     permissionCatalog: (orgId: string) => ['tenant', orgId, 'permissions'] as const,
   },
   billing: {
