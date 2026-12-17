@@ -25,7 +25,8 @@ import { BillingTransactionHost } from '../../../domain/tokens.js';
 import { PaidInvoiceIntentService } from '../../checkout/application/paid-invoice-intent.service.js';
 import { EntitlementsVersionPublisher } from '../../entitlements/infrastructure/entitlements-version.adapter.js';
 import { actorUserIdOf, type BillingActor, eventActorOf, requestAudit, SYSTEM_ACTOR } from '../../shared/billing-actor.js';
-import { canTransitionPayment, type PaymentState, toPaymentState } from '../domain/payment-state.js';
+import { attemptKey, attemptKeyPrefix, isAttemptDue, MAX_COLLECTION_ATTEMPTS } from '../../renewals/domain/renewal-schedule.js';
+import { canTransitionPayment, isOpenPayment, type PaymentState, toPaymentState } from '../domain/payment-state.js';
 import { PaymentProviderRegistry } from '../domain/provider-registry.js';
 import { type PaymentRow, PaymentsRepository, type RefundRow } from '../infrastructure/payments.repository.js';
 import { PAYMENT_PROVIDER_REGISTRY } from '../payments.tokens.js';
@@ -54,6 +55,14 @@ const toRefundView = (r: RefundRow): RefundView => ({
   reason: r.reason,
   createdAt: r.createdAt.toISOString(),
 });
+
+/** Result of one worker collection attempt on an invoice (BILLING §7 `invoice.collect`). */
+export type CollectOutcome =
+  | { kind: 'skipped'; reason: 'locked' | 'not_open' | 'not_due' | 'in_flight' | 'exhausted' }
+  /** No saved method / provider without off-session support: the invoice stays open (payment link + notification). */
+  | { kind: 'no_method' }
+  | { kind: 'charged'; paymentId: string; attempt: number; status: PaymentState }
+  | { kind: 'failed'; paymentId: string; attempt: number; failureCode: string };
 
 export interface ApplyOutcome {
   payment: PaymentRow;
@@ -167,6 +176,81 @@ export class PaymentsService {
       });
       throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment provider could not start the checkout.', { cause: err });
     }
+  }
+
+  /**
+   * One off-session collection attempt (attempt `n` → idempotency key `invoice:<id>:attempt:<n>`, so two workers
+   * can never create the same attempt). Skips unless the next attempt of the schedule is due; provider I/O happens
+   * outside the transaction and the result goes through `applyResult` (success pays the invoice + rolls the period).
+   */
+  async attemptSavedCharge(organizationId: string, invoiceId: string, now = new Date()): Promise<CollectOutcome> {
+    const prepared = await this.tx.run(async (tx): Promise<CollectOutcome | { kind: 'go'; payment: PaymentRow; provider: NonNullable<ReturnType<PaymentProviderRegistry['get']>>; methodId: string; customerId: string; attempt: number; method: string; description: string }> => {
+      if (!(await this.repo.lockInvoiceSkipLocked(tx, organizationId, invoiceId))) return { kind: 'skipped', reason: 'locked' };
+      const invoice = (await this.repo.invoice(tx, organizationId, invoiceId))!;
+      if (invoice.status !== 'OPEN' || Number(invoice.amountDueMinor) <= 0) return { kind: 'skipped', reason: 'not_open' };
+      const attempts = await this.repo.attemptsOf(tx, organizationId, attemptKeyPrefix(invoiceId));
+      if (attempts.some((a) => isOpenPayment(a.status as PaymentState))) return { kind: 'skipped', reason: 'in_flight' };
+      if (attempts.length >= MAX_COLLECTION_ATTEMPTS) return { kind: 'skipped', reason: 'exhausted' };
+      const issuedAt = invoice.issuedAt ?? invoice.createdAt;
+      if (!isAttemptDue(attempts.length, issuedAt, invoice.dueAt ?? issuedAt, now)) return { kind: 'skipped', reason: 'not_due' };
+      const method = await this.repo.savedMethod(tx, organizationId);
+      const provider = method ? this.registry.get(lower(method.provider)) : undefined;
+      if (!method || !provider?.chargeSavedPaymentMethod || !provider.capabilities.savedPaymentMethods || !this.registry.supports(provider.key, invoice.currency)) {
+        return { kind: 'no_method' };
+      }
+      const customer = await this.repo.providerCustomerId(tx, organizationId, method.provider);
+      if (!customer) return { kind: 'no_method' };
+      const attempt = attempts.length + 1;
+      const payment = await this.repo.create(tx, {
+        organizationId,
+        invoiceId,
+        subscriptionId: invoice.subscriptionId,
+        paymentMethodId: method.id,
+        provider: method.provider,
+        status: 'PENDING',
+        amountMinor: BigInt(Number(invoice.amountDueMinor)),
+        currency: invoice.currency,
+        idempotencyKey: attemptKey(invoiceId, attempt),
+      });
+      await requestAudit(tx, {
+        organizationId,
+        actor: SYSTEM_ACTOR,
+        action: 'payment.initiated',
+        resourceType: 'payment',
+        resourceId: payment.id,
+        metadata: { invoiceId, provider: provider.key, attempt, offSession: true, amountMinor: Number(payment.amountMinor), currency: payment.currency },
+      });
+      return { kind: 'go', payment, provider, methodId: method.providerPaymentMethodId, customerId: customer.providerCustomerId, attempt, method: method.id, description: `Invoice ${invoice.number ?? invoice.id}` };
+    });
+    if (prepared.kind !== 'go') return prepared;
+
+    const { payment, provider, attempt } = prepared;
+    let result: PaymentResult;
+    try {
+      result = await provider.chargeSavedPaymentMethod!({
+        paymentId: payment.id,
+        idempotencyKey: payment.idempotencyKey,
+        amount: { amountMinor: Number(payment.amountMinor), currency: payment.currency },
+        description: prepared.description,
+        providerCustomerId: prepared.customerId,
+        providerPaymentMethodId: prepared.methodId,
+        metadata: { paymentId: payment.id, invoiceId, organizationId },
+      });
+    } catch {
+      const out = await this.applyResult(organizationId, payment.id, undefined, SYSTEM_ACTOR, {
+        status: 'FAILED',
+        failureCode: 'provider_error',
+        failureMessage: 'The off-session charge could not be created.',
+      });
+      return { kind: 'failed', paymentId: payment.id, attempt, failureCode: out.payment.failureCode ?? 'provider_error' };
+    }
+    // keep the provider reference even when the charge is still pending, so reconciliation can look it up
+    await this.tx.run((tx) => this.repo.update(tx, organizationId, payment.id, { providerReference: result.providerReference }));
+    const out = await this.applyResult(organizationId, payment.id, result);
+    const status = out.payment.status as PaymentState;
+    return status === 'FAILED' || status === 'CANCELLED' || status === 'EXPIRED'
+      ? { kind: 'failed', paymentId: payment.id, attempt, failureCode: out.payment.failureCode ?? 'declined' }
+      : { kind: 'charged', paymentId: payment.id, attempt, status };
   }
 
   /**

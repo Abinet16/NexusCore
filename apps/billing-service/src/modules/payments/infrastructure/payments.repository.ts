@@ -42,6 +42,60 @@ export class PaymentsRepository {
     return rows.length > 0;
   }
 
+  /** `FOR UPDATE SKIP LOCKED`: false when another worker holds the invoice (or it does not exist). */
+  async lockInvoiceSkipLocked(tx: BillingDbTransaction, organizationId: string, id: string): Promise<boolean> {
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM invoices WHERE id = ${id}::uuid AND organization_id = ${organizationId}::uuid FOR UPDATE SKIP LOCKED`;
+    return rows.length > 0;
+  }
+
+  /** Worker-initiated attempts of an invoice (`invoice:<id>:attempt:<n>`), any status. */
+  attemptsOf(tx: BillingDbTransaction, organizationId: string, keyPrefix: string): Promise<{ status: PaymentRow['status']; createdAt: Date }[]> {
+    return this.scoped(organizationId, tx).payment.findMany({
+      where: { idempotencyKey: { startsWith: keyPrefix } },
+      select: { status: true, createdAt: true },
+    });
+  }
+
+  /** Default ACTIVE saved method of the organization (any ACTIVE one when none is flagged default). */
+  async savedMethod(tx: BillingDbTransaction, organizationId: string) {
+    const methods = await this.scoped(organizationId, tx).paymentMethod.findMany({
+      where: { status: 'ACTIVE' },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+      take: 1,
+    });
+    return methods[0] ?? null;
+  }
+
+  providerCustomerId(tx: BillingDbTransaction, organizationId: string, provider: PaymentRow['provider']): Promise<{ providerCustomerId: string } | null> {
+    return this.scoped(organizationId, tx).billingCustomer.findFirst({ where: { provider }, select: { providerCustomerId: true } });
+  }
+
+  /**
+   * Reconciliation claim (BILLING §5.4): atomically stamps `last_verified_at = now()` on up to `limit` in-flight
+   * payments that are older than `cutoff` and were not verified since (`FOR UPDATE SKIP LOCKED` → concurrent
+   * workers get disjoint sets). `prev` allows the caller to hand the claim back after a provider error.
+   */
+  async claimStale(cutoff: Date, limit: number) {
+    return this.db.$queryRaw<
+      { id: string; organization_id: string; provider: PaymentRow['provider']; provider_reference: string | null; prev: Date | null }[]
+    >`
+      WITH c AS (
+        SELECT id, last_verified_at AS prev FROM payments
+        WHERE status IN ('PENDING', 'REQUIRES_ACTION', 'PROCESSING')
+          AND created_at <= ${cutoff}
+          AND (last_verified_at IS NULL OR last_verified_at <= ${cutoff})
+        ORDER BY created_at ASC
+        LIMIT ${limit}
+        FOR UPDATE SKIP LOCKED)
+      UPDATE payments p SET last_verified_at = now() FROM c WHERE p.id = c.id
+      RETURNING p.id, p.organization_id, p.provider, p.provider_reference, c.prev`;
+  }
+
+  async releaseClaim(id: string, prev: Date | null): Promise<void> {
+    await this.db.$executeRaw`UPDATE payments SET last_verified_at = ${prev}::timestamp WHERE id = ${id}::uuid`;
+  }
+
   invoice(tx: BillingDbTransaction, organizationId: string, id: string): Promise<Invoice | null> {
     return this.scoped(organizationId, tx).invoice.findFirst({ where: { id } });
   }
