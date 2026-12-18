@@ -14,6 +14,7 @@ import {
   type IntegrationEvent,
   SCRUBBED_EMAIL_DATA,
 } from '@nexuscore/contracts';
+import type { Prisma } from '@nexuscore/db-core';
 import { z } from 'zod';
 
 import type { CoreEventHandler } from '../../../domain/core-event-handler.js';
@@ -25,12 +26,17 @@ const emailRequestSchema = z.object({
   template: z.enum(Object.values(EMAIL_TEMPLATES) as [string, ...string[]]),
   data: z.record(z.string(), z.unknown()),
   locale: z.string().optional(),
+  deliveryId: z.uuid().optional(),
 });
 
 /** Never retryable: the payload can not be fixed by retrying. */
 export class InvalidEmailRequestError extends Error {}
 
-export function createDeliverEmailHandler(mailer: Mailer): CoreEventHandler {
+/**
+ * `db`: a client outside the consumer transaction, used to record a failed attempt on the notification
+ * delivery row (the transaction itself rolls back on failure so BullMQ retries).
+ */
+export function createDeliverEmailHandler(mailer: Mailer, db?: { notificationDelivery: Pick<Prisma.TransactionClient['notificationDelivery'], 'updateMany'> }): CoreEventHandler {
   return {
     consumer: DELIVER_EMAIL_CONSUMER,
     eventTypes: [EVENT_TYPES.NOTIFICATION_EMAIL_REQUESTED],
@@ -39,8 +45,30 @@ export function createDeliverEmailHandler(mailer: Mailer): CoreEventHandler {
       const parsed = emailRequestSchema.safeParse(event.payload);
       if (!parsed.success) throw new InvalidEmailRequestError(`event ${event.id}: invalid email request payload`);
       const request = parsed.data;
-      const rendered = renderEmail(request.template as never, request.data as never);
-      await mailer.send({ to: request.to, ...rendered });
+      try {
+        const rendered = renderEmail(request.template as never, request.data as never);
+        await mailer.send({ to: request.to, ...rendered });
+      } catch (error) {
+        if (request.deliveryId && db) {
+          await db.notificationDelivery
+            .updateMany({
+              where: { id: request.deliveryId, status: { not: 'SENT' } },
+              data: {
+                status: 'FAILED',
+                attempts: { increment: 1 },
+                lastError: (error instanceof Error ? error.message : String(error)).slice(0, 1000),
+              },
+            })
+            .catch(() => undefined);
+        }
+        throw error;
+      }
+      if (request.deliveryId) {
+        await tx.notificationDelivery.updateMany({
+          where: { id: request.deliveryId },
+          data: { status: 'SENT', attempts: { increment: 1 }, lastError: null, sentAt: new Date() },
+        });
+      }
       await tx.$executeRaw`
         UPDATE outbox_events
         SET payload = jsonb_set(payload, '{payload,data}', to_jsonb(${SCRUBBED_EMAIL_DATA}::text))

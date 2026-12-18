@@ -39,13 +39,21 @@ function requireHttpUrl(data: Record<string, unknown>, key: string): string {
   return value;
 }
 
-function layout(title: string, paragraphs: string[], action: { label: string; url: string }, footer: string): string {
+function layout(
+  title: string,
+  paragraphs: string[],
+  action: { label: string; url: string } | null,
+  footer: string,
+): string {
+  const actionHtml = action
+    ? `<p style="margin:24px 0"><a href="${escapeHtml(action.url)}" style="background:#2563eb;color:#ffffff;padding:12px 20px;border-radius:6px;text-decoration:none;display:inline-block">${escapeHtml(action.label)}</a></p>
+<p style="margin:0 0 16px;font-size:13px;color:#52606d">If the button does not work, copy this link into your browser:<br><span style="word-break:break-all">${escapeHtml(action.url)}</span></p>`
+    : '';
   const body = paragraphs.map((p) => `<p style="margin:0 0 16px">${p}</p>`).join('');
   return `<!doctype html><html><body style="font-family:Arial,Helvetica,sans-serif;color:#1f2933;background:#f5f7fa;padding:24px">
 <table role="presentation" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:8px;padding:32px">
 <tr><td><h1 style="font-size:20px;margin:0 0 24px">${escapeHtml(title)}</h1>${body}
-<p style="margin:24px 0"><a href="${escapeHtml(action.url)}" style="background:#2563eb;color:#ffffff;padding:12px 20px;border-radius:6px;text-decoration:none;display:inline-block">${escapeHtml(action.label)}</a></p>
-<p style="margin:0 0 16px;font-size:13px;color:#52606d">If the button does not work, copy this link into your browser:<br><span style="word-break:break-all">${escapeHtml(action.url)}</span></p>
+${actionHtml}
 <p style="margin:24px 0 0;font-size:12px;color:#7b8794">${escapeHtml(footer)}</p></td></tr></table></body></html>`;
 }
 
@@ -112,6 +120,18 @@ const RENDERERS: Record<EmailTemplateKey, Renderer> = {
         { label: 'Accept invitation', url },
         footer,
       ),
+    };
+  },
+  'notification.generic': (data) => {
+    const title = requireString(data, 'title');
+    const body = requireString(data, 'body');
+    const url = typeof data.url === 'string' && data.url ? requireHttpUrl(data, 'url') : null;
+    const footer = `You received this email because of your notification settings on ${PRODUCT_NAME}. You can change them in your account's notification preferences.`;
+    const paragraphs = [escapeHtml(body)];
+    return {
+      subject: title,
+      text: `${title}\n\n${body}\n${url ? `\nOpen: ${url}\n` : ''}\n${footer}\n`,
+      html: layout(title, paragraphs, url ? { label: 'Open', url } : null, footer),
     };
   },
 };
