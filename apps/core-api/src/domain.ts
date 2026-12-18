@@ -17,6 +17,7 @@ export {
   auditIngestHandler,
   ENTITLEMENTS_MIRROR_CONSUMER,
   NOTIFICATION_INGEST_CONSUMER,
+  createNotificationIngestHandler,
   notificationIngestHandler,
   entitlementsMirrorHandler,
 } from './domain/billing-events.handlers.js';
