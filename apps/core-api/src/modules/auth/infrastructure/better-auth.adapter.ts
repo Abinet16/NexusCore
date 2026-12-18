@@ -11,6 +11,8 @@
  *   * additional user fields `platformRole`, `disabledAt` (`input: false`);
  *   * disabled users can not create sessions (session.create.before hook);
  *   * every ended session publishes `sess:revoked:{sha256(token)}`; revoke-all bumps `user:ver:{userId}`;
+ *   * `platform.signup_enabled=false` rejects `POST /sign-up/email` with 403 `SIGNUP_DISABLED`, except for an
+ *     email holding a pending, unexpired invitation (sign up → accept, PRD MEM-4); existing users sign in normally;
  *   * verification / reset emails are enqueued through the transactional outbox (P3-2).
  */
 import type { Provider } from '@nestjs/common';
@@ -62,6 +64,27 @@ export function redisSecondaryStorage(redis: Redis) {
       await redis.del(key(k));
     },
   };
+}
+
+/** Platform setting `platform.signup_enabled` (default true); invitees may always register. */
+async function assertSignupAllowed(prisma: PrismaService, body: unknown): Promise<void> {
+  const setting = await prisma.platformSetting.findUnique({
+    where: { key: 'platform.signup_enabled' },
+    select: { value: true },
+  });
+  if (setting?.value !== false) return;
+  const email = typeof (body as { email?: unknown } | null)?.email === 'string' ? (body as { email: string }).email : '';
+  if (email) {
+    const invited = await prisma.invitation.findFirst({
+      where: { email: email.trim().toLowerCase(), status: 'PENDING', expiresAt: { gt: new Date() } },
+      select: { id: true },
+    });
+    if (invited) return;
+  }
+  throw APIError.fromStatus('FORBIDDEN', {
+    message: 'Sign-up is currently disabled.',
+    code: 'SIGNUP_DISABLED',
+  });
 }
 
 export function createBetterAuth({ config, prisma, redis, logger, revocation }: BetterAuthDeps) {
@@ -165,6 +188,7 @@ export function createBetterAuth({ config, prisma, redis, logger, revocation }: 
     hooks: {
       // SECURITY §3.1: changing the password always revokes the other sessions.
       before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path === '/sign-up/email') await assertSignupAllowed(prisma, ctx.body);
         if (ctx.path === '/change-password' && ctx.body && typeof ctx.body === 'object') {
           return { context: { body: { ...(ctx.body as Record<string, unknown>), revokeOtherSessions: true } } };
         }
