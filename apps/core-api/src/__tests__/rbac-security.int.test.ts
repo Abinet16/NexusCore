@@ -307,13 +307,14 @@ describe('SECURITY §4 #2–#6 (core-api)', () => {
 
     it('role change takes effect on the next request (no stale compiled set)', async () => {
       const m = await addMember(api, orgA, 'sec-promoted', ['member']);
-      expect((await m.client.get<Err>(`${orgA.base}/audit-logs`)).status).toBe(404); // route not in P4 — sanity
+      expect((await m.client.get<Err>(`${orgA.base}/audit-logs`)).status).toBe(403); // member lacks audit.read
       expect((await m.client.get<Err>(`${orgA.base}/roles`)).body.error?.code).toBe('PERMISSION_DENIED');
       const adminRole = await systemRoleId(api, 'admin');
       expect(
         (await orgA.owner.client.post(`${orgA.base}/members/${m.membershipId}/roles`, { roleId: adminRole })).status,
       ).toBe(201);
       expect((await m.client.get(`${orgA.base}/roles`)).status).toBe(200);
+      expect((await m.client.get(`${orgA.base}/audit-logs`)).status).toBe(200); // admin holds audit.read
     });
 
     it('sign-out → sess:revoked marker; resolve answers unauthenticated', async () => {
