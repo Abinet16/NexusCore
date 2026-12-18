@@ -13,6 +13,7 @@ export * from './audit/audit-logs.js';
 export * from './settings/registry.js';
 export * from './tenancy/organizations.js';
 export * from './notifications/email.js';
+export * from './notifications/catalog.js';
 export * from './billing/money.js';
 export * from './billing/features.js';
 export * from './billing/subscription.js';
