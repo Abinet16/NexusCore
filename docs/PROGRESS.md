@@ -11,7 +11,7 @@ Last updated: 2026-12-11 (Phase 5 complete in code; Phase 6 started) · Maintain
 | 3 | Authentication & multi-tenancy | **Implemented (chunks A + B, P3-1…P3-8); M1 verified locally end-to-end through the web UI — CI not yet run on GitHub** | See “Phase 3 — chunk A status” and “Phase 3 — chunk B status” below |
 | 4 | Membership & authorization | **Implemented (chunks A + B, P4-1…P4-10); M2 verified locally end-to-end through the web UI — CI not yet run on GitHub** | See “Phase 4 — chunk A status” and “Phase 4 — chunk B status” below |
 | 5 | Subscription & entitlement engine | **Implemented (P5-1…P5-8)**; some branches awaiting merge | See “Phase 5 — chunk B status” below |
-| 6 | Payment integrations & invoicing | **In progress** — P6-1 invoices, P6-2 payments core (fake provider only) on branches | See “Phase 6 — status” below |
+| 6 | Payment integrations & invoicing | **Implemented (P6-1…P6-10) on main**; known gaps listed in BILLING.md “Phase 6” | See “Phase 6 — status” below |
 | 7 | Audit logs, settings & notifications | Not started | |
 | 8 | Plugin & module infrastructure | Not started | |
 | 9 | Frontend dashboard & administration | Not started | |
@@ -353,7 +353,14 @@ Deviations: no Idempotency-Key enforcement (P6-2); hard meters not enforced (P5-
 | P6-1 admin invoice void endpoint | `feat/billing-admin-invoice-void` (stacked on invoices) | Pushed, PR pending |
 | P6-1 invoice PDF on `invoice.finalized` (local store, `INVOICE_PDF_DIR`) | `feat/worker-invoice-pdf-job` (stacked on invoices) | Pushed, PR pending |
 | P6-2 payments core: provider registry, `applyResult`, Idempotency-Key, invoice pay endpoint | `feat/billing-payments-core` (stacked on invoices) | Pushed, PR pending |
-| P6-3…P6-10 webhooks, Stripe/Chapa/ArifPay adapters, checkout flows, renewals, web, tests | — | Not started |
+| P6-3 webhook pipeline (verify, dedupe, inline process, admin replay) and admin refunds | main | Done |
+| P6-4…P6-6 Stripe, Chapa, ArifPay adapters (ArifPay notify-token auth) | main | Done (mocked HTTP only) |
+| P6-7 checkout and change-plan with negative PRORATION lines | main | Done |
+| P6-8 renewal, collection and reconciliation scans | main | Done |
+| P6-9 web billing tabs, invoice detail, checkout return page, payment methods | main | Done |
+| P6-10 security test #7 and provider-failure tests (`payments-security.int.test.ts`), BILLING.md update | main | Done |
+
+**Phase 6 known gaps:** no real-provider sandbox tests; ArifPay field shapes unverified; Stripe off-session saved-method charging TODO; refund webhooks not processed; `POST payments/:id/verify` not implemented; invoice PDFs served directly (no signed URL).
 
 **Open decisions:**
 - DECIDED (P6-7): proration credits are negative `PRORATION` items; migration `20261216090000_invoice_items_allow_negative_proration` relaxes `invoice_items_amount_ck`.
