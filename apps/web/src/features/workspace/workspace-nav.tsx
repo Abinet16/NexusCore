@@ -33,6 +33,8 @@ export const WORKSPACE_NAV: readonly NavEntry[] = [
   },
   { key: 'roles', label: 'Roles & permissions', path: '/roles', requires: { permission: CORE_PERMISSIONS.ROLES_READ } },
   { key: 'billing', label: 'Billing', path: '/billing', requires: { permission: CORE_PERMISSIONS.BILLING_READ } },
+  { key: 'audit-logs', label: 'Audit log', path: '/audit-logs', requires: { permission: CORE_PERMISSIONS.AUDIT_READ } },
+  { key: 'settings', label: 'Settings', path: '/settings', requires: { permission: CORE_PERMISSIONS.SETTINGS_READ } },
 ];
 
 export function WorkspaceNav() {
