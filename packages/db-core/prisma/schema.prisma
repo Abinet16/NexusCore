@@ -81,6 +81,15 @@ enum ActorType {
   @@map("actor_type")
 }
 
+enum AuditExportStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+
+  @@map("audit_export_status")
+}
+
 enum AuditOutcome {
   SUCCESS
   DENIED
@@ -239,6 +248,7 @@ model Organization {
   membershipRoles      MembershipRole[]
   permissionOverrides  MembershipPermissionOverride[]
   auditLogs            AuditLog[]
+  auditExports         AuditExport[]
   settings             OrganizationSetting[]
   notifications        Notification[]
   moduleInstallations  ModuleInstallation[]
@@ -450,6 +460,26 @@ model AuditLog {
   @@map("audit_logs")
 }
 
+/// Audit log export request (P7-1): the worker writes a CSV file for the filters and records its path.
+model AuditExport {
+  id                String            @id @default(uuid(7)) @db.Uuid
+  organizationId    String            @map("organization_id") @db.Uuid
+  requestedByUserId String            @map("requested_by_user_id") @db.Uuid
+  status            AuditExportStatus @default(PENDING)
+  filters           Json
+  filePath          String?           @map("file_path")
+  rowCount          Int?              @map("row_count")
+  error             String?
+  createdAt         DateTime          @default(now()) @map("created_at")
+  startedAt         DateTime?         @map("started_at")
+  completedAt       DateTime?         @map("completed_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@index([status, createdAt])
+  @@map("audit_exports")
+}
 
 // -----------------------------------------------------------------------------
 // Settings (billing.* platform settings live in billing.billing_settings)
