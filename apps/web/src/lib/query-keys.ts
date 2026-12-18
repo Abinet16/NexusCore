@@ -8,6 +8,12 @@ export const queryKeys = {
     all: ['me'] as const,
     profile: () => ['me', 'profile'] as const,
     organizations: () => ['me', 'organizations'] as const,
+    settings: () => ['me', 'settings'] as const,
+    notificationPreferences: () => ['me', 'notification-preferences'] as const,
+    notifications: () => ['me', 'notifications'] as const,
+    notificationList: () => ['me', 'notifications', 'list'] as const,
+    unreadCount: () => ['me', 'notifications', 'unread-count'] as const,
+    sessions: () => ['me', 'sessions'] as const,
   },
   organizations: {
     all: ['organizations'] as const,
@@ -38,6 +44,9 @@ export const queryKeys = {
     payments: (orgId: string, page: number) => ['tenant', orgId, 'billing', 'payments', page] as const,
     paymentMethods: (orgId: string) => ['tenant', orgId, 'billing', 'payment-methods'] as const,
     billingProfile: (orgId: string) => ['tenant', orgId, 'billing', 'profile'] as const,
+    auditLogs: (orgId: string, filters: object) => ['tenant', orgId, 'audit-logs', 'list', filters] as const,
+    auditExport: (orgId: string, exportId: string) => ['tenant', orgId, 'audit-logs', 'export', exportId] as const,
+    settings: (orgId: string) => ['tenant', orgId, 'settings'] as const,
     permissionCatalog: (orgId: string) => ['tenant', orgId, 'permissions'] as const,
   },
   billing: {
