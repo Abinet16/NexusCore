@@ -37,6 +37,13 @@ export const workerEnv = baseServiceEnv
     NOTIFICATION_CONSUMER_CONCURRENCY: positiveInt(5, 50),
     /** Local directory where `invoice.render-pdf` stores rendered invoice PDFs (MinIO is a stub). */
     INVOICE_PDF_DIR: z.string().min(1).default('./var/invoices'),
+    /** Audit (P7-1): export CSV directory (same value as core-api's AUDIT_EXPORT_DIR), export scan, 400-day retention purge. */
+    AUDIT_EXPORT_DIR: z.string().min(1).default('./var/audit-exports'),
+    AUDIT_EXPORT_SCAN_INTERVAL_MS: z.coerce.number().int().min(1000).max(3_600_000).default(10_000),
+    AUDIT_EXPORT_MAX_ROWS: positiveInt(100_000, 1_000_000),
+    AUDIT_RETENTION_DAYS: z.coerce.number().int().min(365).max(3650).default(400),
+    AUDIT_RETENTION_BATCH_SIZE: positiveInt(1000, 10_000),
+    AUDIT_RETENTION_SCAN_INTERVAL_MS: z.coerce.number().int().min(1000).max(86_400_000).default(3_600_000),
     /** `tenancy` queue: interval of `invitation.expire-scan` (PENDING → EXPIRED past expires_at). */
     INVITATION_EXPIRY_SCAN_INTERVAL_MS: z.coerce.number().int().min(1000).max(86_400_000).default(300_000),
     /** `billing.lifecycle` queue: interval of the subscription / override scans (BILLING §7). */

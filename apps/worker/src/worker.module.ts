@@ -15,6 +15,8 @@ import {
   BillingDomainModule,
 } from '@nexuscore/billing-service/domain';
 import {
+  AUDIT_EXPORT_SCAN_JOB,
+  AUDIT_RETENTION_SCAN_JOB,
   CORE_DB,
   CORE_EVENT_HANDLERS,
   CORE_NOTIFICATION_HANDLERS,
@@ -24,6 +26,8 @@ import {
   CoreDomainModule,
   expirePendingInvitations,
   INVITATION_EXPIRE_SCAN_JOB,
+  processPendingAuditExports,
+  purgeExpiredAuditLogs,
   type Mailer,
 } from '@nexuscore/core-api/domain';
 import type { Logger } from '@nexuscore/observability';
@@ -202,6 +206,25 @@ export class WorkerModule {
               name: BILLING_LIFECYCLE_JOBS.PROVISIONING_SCAN,
               everyMs: config.BILLING_PROVISIONING_SCAN_INTERVAL_MS,
               run: () => provisioningScan(coreDb, provisioning, logger),
+            },
+            {
+              queue: TENANCY_QUEUE,
+              name: AUDIT_EXPORT_SCAN_JOB,
+              everyMs: config.AUDIT_EXPORT_SCAN_INTERVAL_MS,
+              run: () => processPendingAuditExports(coreDb, { dir: config.AUDIT_EXPORT_DIR, maxRows: config.AUDIT_EXPORT_MAX_ROWS }),
+            },
+            {
+              queue: TENANCY_QUEUE,
+              name: AUDIT_RETENTION_SCAN_JOB,
+              everyMs: config.AUDIT_RETENTION_SCAN_INTERVAL_MS,
+              run: async () => {
+                const result = await purgeExpiredAuditLogs(coreDb, {
+                  retentionDays: config.AUDIT_RETENTION_DAYS,
+                  batchSize: config.AUDIT_RETENTION_BATCH_SIZE,
+                });
+                if (result.deleted > 0) logger.info(result, 'expired audit logs purged');
+                return result;
+              },
             },
             {
               queue: TENANCY_QUEUE,
