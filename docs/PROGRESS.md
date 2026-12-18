@@ -1,6 +1,6 @@
 # NexusCore — Development Progress
 
-Last updated: 2026-12-11 (Phase 5 complete in code; Phase 6 started) · Maintained by: Master Orchestrator
+Last updated: 2026-12-18 (Phase 7 complete)
 
 ## Phase status
 
@@ -12,7 +12,7 @@ Last updated: 2026-12-11 (Phase 5 complete in code; Phase 6 started) · Maintain
 | 4 | Membership & authorization | **Implemented (chunks A + B, P4-1…P4-10); M2 verified locally end-to-end through the web UI — CI not yet run on GitHub** | See “Phase 4 — chunk A status” and “Phase 4 — chunk B status” below |
 | 5 | Subscription & entitlement engine | **Implemented (P5-1…P5-8)**; some branches awaiting merge | See “Phase 5 — chunk B status” below |
 | 6 | Payment integrations & invoicing | **Implemented (P6-1…P6-10) on main**; known gaps listed in BILLING.md “Phase 6” | See “Phase 6 — status” below |
-| 7 | Audit logs, settings & notifications | Not started | |
+| 7 | Audit logs, settings & notifications | **Implemented (P7-1…P7-4)**, committed on main | See “Phase 7 — status” below |
 | 8 | Plugin & module infrastructure | Not started | |
 | 9 | Frontend dashboard & administration | Not started | |
 | 10 | Example business modules | Not started | |
@@ -365,6 +365,17 @@ Deviations: no Idempotency-Key enforcement (P6-2); hard meters not enforced (P5-
 **Open decisions:**
 - DECIDED (P6-7): proration credits are negative `PRORATION` items; migration `20261216090000_invoice_items_allow_negative_proration` relaxes `invoice_items_amount_ck`.
 - The fake payment provider is registered for stripe/chapa outside production; staging must run with production config.
+
+## Phase 7 — status (2026-12-18, committed directly on main)
+
+| Item | State |
+|---|---|
+| P7-1 audit query API (filters, cursor, detail), admin cross-org view (itself audited), CSV export gated by `flag.audit_export`, `notification.requested` consumer, 400-day retention (trigger allows purge only for rows > 365 days inside a purge transaction) | Done |
+| P7-2 settings registry (contracts) + org / personal / platform settings APIs, audited changes, seeded platform defaults | Done |
+| P7-3 notification center, per-type × channel preferences, email delivery tracking, `platform.signup_enabled` enforced at sign-up | Done |
+| P7-4 web: audit viewer + export, org settings, personal settings (locale, theme, preferences, sessions), notification bell | Done |
+
+**Known gaps:** `security.require_2fa` stored but unenforced (no 2FA until post-MVP); theme saved but not applied; no "role changed" notification (event has no target user); audit export CSV only, status polled; API-CONTRACTS not yet updated for audit export paths; no browser/e2e run of the Phase 7 pages.
 
 ## Database changes
 
