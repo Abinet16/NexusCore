@@ -60,6 +60,8 @@ export const authApi = {
     unwrap(() => authClient.sendVerificationEmail({ email, callbackURL: verifyEmailCallbackPath(next) })),
   requestPasswordReset: (email: string) =>
     unwrap(() => authClient.requestPasswordReset({ email, redirectTo: RESET_PASSWORD_REDIRECT_PATH })),
+  listSessions: () => unwrap(() => authClient.listSessions()),
+  revokeSession: (token: string) => unwrap(() => authClient.revokeSession({ token })),
   resetPassword: (token: string, newPassword: string) => unwrap(() => authClient.resetPassword({ token, newPassword })),
 };
 

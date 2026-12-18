@@ -8,6 +8,8 @@ export const authClientMock = {
   signOut: jest.fn(async (): Promise<Result> => ok({ success: true })),
   sendVerificationEmail: jest.fn(async (): Promise<Result> => ok({ status: true })),
   requestPasswordReset: jest.fn(async (): Promise<Result> => ok({ status: true })),
+  listSessions: jest.fn(async (): Promise<Result> => ok([])),
+  revokeSession: jest.fn(async (): Promise<Result> => ok({ status: true })),
   resetPassword: jest.fn(async (): Promise<Result> => ok({ status: true })),
 };
 
