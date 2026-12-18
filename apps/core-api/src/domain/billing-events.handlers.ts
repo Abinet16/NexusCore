@@ -9,14 +9,18 @@
 import {
   type AuditRecordRequestedEvent,
   type EntitlementsChangedEvent,
+  type NotificationRequestedEvent,
   EVENT_TYPES,
   type IntegrationEvent,
+  SYSTEM_ROLES,
 } from '@nexuscore/contracts';
 
+import { redactMetadata } from '../modules/audit-logs/domain/redact.js';
 import type { CoreEventHandler } from './core-event-handler.js';
 
 export const ENTITLEMENTS_MIRROR_CONSUMER = 'entitlements.mirror' as const;
 export const AUDIT_INGEST_CONSUMER = 'audit.ingest' as const;
+export const NOTIFICATION_INGEST_CONSUMER = 'notification.ingest' as const;
 
 export const entitlementsMirrorHandler: CoreEventHandler = {
   consumer: ENTITLEMENTS_MIRROR_CONSUMER,
@@ -56,6 +60,58 @@ export const auditIngestHandler: CoreEventHandler = {
         userAgent: p.userAgent ?? null,
         requestId: event.requestId ?? null,
       },
+    });
+  },
+};
+
+/**
+ * `notification.ingest` — `notification.requested` → in-app `notifications` rows (P7-1: rows only; channel
+ * preferences and email delivery arrive with P7-3). Recipients are always resolved inside the event's
+ * organization: `billing_contacts` = active members holding `billing.manage` (or the owner role) org-wide; explicit user ids
+ * are honoured only for active members of that organization.
+ */
+export const notificationIngestHandler: CoreEventHandler = {
+  consumer: NOTIFICATION_INGEST_CONSUMER,
+  eventTypes: [EVENT_TYPES.NOTIFICATION_REQUESTED],
+  async handle(event: IntegrationEvent, tx) {
+    const p = event.payload as NotificationRequestedEvent['payload'];
+    const organizationId = event.organizationId;
+    if (!organizationId || !p?.recipients || typeof p.type !== 'string' || typeof p.title !== 'string') return;
+    if (!Array.isArray(p.channels) || !p.channels.includes('in_app')) return;
+    const members = await tx.membership.findMany({
+      where: {
+        organizationId,
+        status: 'ACTIVE',
+        ...(p.recipients.kind === 'users'
+          ? { userId: { in: p.recipients.userIds } }
+          : {
+              roles: {
+                some: {
+                  scopeType: 'organization',
+                  // `owner` resolves to all permissions at runtime (no stored grants)
+                  OR: [
+                    { role: { isSystem: true, key: SYSTEM_ROLES.OWNER } },
+                    { role: { permissions: { some: { permission: { key: 'billing.manage' } } } } },
+                  ],
+                },
+              },
+            }),
+      },
+      select: { userId: true },
+    });
+    const userIds = [...new Set(members.map((m) => m.userId))];
+    if (userIds.length === 0) return;
+    const actionUrl = typeof p.actionUrl === 'string' && /^\/(?!\/)/.test(p.actionUrl) ? p.actionUrl.slice(0, 500) : null;
+    await tx.notification.createMany({
+      data: userIds.map((userId) => ({
+        organizationId,
+        userId,
+        type: p.type.slice(0, 100),
+        title: p.title.slice(0, 200),
+        body: String(p.body ?? '').slice(0, 2000),
+        actionUrl,
+        ...(p.data ? { data: redactMetadata(p.data) as object } : {}),
+      })),
     });
   },
 };
