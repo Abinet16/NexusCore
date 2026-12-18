@@ -12,6 +12,7 @@ export const EMAIL_TEMPLATES = {
   VERIFY_EMAIL: 'auth.verify-email',
   RESET_PASSWORD: 'auth.reset-password',
   ORGANIZATION_INVITATION: 'organization.invitation',
+  NOTIFICATION: 'notification.generic',
 } as const;
 
 export type EmailTemplateKey = (typeof EMAIL_TEMPLATES)[keyof typeof EMAIL_TEMPLATES];
@@ -26,6 +27,8 @@ export interface EmailTemplateData {
     expiresAt: string;
     message?: string;
   };
+  /** In-app notification mirrored to email (P7-3); `url` is an absolute link when the notification has an action. */
+  'notification.generic': { title: string; body: string; url?: string };
 }
 
 export interface EmailRequest<K extends EmailTemplateKey = EmailTemplateKey> {
@@ -35,6 +38,8 @@ export interface EmailRequest<K extends EmailTemplateKey = EmailTemplateKey> {
   data: EmailTemplateData[K];
   /** BCP-47 locale for the template (only `en` in MVP). */
   locale?: string;
+  /** `notification_deliveries.id` to update after sending (P7-3 notification emails only). */
+  deliveryId?: string;
 }
 
 /** Consumer name (inbox) and job name of the delivery step. */
