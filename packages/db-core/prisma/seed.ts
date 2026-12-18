@@ -10,13 +10,14 @@
  *      global changes invalidate all compiled permission sets; the Redis `authz:ver` keys follow on the next
  *      RBAC change or via the API's per-request version read — core reads the DB version on every request).
  *
- * Not yet seeded (later phases): platform settings registry (P7-2), first-party modules +
+ * Not yet seeded (later phases): first-party modules +
  * module permissions (registry sync, P8), dev platform admin + demo org (needs Better Auth, P3).
  *
  * Runs with the core runtime role (CORE_DATABASE_URL → nexus_core): DML only.
  */
 import {
   CORE_PERMISSION_DEFINITIONS,
+  listSettingDefinitions,
   SYSTEM_ROLE_GRANTS,
   SYSTEM_ROLES,
   type SystemRoleKey,
@@ -114,17 +115,27 @@ async function seedCore(prisma: PrismaClient): Promise<{ changed: number; bumped
   });
 }
 
+/** Platform settings registry (P7-2): insert missing defaults only; operator-changed values are kept. */
+async function seedPlatformSettings(prisma: PrismaClient): Promise<number> {
+  const res = await prisma.platformSetting.createMany({
+    data: listSettingDefinitions('platform').map((d) => ({ key: d.key, value: d.default as never })),
+    skipDuplicates: true,
+  });
+  return res.count;
+}
+
 async function main(): Promise<void> {
   const prisma = new PrismaClient();
   try {
     const result = await seedCore(prisma);
+    const platformSettings = await seedPlatformSettings(prisma);
     const [permissions, roles, grants] = await Promise.all([
       prisma.permission.count(),
       prisma.role.count({ where: { isSystem: true } }),
       prisma.rolePermission.count(),
     ]);
     console.warn(
-      `[db-core seed] permissions=${permissions} systemRoles=${roles} rolePermissions=${grants} changed=${result.changed} orgAuthzBumped=${result.bumpedOrganizations}`,
+      `[db-core seed] permissions=${permissions} systemRoles=${roles} rolePermissions=${grants} changed=${result.changed} orgAuthzBumped=${result.bumpedOrganizations} platformSettingsAdded=${platformSettings}`,
     );
   } finally {
     await prisma.$disconnect();
