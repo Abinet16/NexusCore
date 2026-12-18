@@ -33,6 +33,8 @@ export const workerEnv = baseServiceEnv
     /** Transactional email (P3-2): SMTP relay URL (local: Mailpit smtp://127.0.0.1:1025) and From header. */
     SMTP_URL: z.string().regex(/^smtps?:\/\//, 'must be an smtp:// or smtps:// URL'),
     MAIL_FROM: z.string().min(3).default('NexusCore <no-reply@nexuscore.local>'),
+    /** Public web origin for links in notification emails (same value as core-api's APP_URL). */
+    APP_URL: z.url().default('http://localhost:3000'),
     /** Concurrency of the `events.notifications` (email delivery) consumer. */
     NOTIFICATION_CONSUMER_CONCURRENCY: positiveInt(5, 50),
     /** Local directory where `invoice.render-pdf` stores rendered invoice PDFs (MinIO is a stub). */

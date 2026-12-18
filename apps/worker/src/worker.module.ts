@@ -90,6 +90,7 @@ export class WorkerModule {
         CoreDomainModule.forRoot({
           databaseUrl: config.CORE_DATABASE_URL,
           mail: { smtpUrl: config.SMTP_URL, from: config.MAIL_FROM },
+          appUrl: config.APP_URL,
           ...(options.mailer ? { mailer: options.mailer } : {}),
           ...(options.extraHandlers?.core ? { extraEventHandlers: options.extraHandlers.core } : {}),
         }),
