@@ -10,6 +10,7 @@ import { rememberLastOrganization } from '@/lib/last-organization';
 
 import { findOrganizationBySlug, useMyOrganizations, useOrganizationContext } from '../organizations/api';
 import { OrganizationSwitcher } from '../organizations/organization-switcher';
+import { NotificationBell } from '../notifications/notification-bell';
 import { ORGANIZATION_PICKER_PATH } from '../session/post-login';
 import { useRedirectWhenUnauthenticated } from '../session/use-session-actions';
 import { UserMenu } from '../session/user-menu';
@@ -97,7 +98,12 @@ export function WorkspaceShell({ orgSlug, children }: { orgSlug: string; childre
     <WorkspaceContext.Provider value={workspace}>
       <DashboardShell
         headerStart={<OrganizationSwitcher current={current} organizations={organizations.data} />}
-        headerEnd={<UserMenu />}
+        headerEnd={
+          <>
+            <NotificationBell />
+            <UserMenu />
+          </>
+        }
         sider={<WorkspaceNav />}
       >
         {children}
