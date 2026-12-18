@@ -24,7 +24,8 @@ import { createDeliverEmailHandler } from '../modules/notifications/events/deliv
 import type { Mailer } from '../modules/notifications/domain/mailer.js';
 import { SmtpMailer } from '../modules/notifications/infrastructure/smtp-mailer.adapter.js';
 import { createAuthzVersionSyncHandler } from './authz-version-sync.handler.js';
-import { auditIngestHandler, entitlementsMirrorHandler, notificationIngestHandler } from './billing-events.handlers.js';
+import { auditIngestHandler, entitlementsMirrorHandler } from './billing-events.handlers.js';
+import { createNotificationIngestHandler } from '../modules/notifications/events/notification-ingest.handler.js';
 import type { CoreEventHandler } from './core-event-handler.js';
 
 export type { CoreDbTransaction, CoreEventHandler } from './core-event-handler.js';
@@ -78,14 +79,18 @@ export class CoreDomainDbHealthIndicator implements HealthIndicator {
 }
 
 /** Core-domain event handlers on `events.core` (consumer name → effect); Redis-backed ones need a client. */
-export const coreEventHandlers = (redis: Redis | null): readonly CoreEventHandler[] =>
-  redis
-    ? [createAuthzVersionSyncHandler(redis), entitlementsMirrorHandler, auditIngestHandler, notificationIngestHandler]
-    : [entitlementsMirrorHandler, auditIngestHandler, notificationIngestHandler];
+export const coreEventHandlers = (redis: Redis | null, appUrl?: string): readonly CoreEventHandler[] => {
+  const base = [
+    entitlementsMirrorHandler,
+    auditIngestHandler,
+    createNotificationIngestHandler(appUrl ? { appUrl } : {}),
+  ];
+  return redis ? [createAuthzVersionSyncHandler(redis), ...base] : base;
+};
 
 /** Handlers on `events.notifications`, built around the configured Mailer. */
-export const coreNotificationHandlers = (mailer: Mailer): readonly CoreEventHandler[] => [
-  createDeliverEmailHandler(mailer),
+export const coreNotificationHandlers = (mailer: Mailer, db: CoreDbClient): readonly CoreEventHandler[] => [
+  createDeliverEmailHandler(mailer, db),
 ];
 
 export interface CoreDomainOptions {
@@ -95,6 +100,8 @@ export interface CoreDomainOptions {
   mail: { smtpUrl: string; from: string };
   /** Additional handlers (tests, feature flags); appended to {@link coreEventHandlers}. */
   extraEventHandlers?: readonly CoreEventHandler[];
+  /** Public web origin used for links in notification emails (`APP_URL`). */
+  appUrl?: string;
   /** Replaces the SMTP adapter (tests). */
   mailer?: Mailer;
 }
@@ -113,14 +120,14 @@ export class CoreDomainModule {
         {
           provide: CORE_EVENT_HANDLERS,
           inject: [{ token: REDIS_CLIENT, optional: true }],
-          useFactory: (redis?: Redis) => [...coreEventHandlers(redis ?? null), ...(options.extraEventHandlers ?? [])],
+          useFactory: (redis?: Redis) => [...coreEventHandlers(redis ?? null, options.appUrl), ...(options.extraEventHandlers ?? [])],
         },
         {
           provide: CORE_MAILER,
           useFactory: (): Mailer =>
             options.mailer ?? new SmtpMailer({ url: options.mail.smtpUrl, from: options.mail.from }),
         },
-        { provide: CORE_NOTIFICATION_HANDLERS, inject: [CORE_MAILER], useFactory: coreNotificationHandlers },
+        { provide: CORE_NOTIFICATION_HANDLERS, inject: [CORE_MAILER, CORE_DB], useFactory: coreNotificationHandlers },
         CoreDbLifecycle,
         MailerLifecycle,
         CoreDomainDbHealthIndicator,
