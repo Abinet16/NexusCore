@@ -1,12 +1,17 @@
 import { Global, Module } from '@nestjs/common';
 
+import { AuditExportService } from './application/audit-export.service.js';
+import { AuditQueryService } from './application/audit-query.service.js';
 import { AuditService } from './application/audit.service.js';
+import { AdminAuditLogsController, AuditLogsController } from './controllers/audit-logs.controller.js';
+import { AuditExportRepository } from './infrastructure/audit-export.repository.js';
 import { AuditLogRepository } from './infrastructure/audit-log.repository.js';
 
-/** AuditLogsModule core (P3-3). Query API and export arrive with P7-1. */
+/** AuditLogsModule: AuditService (P3-3), query API, export requests and platform-wide read (P7-1). */
 @Global()
 @Module({
-  providers: [AuditService, AuditLogRepository],
+  controllers: [AuditLogsController, AdminAuditLogsController],
+  providers: [AuditService, AuditLogRepository, AuditExportRepository, AuditQueryService, AuditExportService],
   exports: [AuditService],
 })
 export class AuditLogsModule {}
