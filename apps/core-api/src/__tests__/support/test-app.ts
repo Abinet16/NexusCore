@@ -23,6 +23,7 @@ import {
 import { AppModule } from '../../app.module.js';
 import { type CoreApiConfig, loadCoreApiConfig } from '../../config/core-api.config.js';
 import { PrismaService } from '../../database/prisma.service.js';
+import { MODULE_MANIFESTS } from '../../modules/modules-registry/application/modules-registry.service.js';
 import { AUTH_ROUTE_PREFIX_EXCLUDE } from '../../modules/auth/controllers/auth.controller.js';
 import { createDeliverEmailHandler } from '../../modules/notifications/events/deliver-email.handler.js';
 import { SmtpMailer } from '../../modules/notifications/infrastructure/smtp-mailer.adapter.js';
@@ -56,7 +57,10 @@ export interface TestCoreApi {
   close(): Promise<void>;
 }
 
-export async function startCoreApi(env: Record<string, string> = {}): Promise<TestCoreApi> {
+export async function startCoreApi(
+  env: Record<string, string> = {},
+  options: { manifests?: readonly unknown[] } = {},
+): Promise<TestCoreApi> {
   const coreKey = makeServiceKey();
   const billing = await BillingStub.start(coreKey.publicPem, coreKey.kid);
   const config = loadCoreApiConfig({
@@ -71,7 +75,9 @@ export async function startCoreApi(env: Record<string, string> = {}): Promise<Te
     BILLING_INTERNAL_URL: billing.url,
     ...env,
   });
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule.forRoot(config, silentLogger)] }).compile();
+  const builder = Test.createTestingModule({ imports: [AppModule.forRoot(config, silentLogger)] });
+  if (options.manifests) builder.overrideProvider(MODULE_MANIFESTS).useValue(options.manifests);
+  const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>({ logger: false });
   configureServiceApp(app, {
     config: { NODE_ENV: 'test', SWAGGER_ENABLED: 'true' },
