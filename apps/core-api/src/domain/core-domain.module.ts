@@ -23,6 +23,7 @@ import { type HealthIndicator, REDIS_CLIENT, type Redis } from '@nexuscore/servi
 import { createDeliverEmailHandler } from '../modules/notifications/events/deliver-email.handler.js';
 import type { Mailer } from '../modules/notifications/domain/mailer.js';
 import { SmtpMailer } from '../modules/notifications/infrastructure/smtp-mailer.adapter.js';
+import { moduleEntitlementLossHandler } from './module-entitlement-loss.handler.js';
 import { createAuthzVersionSyncHandler } from './authz-version-sync.handler.js';
 import { auditIngestHandler, entitlementsMirrorHandler } from './billing-events.handlers.js';
 import { createNotificationIngestHandler } from '../modules/notifications/events/notification-ingest.handler.js';
@@ -82,6 +83,7 @@ export class CoreDomainDbHealthIndicator implements HealthIndicator {
 export const coreEventHandlers = (redis: Redis | null, appUrl?: string): readonly CoreEventHandler[] => {
   const base = [
     entitlementsMirrorHandler,
+    moduleEntitlementLossHandler,
     auditIngestHandler,
     createNotificationIngestHandler(appUrl ? { appUrl } : {}),
   ];
