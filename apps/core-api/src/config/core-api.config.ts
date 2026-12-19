@@ -28,6 +28,8 @@ export const coreApiEnv = baseServiceEnv
     AUTH_SECURE_COOKIES: optionalBoolean,
     /** Local directory of audit export CSV files (same value as the worker's AUDIT_EXPORT_DIR). */
     AUDIT_EXPORT_DIR: z.string().min(1).default('./var/audit-exports'),
+    /** Sync bundled module manifests into the registry on boot (PLUGIN-ARCHITECTURE §3). Invalid manifests fail boot outside production, are skipped + logged in production. */
+    MODULE_REGISTRY_SYNC_ENABLED: optionalBoolean,
     /** Invitation lifetime in days (`invitations.ttl_days`, AUTHORIZATION §1.4). */
     INVITATION_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
     /** Fixed-window limit of GET /public/invitations/:token per client address and minute. */
@@ -57,6 +59,7 @@ export const coreApiEnv = baseServiceEnv
       BETTER_AUTH_URL: env.BETTER_AUTH_URL ?? env.APP_URL,
       AUTH_SECURE_COOKIES: secureCookies,
       AUTH_RATE_LIMIT_ENABLED: env.AUTH_RATE_LIMIT_ENABLED ?? true,
+      MODULE_REGISTRY_SYNC_ENABLED: env.MODULE_REGISTRY_SYNC_ENABLED ?? true,
     };
   });
 
