@@ -29,6 +29,7 @@
     "@nexuscore/contracts": "workspace:*",
     "@nexuscore/db-core": "workspace:*",
     "@nexuscore/observability": "workspace:*",
+    "@nexuscore/plugin-sdk": "workspace:*",
     "@nexuscore/service-kit": "workspace:*",
     "better-auth": "1.7.29",
     "nodemailer": "^10.6.4",
