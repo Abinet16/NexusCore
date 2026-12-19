@@ -111,6 +111,16 @@ export class AuthorizationRepository extends TenantRepository {
     });
   }
 
+  /** Subset of `keys` that are permissions owned by a module (regardless of activation in any org). */
+  async moduleOwnedKeys(keys: readonly string[], tx?: CoreTx): Promise<Set<string>> {
+    if (!keys.length) return new Set();
+    const rows = await this.unscoped(tx).permission.findMany({
+      where: { key: { in: [...keys] }, moduleId: { not: null } },
+      select: { key: true },
+    });
+    return new Set(rows.map((r) => r.key));
+  }
+
   /** Every role assignment (all scopes) and override (incl. expired — the compiler filters) of one membership. */
   async loadMembershipRows(
     ctx: Pick<TenantContext, 'organizationId'>,
