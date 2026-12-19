@@ -23,6 +23,7 @@ import {
 import { AppModule } from '../../app.module.js';
 import { type CoreApiConfig, loadCoreApiConfig } from '../../config/core-api.config.js';
 import { PrismaService } from '../../database/prisma.service.js';
+import { SERVER_MODULES } from '../../modules/module-installations/application/server-modules.registry.js';
 import { MODULE_MANIFESTS } from '../../modules/modules-registry/application/modules-registry.service.js';
 import { AUTH_ROUTE_PREFIX_EXCLUDE } from '../../modules/auth/controllers/auth.controller.js';
 import { createDeliverEmailHandler } from '../../modules/notifications/events/deliver-email.handler.js';
@@ -59,7 +60,7 @@ export interface TestCoreApi {
 
 export async function startCoreApi(
   env: Record<string, string> = {},
-  options: { manifests?: readonly unknown[] } = {},
+  options: { manifests?: readonly unknown[]; serverModules?: readonly unknown[] } = {},
 ): Promise<TestCoreApi> {
   const coreKey = makeServiceKey();
   const billing = await BillingStub.start(coreKey.publicPem, coreKey.kid);
@@ -77,6 +78,7 @@ export async function startCoreApi(
   });
   const builder = Test.createTestingModule({ imports: [AppModule.forRoot(config, silentLogger)] });
   if (options.manifests) builder.overrideProvider(MODULE_MANIFESTS).useValue(options.manifests);
+  if (options.serverModules) builder.overrideProvider(SERVER_MODULES).useValue(options.serverModules);
   const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>({ logger: false });
   configureServiceApp(app, {
