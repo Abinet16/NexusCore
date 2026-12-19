@@ -12,8 +12,9 @@ import { Injectable } from '@nestjs/common';
 import { SYSTEM_ROLES, type TenantContext } from '@nexuscore/contracts';
 
 import type { CoreTx } from '../../../database/transaction-host.js';
+import { hasOwnerRole, isOrgScope } from '../domain/permission-set.js';
 import { rbacErrors } from '../domain/rbac-errors.js';
-import { type MembershipAccessRow, MembershipAccessRepository } from '../infrastructure/authorization.repository.js';
+import { AuthorizationRepository, type MembershipAccessRow, MembershipAccessRepository } from '../infrastructure/authorization.repository.js';
 import { AuthorizationService, type AuthzSubject } from './authorization.service.js';
 
 export type Actor = AuthzSubject & Pick<TenantContext, 'userId'>;
@@ -23,11 +24,40 @@ export class AccessPolicy {
   constructor(
     private readonly authz: AuthorizationService,
     private readonly memberships: MembershipAccessRepository,
+    private readonly repository: AuthorizationRepository,
   ) {}
 
   async assertCanGrant(actor: Actor, permissionKeys: Iterable<string>): Promise<void> {
-    const held = new Set(await this.authz.effectivePermissions(actor));
-    for (const key of permissionKeys) if (!held.has(key)) throw rbacErrors.escalation(key);
+    const [held, catalog] = await Promise.all([
+      this.authz.effectivePermissions(actor).then((keys) => new Set(keys)),
+      this.authz.catalog(actor),
+    ]);
+    const missing = [...permissionKeys].filter((k) => !held.has(k));
+    if (!missing.length) return;
+    // AUTHORIZATION §5/§6: a module permission not valid in this org (module not installed/ACTIVE) is inert now,
+    // but becomes effective for every holder of the role on activation. So it is grantable only if the actor
+    // would hold it: owner, or an org-wide raw role grant (not filtered by module activation) without a DENY.
+    const inert = missing.filter((k) => !catalog.has(k));
+    const moduleOwned = inert.length ? await this.repository.moduleOwnedKeys(inert) : new Set<string>();
+    let rawHeld: Set<string> | null = null;
+    let owner = false;
+    for (const key of missing) {
+      if (!moduleOwned.has(key)) throw rbacErrors.escalation(key);
+      if (rawHeld === null) {
+        const rows = await this.repository.loadMembershipRows(actor, actor.membershipId);
+        owner = hasOwnerRole(actor.organizationId, rows);
+        const denied = new Set(
+          rows.overrides.filter((o) => o.effect === 'DENY' && isOrgScope(actor.organizationId, o.scopeType, o.scopeId)).map((o) => o.permissionKey),
+        );
+        rawHeld = new Set(
+          rows.assignments
+            .filter((a) => isOrgScope(actor.organizationId, a.scopeType, a.scopeId))
+            .flatMap((a) => a.role.permissionKeys)
+            .filter((k) => !denied.has(k)),
+        );
+      }
+      if (!owner && !rawHeld.has(key)) throw rbacErrors.escalation(key);
+    }
   }
 
   /**
