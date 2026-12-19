@@ -46,6 +46,7 @@ export const BOUNDARY_RULES = Object.freeze({
   'db-billing': ['db-core', ...APPS],
   'service-kit': [...DB, ...APPS],
   observability: [...DB, ...APPS],
+  'plugin-sdk': [...DB, ...APPS, 'service-kit', 'observability', 'ui'],
   ui: [...DB, ...APPS, 'service-kit', 'observability'],
   contracts: [...DB, ...APPS, 'service-kit', 'observability', 'ui', 'plugin-sdk'],
 });
