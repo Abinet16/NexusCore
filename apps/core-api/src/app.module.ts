@@ -32,6 +32,7 @@ import { MembershipsModule } from './modules/memberships/memberships.module.js';
 import { OrganizationsModule } from './modules/organizations/organizations.module.js';
 import { PermissionsModule } from './modules/permissions/permissions.module.js';
 import { RolesModule } from './modules/roles/roles.module.js';
+import { ModuleInstallationsModule } from './modules/module-installations/module-installations.module.js';
 import { ModulesRegistryModule } from './modules/modules-registry/modules-registry.module.js';
 import { NotificationsModule } from './modules/notifications/notifications.module.js';
 import { SettingsModule } from './modules/settings/settings.module.js';
@@ -88,6 +89,7 @@ export class AppModule {
         PermissionsModule,
         SettingsModule,
         ModulesRegistryModule,
+        ModuleInstallationsModule,
         NotificationsModule,
       ],
       providers: [
