@@ -29,6 +29,7 @@ import { AuthzVersionPublisher } from '../../authorization/application/authz-ver
 import { isOrgScope } from '../../authorization/domain/permission-set.js';
 import { AuthorizationRepository } from '../../authorization/infrastructure/authorization.repository.js';
 import { EntitlementsClient } from '../../entitlements/application/entitlements.client.js';
+import { ModuleNavigationService } from '../../module-host/application/module-navigation.service.js';
 import { candidateSlug } from '../domain/slug.js';
 import { MembershipsRepository } from '../infrastructure/memberships.repository.js';
 import { type OrganizationRow, OrganizationsRepository } from '../infrastructure/organizations.repository.js';
@@ -66,13 +67,14 @@ export class OrganizationsService {
     private readonly authz: AuthorizationService,
     private readonly authzRows: AuthorizationRepository,
     private readonly entitlements: EntitlementsClient,
+    private readonly moduleNav: ModuleNavigationService,
   ) {}
 
   /**
    * GET /orgs/:orgId/context (P4-7, permissions part): organization, the caller's membership + org-wide
    * roles, effective org-wide permissions and resource-scoped grants for UI gating only (the API stays
    * authoritative). Entitlements / subscription come from the EntitlementsClient (P5-3; degraded → last-known-good,
-   * null when billing is down and nothing is cached); modules / navigation are filled by P8.
+   * null when billing is down and nothing is cached); modules / navigation (ACTIVE modules, permission/feature filtered) come from ModuleNavigationService.
    */
   async context(tenant: RequestTenant): Promise<OrganizationContext> {
     const [org, set, rows, ent] = await Promise.all([
@@ -84,6 +86,7 @@ export class OrganizationsService {
     ]);
     if (!org) throw new AppException('ORGANIZATION_NOT_FOUND', 'Organization not found.');
     const permissions = await this.authz.effectivePermissions(tenant);
+    const nav = await this.moduleNav.compose(tenant.organizationId, permissions, ent?.response.snapshot ?? null);
     const denied = new Set(set.scopedDenies.map((t) => t.join('\u0000')));
     return {
       organization: {
@@ -106,8 +109,8 @@ export class OrganizationsService {
         .map(([permission, type, id]) => ({ permission, scope: { type, id } })),
       entitlements: ent?.response.snapshot ?? null,
       subscription: ent?.response.subscription ?? null,
-      modules: [],
-      navigation: [],
+      modules: nav.modules,
+      navigation: nav.navigation,
       entitlementsDegraded: ent === null || ent.degraded,
     };
   }
