@@ -14,6 +14,8 @@ import {
   ServiceKitCoreModule,
 } from '@nexuscore/service-kit';
 
+import type { ServerModuleDefinition } from '@nexuscore/plugin-sdk/server';
+
 import type { CoreApiConfig } from './config/core-api.config.js';
 import { DatabaseModule } from './database/database.module.js';
 import { CoreDbHealthIndicator } from './database/prisma.service.js';
@@ -33,6 +35,8 @@ import { OrganizationsModule } from './modules/organizations/organizations.modul
 import { PermissionsModule } from './modules/permissions/permissions.module.js';
 import { RolesModule } from './modules/roles/roles.module.js';
 import { ModuleInstallationsModule } from './modules/module-installations/module-installations.module.js';
+import { ModuleActiveGuard } from './modules/module-host/guards/module-active.guard.js';
+import { ModuleHostModule } from './modules/module-host/module-host.module.js';
 import { ModulesRegistryModule } from './modules/modules-registry/modules-registry.module.js';
 import { NotificationsModule } from './modules/notifications/notifications.module.js';
 import { SettingsModule } from './modules/settings/settings.module.js';
@@ -48,12 +52,12 @@ import { UsersModule } from './modules/users/users.module.js';
  *
  * Global guard chain (registration order = execution order, ARCHITECTURE §5.4):
  *   SessionGuard (default-deny, `@Public()` opts out) → PlatformRoleGuard (`/admin/*`) →
- *   TenantContextGuard (`:orgId` routes) → PermissionsGuard (`@RequirePermissions` / `@MemberOnly`) →
+ *   TenantContextGuard (`:orgId` routes) → ModuleActiveGuard (`/m/<key>` routes) → PermissionsGuard (`@RequirePermissions` / `@MemberOnly`) →
  *   EntitlementGuard (`@RequireFeature`, P5-3).
  */
 @Module({})
 export class AppModule {
-  static forRoot(config: CoreApiConfig, logger: Logger): DynamicModule {
+  static forRoot(config: CoreApiConfig, logger: Logger, options: { serverModules?: readonly ServerModuleDefinition[] } = {}): DynamicModule {
     return {
       module: AppModule,
       imports: [
@@ -89,6 +93,7 @@ export class AppModule {
         PermissionsModule,
         SettingsModule,
         ModulesRegistryModule,
+        ModuleHostModule.forRoot(options.serverModules),
         ModuleInstallationsModule,
         NotificationsModule,
       ],
@@ -96,6 +101,7 @@ export class AppModule {
         { provide: APP_GUARD, useExisting: SessionGuard },
         { provide: APP_GUARD, useExisting: PlatformRoleGuard },
         { provide: APP_GUARD, useExisting: TenantContextGuard },
+        { provide: APP_GUARD, useExisting: ModuleActiveGuard },
         { provide: APP_GUARD, useExisting: PermissionsGuard },
         { provide: APP_GUARD, useExisting: EntitlementGuard },
       ],
