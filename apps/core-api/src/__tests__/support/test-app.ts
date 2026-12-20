@@ -23,7 +23,6 @@ import {
 import { AppModule } from '../../app.module.js';
 import { type CoreApiConfig, loadCoreApiConfig } from '../../config/core-api.config.js';
 import { PrismaService } from '../../database/prisma.service.js';
-import { SERVER_MODULES } from '../../modules/module-installations/application/server-modules.registry.js';
 import { MODULE_MANIFESTS } from '../../modules/modules-registry/application/modules-registry.service.js';
 import { AUTH_ROUTE_PREFIX_EXCLUDE } from '../../modules/auth/controllers/auth.controller.js';
 import { createDeliverEmailHandler } from '../../modules/notifications/events/deliver-email.handler.js';
@@ -76,9 +75,8 @@ export async function startCoreApi(
     BILLING_INTERNAL_URL: billing.url,
     ...env,
   });
-  const builder = Test.createTestingModule({ imports: [AppModule.forRoot(config, silentLogger)] });
+  const builder = Test.createTestingModule({ imports: [AppModule.forRoot(config, silentLogger, { serverModules: (options.serverModules ?? []) as never })] });
   if (options.manifests) builder.overrideProvider(MODULE_MANIFESTS).useValue(options.manifests);
-  if (options.serverModules) builder.overrideProvider(SERVER_MODULES).useValue(options.serverModules);
   const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>({ logger: false });
   configureServiceApp(app, {
