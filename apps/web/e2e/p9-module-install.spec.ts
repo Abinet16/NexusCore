@@ -1,15 +1,13 @@
 /**
  * P9-4 flow 3: module marketplace and installation.
  *
- * LIMIT: the dev/CI stack has no installable module. Modules are first-party plugins that register from
- * their manifests (`plugins/` is empty until Phase 10; `core.modules` is empty after `pnpm db:seed`), and a
- * fixture module must not be injected into production code. So:
- *  - "catalog" test (always runs): marketplace, installed-modules page and navigation work for an owner; the
- *    empty catalog is shown, and the API refuses to install a module that is not in the registry.
- *  - "install" test: runs the full install → active → installed list → nav flow against the first installable
- *    module of the catalog, and is skipped (with the reason in the report) while the catalog has none.
- *    It has not been executed against a real module yet (none exists): re-check it when the first Phase 10 module
- *    lands.
+ * Modules are first-party plugins bundled into core-api (`apps/core-api/src/modules.generated.ts`) and registered at boot
+ * by the registry sync; since P10-1 the stack has one installable module (Project Management), so:
+ *  - "catalog" test: marketplace, installed-modules page and navigation work for an owner and the API refuses to
+ *    install a module that is not in the registry.
+ *  - "install" test: runs install → active → installed list → Open link against the first installable module of the
+ *    catalog; for Project Management it also creates a project through the module's own UI. It is skipped (reason in
+ *    the report) only if the catalog has nothing installable.
  */
 import { expect, type Page, test } from '@playwright/test';
 
@@ -78,10 +76,7 @@ test('modules: owner browses the marketplace and installed modules; unknown modu
 test('modules: owner installs and activates a module → listed as active', async ({ page, request }) => {
   const { slug, orgId } = await ownerWithOrganization(page, request, 'Installer');
   const candidate = (await catalogOf(page, orgId)).find((m) => m.installable && !m.installation);
-  test.skip(
-    !candidate,
-    'No installable module exists in the dev stack registry (plugins/ is empty until Phase 10): nothing to install.',
-  );
+  test.skip(!candidate, 'No installable module exists in the registry of this stack: nothing to install.');
   const mod = candidate!;
 
   await test.step('install from the marketplace', async () => {
@@ -106,4 +101,15 @@ test('modules: owner installs and activates a module → listed as active', asyn
       page.getByRole('row', { name: new RegExp(mod.name) }).getByRole('link', { name: `Open ${mod.name}` }),
     ).toBeVisible();
   });
+
+  if (mod.key === 'project-management') {
+    await test.step('Project Management: the module page loads and a project can be created', async () => {
+      await page.goto(`/o/${slug}/m/project-management/projects`);
+      await expect(page.getByRole('heading', { level: 1, name: 'Project Management' })).toBeVisible();
+      await page.getByRole('button', { name: 'New project' }).click();
+      await page.getByLabel('Name').fill('E2E project');
+      await page.getByRole('button', { name: 'Create project' }).click();
+      await expect(page.getByRole('link', { name: 'E2E project' })).toBeVisible();
+    });
+  }
 });
