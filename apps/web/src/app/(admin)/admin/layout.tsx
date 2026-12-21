@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 
-import { DashboardShell } from '@/components/shells/dashboard-shell';
+import { AdminShell } from '@/features/admin/admin-shell';
 
-/** Platform administration (`/admin/**`). Platform-role guard arrives with Phase 4; the API enforces it. */
+/** Platform administration (`/admin/**`): gated by platform role on the client, enforced by the API. */
 export default function AdminLayout({ children }: { children: ReactNode }) {
-  return <DashboardShell title="Platform administration">{children}</DashboardShell>;
+  return <AdminShell>{children}</AdminShell>;
 }
