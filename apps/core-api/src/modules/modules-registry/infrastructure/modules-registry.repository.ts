@@ -8,6 +8,9 @@ import { TenantRepository } from '../../../database/tenant.repository.js';
 import type { CoreTx } from '../../../database/transaction-host.js';
 import type { StoredModuleState } from '../domain/registry-rules.js';
 
+/** `modules.disabled_reason` of a module whose manifest left the bundle (re-enabled by sync when it returns). */
+export const REGISTRY_SYNC_REASON = 'registry_sync';
+
 export interface SyncOutcome {
   /** A permission row or a system-role grant was created/changed/deprecated. */
   permissionsChanged: boolean;
@@ -166,15 +169,40 @@ export class ModulesRegistryRepository extends TenantRepository {
       select: { id: true, key: true },
     });
     if (gone.length)
-      await tx.module.updateMany({ where: { id: { in: gone.map((g) => g.id) } }, data: { status: 'DISABLED' } });
+      await tx.module.updateMany({
+        where: { id: { in: gone.map((g) => g.id) } },
+        data: { status: 'DISABLED', disabledReason: REGISTRY_SYNC_REASON },
+      });
     return gone.map((g) => g.key);
+  }
+
+  /**
+   * Bundled modules that an earlier sync disabled (their manifest was missing then) → ACTIVE again. Modules disabled by a
+   * platform admin (`disabled_reason` NULL, see `setStatus`) are never touched. Returns their keys.
+   */
+  async reenableReturned(tx: CoreTx, bundledKeys: string[]): Promise<string[]> {
+    const back = await tx.module.findMany({
+      where: { status: 'DISABLED', disabledReason: REGISTRY_SYNC_REASON, key: { in: bundledKeys } },
+      select: { id: true, key: true },
+    });
+    if (back.length)
+      await tx.module.updateMany({
+        where: { id: { in: back.map((b) => b.id) } },
+        data: { status: 'ACTIVE', disabledReason: null },
+      });
+    return back.map((b) => b.key);
   }
 
   /** Platform-wide status switch; returns the previous status (null when the module does not exist). */
   async setStatus(tx: CoreTx, key: string, status: ModuleStatus): Promise<ModuleStatus | null> {
-    const existing = await tx.module.findUnique({ where: { key }, select: { id: true, status: true } });
+    const existing = await tx.module.findUnique({
+      where: { key },
+      select: { id: true, status: true, disabledReason: true },
+    });
     if (!existing) return null;
-    if (existing.status !== status) await tx.module.update({ where: { id: existing.id }, data: { status } });
+    // an admin decision takes ownership of the status: registry sync no longer manages it (clears `disabled_reason`)
+    if (existing.status !== status || existing.disabledReason !== null)
+      await tx.module.update({ where: { id: existing.id }, data: { status, disabledReason: null } });
     return existing.status;
   }
 

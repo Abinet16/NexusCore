@@ -1,7 +1,8 @@
 /**
  * ModulesRegistryService (P8-2, PLUGIN-ARCHITECTURE §2.1/§3): validates the statically bundled manifests and
  * idempotently syncs `modules`, `module_versions`, `module_dependencies`, module `permissions` and system-role
- * grants. Nothing is ever deleted: removed manifests are marked DISABLED, removed permissions deprecated.
+ * grants. Nothing is ever deleted: removed manifests are marked DISABLED (`disabled_reason='registry_sync'`) and re-enabled when bundled again — a
+ * platform admin's DISABLED is never undone by sync — removed permissions are deprecated.
  * `authz_version` is bumped (once) only when permissions/grants actually changed.
  */
 import { Inject, Injectable, type OnApplicationBootstrap, Optional } from '@nestjs/common';
@@ -33,6 +34,8 @@ const SYNC_LOCK_KEY = 727_001;
 export interface SyncResult {
   registered: string[];
   disabled: string[];
+  /** Previously sync-disabled modules whose manifest is bundled again. */
+  reenabled: string[];
   skipped: RegistryIssue[];
   permissionsChanged: boolean;
   authzBumpedOrganizations: number;
@@ -97,7 +100,12 @@ export class ModulesRegistryService implements OnApplicationBootstrap {
     // Invalid manifests / registry conflicts propagate: boot fails (dev/test) — production skips (see sync()).
     const result = await this.sync();
     this.logger.info(
-      { registered: result.registered, disabled: result.disabled, skipped: result.skipped.length },
+      {
+        registered: result.registered,
+        disabled: result.disabled,
+        reenabled: result.reenabled,
+        skipped: result.skipped.length,
+      },
       'module registry synced',
     );
   }
@@ -135,10 +143,11 @@ export class ModulesRegistryService implements OnApplicationBootstrap {
           .map((m) => (m as { id?: unknown } | null)?.id)
           .filter((x): x is string => typeof x === 'string');
         const disabled = await this.repo.disableRemoved(tx, bundledIds);
+        const reenabled = await this.repo.reenableReturned(tx, bundledIds);
 
         let bumped: { id: string; authzVersion: number }[] = [];
         if (permissionsChanged) bumped = await this.repo.bumpAuthz(tx, grantsChanged ? null : changedModules);
-        if (registered.length || permissionsChanged || disabled.length) {
+        if (registered.length || permissionsChanged || disabled.length || reenabled.length) {
           await this.audit.record(tx, {
             organizationId: null,
             actor: actor ? { type: 'PLATFORM_ADMIN', userId: actor.userId } : { type: 'SYSTEM' },
@@ -146,13 +155,21 @@ export class ModulesRegistryService implements OnApplicationBootstrap {
             metadata: {
               registered,
               disabled,
+              reenabled,
               permissionsChanged,
               skipped: issues.map((i) => `${i.moduleId}:${i.code}`),
             },
           });
         }
         toPublish = bumped;
-        return { registered, disabled, skipped: issues, permissionsChanged, authzBumpedOrganizations: bumped.length };
+        return {
+          registered,
+          disabled,
+          reenabled,
+          skipped: issues,
+          permissionsChanged,
+          authzBumpedOrganizations: bumped.length,
+        };
       },
       { timeout: 60_000, maxWait: 30_000 },
     );
