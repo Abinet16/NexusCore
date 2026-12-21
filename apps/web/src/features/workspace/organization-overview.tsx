@@ -8,6 +8,8 @@ import { errorMessage } from '@/lib/error-messages';
 import { usePermission } from '../authorization/use-permission';
 import { useOrganization } from '../organizations/api';
 import { useRedirectWhenUnauthenticated } from '../session/use-session-actions';
+import { DashboardCards } from './dashboard-cards';
+import { DashboardWidgets } from './dashboard-widgets';
 import { useWorkspace } from './workspace-context';
 
 const STATUS_COLOR = { active: 'green', suspended: 'red', deleted: 'default' } as const;
@@ -75,8 +77,11 @@ export function OrganizationOverview() {
         <Typography.Title level={2} className="!mb-1">
           {membership.name}
         </Typography.Title>
-        <Typography.Text type="secondary">Workspace overview</Typography.Text>
+        <Typography.Text type="secondary">Overview</Typography.Text>
       </div>
+
+      <DashboardCards />
+      <DashboardWidgets />
 
       <Card title="Organization">
         {canRead && organization.isPending ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
@@ -95,13 +100,6 @@ export function OrganizationOverview() {
           />
         ) : null}
         {!canRead || !organization.isPending ? <Descriptions column={{ xs: 1, md: 2 }} items={items} /> : null}
-      </Card>
-
-      <Card title="Getting started">
-        <Typography.Paragraph type="secondary" className="!mb-0">
-          Members, invitations and roles are in the sidebar (shown according to your permissions). Billing and modules
-          will appear here as they become available.
-        </Typography.Paragraph>
       </Card>
     </div>
   );
