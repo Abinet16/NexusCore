@@ -5,7 +5,11 @@
 import { Injectable } from '@nestjs/common';
 import type { AccessibleScopes } from '@nexuscore/contracts';
 import type {
+  ActivityInsights,
   FeatureSnapshot,
+  InsightsRange,
+  MemberInsights,
+  PluginInsights,
   PluginAudit,
   PluginAuditRecord,
   PluginAuthz,
@@ -165,3 +169,41 @@ export class PluginMembersAdapter implements PluginMembers {
     return rows.map((r) => ({ id: r.userId, name: r.user.name, avatarUrl: r.user.image }));
   }
 }
+
+const MAX_INSIGHTS_DAYS = 366;
+
+/** Aggregated, org-scoped reads over core data for analytics modules (audit activity, membership). */
+@Injectable()
+export class PluginInsightsAdapter implements PluginInsights {
+  constructor(private readonly repo: ModuleHostRepository) {}
+
+  private checked(range: InsightsRange): InsightsRange {
+    const { from, to } = range;
+    if (!(from instanceof Date) || !(to instanceof Date) || Number.isNaN(+from) || Number.isNaN(+to) || from >= to)
+      throw new AppException('VALIDATION_FAILED', 'Invalid date range.');
+    if (+to - +from > MAX_INSIGHTS_DAYS * 86_400_000)
+      throw new AppException('VALIDATION_FAILED', `The date range may span at most ${MAX_INSIGHTS_DAYS} days.`);
+    return range;
+  }
+
+  async getActivity(ctx: ModuleContext, range: InsightsRange): Promise<ActivityInsights> {
+    const { from, to } = this.checked(range);
+    const [byDay, byAction] = await Promise.all([
+      this.repo.auditCountsByDay(ctx.organizationId, from, to),
+      this.repo.auditCountsByAction(ctx.organizationId, from, to, 20),
+    ]);
+    return { total: byDay.reduce((n, d) => n + d.count, 0), byDay, byAction };
+  }
+
+  async getMemberStats(ctx: ModuleContext, range: InsightsRange): Promise<MemberInsights> {
+    const { from, to } = this.checked(range);
+    const [byStatus, joinedByDay] = await Promise.all([
+      this.repo.membershipCountsByStatus(ctx.organizationId),
+      this.repo.membershipJoinsByDay(ctx.organizationId, from, to),
+    ]);
+    const n = (s: string) => byStatus.get(s) ?? 0;
+    // removed memberships are history, not members
+    return { total: n('ACTIVE') + n('SUSPENDED'), active: n('ACTIVE'), suspended: n('SUSPENDED'), joinedByDay };
+  }
+}
+

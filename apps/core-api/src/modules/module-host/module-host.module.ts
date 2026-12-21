@@ -6,6 +6,7 @@ import {
   PLUGIN_DB,
   PLUGIN_ENTITLEMENTS,
   PLUGIN_EVENTS,
+  PLUGIN_INSIGHTS,
   PLUGIN_MEMBERS,
   PLUGIN_NOTIFICATIONS,
   PLUGIN_SETTINGS,
@@ -20,6 +21,7 @@ import {
   PluginDbAdapter,
   PluginEntitlementsAdapter,
   PluginEventsAdapter,
+  PluginInsightsAdapter,
   PluginMembersAdapter,
   PluginNotificationsAdapter,
   PluginSettingsAdapter,
@@ -38,6 +40,7 @@ const TOKENS = [
   [PLUGIN_DB, PluginDbAdapter],
   [PLUGIN_EVENTS, PluginEventsAdapter],
   [PLUGIN_MEMBERS, PluginMembersAdapter],
+  [PLUGIN_INSIGHTS, PluginInsightsAdapter],
 ] as const;
 
 /**
