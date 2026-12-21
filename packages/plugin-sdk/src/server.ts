@@ -70,6 +70,7 @@ export const PLUGIN_SETTINGS = Symbol.for('nexuscore.plugin.settings');
 export const PLUGIN_DB = Symbol.for('nexuscore.plugin.db');
 export const PLUGIN_EVENTS = Symbol.for('nexuscore.plugin.events');
 export const PLUGIN_MEMBERS = Symbol.for('nexuscore.plugin.members');
+export const PLUGIN_INSIGHTS = Symbol.for('nexuscore.plugin.insights');
 
 /** Aliases using the "module context" naming. */
 export const MODULE_AUTHZ = PLUGIN_AUTHZ;
@@ -151,6 +152,43 @@ export interface PluginMemberSummary {
 
 export interface PluginMembers {
   getMembers(ctx: ModuleContext, ids: string[]): Promise<PluginMemberSummary[]>;
+}
+
+/** Half-open window `[from, to)` of an insights query; core caps it (max 366 days) and rejects `from >= to`. */
+export interface InsightsRange {
+  from: Date;
+  to: Date;
+}
+
+export interface DailyCount {
+  /** UTC day, `YYYY-MM-DD`. */
+  date: string;
+  count: number;
+}
+
+export interface ActivityInsights {
+  total: number;
+  byDay: DailyCount[];
+  /** Most frequent audit actions of the window, descending (at most 20). */
+  byAction: { action: string; count: number }[];
+}
+
+export interface MemberInsights {
+  /** Current members (active + suspended; removed memberships are not counted). */
+  total: number;
+  active: number;
+  suspended: number;
+  /** Memberships created within the window (any status), per UTC day. */
+  joinedByDay: DailyCount[];
+}
+
+/**
+ * Read-only, aggregated, tenant-scoped analytics over core data (always the calling org — `ctx.organizationId`, never a
+ * parameter). Aggregates only: no rows, actor identities, resource ids or metadata leave core.
+ */
+export interface PluginInsights {
+  getActivity(ctx: ModuleContext, range: InsightsRange): Promise<ActivityInsights>;
+  getMemberStats(ctx: ModuleContext, range: InsightsRange): Promise<MemberInsights>;
 }
 
 /**

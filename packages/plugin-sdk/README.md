@@ -30,3 +30,8 @@ Route handlers of a module controller get the request's `ModuleContext` with the
 (`@nexuscore/plugin-sdk/server`, requires `@nestjs/common`); declare every route with `RequirePermissions` from
 `@nexuscore/service-kit`. Web pages receive `ModulePageProps` (`permissions` = the caller's effective org permissions, UX only) and
 dashboard widgets `WidgetProps` (`orgId`, `orgSlug`, `moduleKey`). A complete example: `plugins/project-management`.
+
+## Read services added for analytics modules
+
+`PLUGIN_INSIGHTS` (`PluginInsights`, `@nexuscore/plugin-sdk/server`): `getActivity(ctx, { from, to })` and `getMemberStats(ctx, { from, to })` return aggregated, tenant-scoped counts of the calling organization (audit events by UTC day / action; members by status and joins by day). No rows or identities leave core; windows are capped at 366 days.
+
