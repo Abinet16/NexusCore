@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "@nexuscore/config/tsconfig/nestjs.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "dist",
+    "noEmit": false,
+    "declaration": true,
+    "types": ["node"]
+  },
+  "include": ["manifest.ts", "server/**/*.ts", "shared/**/*.ts"],
+  "exclude": ["**/__tests__/**"]
+}

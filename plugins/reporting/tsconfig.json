@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "@nexuscore/config/tsconfig/nestjs.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "lib": ["DOM", "ES2022"],
+    "jsx": "react-jsx",
+    "types": ["node", "jest"]
+  },
+  "include": ["manifest.ts", "server/**/*.ts", "shared/**/*.ts", "web/**/*.ts", "web/**/*.tsx", "__tests__/**/*.ts"]
+}
