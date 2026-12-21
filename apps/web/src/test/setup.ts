@@ -1,5 +1,9 @@
 /** Jest setup: Testing Library matchers + browser APIs that Ant Design expects but jsdom lacks. */
 import '@testing-library/jest-dom';
+import { configure } from '@testing-library/react';
+
+// antd renders slowly in jsdom; the default 1 s findBy*/waitFor budget flakes when the whole monorepo tests in parallel
+configure({ asyncUtilTimeout: 5_000 });
 
 if (typeof window !== 'undefined') {
   if (!window.matchMedia) {
