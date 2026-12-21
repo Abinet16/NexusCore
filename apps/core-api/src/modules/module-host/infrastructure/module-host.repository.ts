@@ -27,4 +27,47 @@ export class ModuleHostRepository extends TenantRepository {
   tenantClient(organizationId: string, tx?: CoreTx): CoreTx {
     return this.db({ organizationId }, tx);
   }
+
+  // ---- aggregated reads for PLUGIN_INSIGHTS (explicit organization_id predicate on every query) -------------------
+
+  async auditCountsByDay(organizationId: string, from: Date, to: Date): Promise<{ date: string; count: number }[]> {
+    const rows = await this.unscoped().$queryRaw<{ day: string; n: bigint }[]>`
+      SELECT to_char(date_trunc('day', created_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS day, COUNT(*) AS n
+      FROM audit_logs
+      WHERE organization_id = ${organizationId}::uuid AND created_at >= ${from} AND created_at < ${to}
+      GROUP BY 1 ORDER BY 1`;
+    return rows.map((r) => ({ date: r.day, count: Number(r.n) }));
+  }
+
+  async auditCountsByAction(
+    organizationId: string,
+    from: Date,
+    to: Date,
+    limit: number,
+  ): Promise<{ action: string; count: number }[]> {
+    const rows = await this.unscoped().$queryRaw<{ action: string; n: bigint }[]>`
+      SELECT action, COUNT(*) AS n
+      FROM audit_logs
+      WHERE organization_id = ${organizationId}::uuid AND created_at >= ${from} AND created_at < ${to}
+      GROUP BY action ORDER BY n DESC, action ASC LIMIT ${limit}`;
+    return rows.map((r) => ({ action: r.action, count: Number(r.n) }));
+  }
+
+  async membershipCountsByStatus(organizationId: string): Promise<Map<string, number>> {
+    const rows = await this.db({ organizationId }).membership.groupBy({
+      by: ['status'],
+      where: { organizationId },
+      _count: { _all: true },
+    });
+    return new Map(rows.map((r) => [r.status as string, r._count._all]));
+  }
+
+  async membershipJoinsByDay(organizationId: string, from: Date, to: Date): Promise<{ date: string; count: number }[]> {
+    const rows = await this.unscoped().$queryRaw<{ day: string; n: bigint }[]>`
+      SELECT to_char(date_trunc('day', joined_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS day, COUNT(*) AS n
+      FROM memberships
+      WHERE organization_id = ${organizationId}::uuid AND joined_at >= ${from} AND joined_at < ${to}
+      GROUP BY 1 ORDER BY 1`;
+    return rows.map((r) => ({ date: r.day, count: Number(r.n) }));
+  }
 }
