@@ -84,7 +84,7 @@ export function ModuleHost({ moduleKey, path = [] }: { moduleKey: string; path?:
           ...path.map((segment) => ({ title: segment })),
         ]}
       />
-      <Typography.Title level={3} className="!m-0">
+      <Typography.Title level={1} className="!m-0 !text-2xl">
         {installation.name}
       </Typography.Title>
       {View ? (

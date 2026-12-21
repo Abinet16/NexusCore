@@ -1,7 +1,20 @@
 'use client';
 
 import { CORE_PERMISSIONS } from '@nexuscore/contracts';
-import { Alert, App, Button, Descriptions, Drawer, Empty, Space, Table, type TableProps, Tag, Tooltip, Typography } from 'antd';
+import {
+  Alert,
+  App,
+  Button,
+  Descriptions,
+  Drawer,
+  Empty,
+  Space,
+  Table,
+  type TableProps,
+  Tag,
+  Tooltip,
+  Typography,
+} from 'antd';
 import Link from 'next/link';
 import { useState } from 'react';
 
@@ -157,7 +170,13 @@ export function MarketplacePage() {
         </div>
       ),
     },
-    { key: 'category', title: 'Category', dataIndex: 'category', responsive: ['md'], render: (v: string | null) => v ?? '—' },
+    {
+      key: 'category',
+      title: 'Category',
+      dataIndex: 'category',
+      responsive: ['md'],
+      render: (v: string | null) => v ?? '—',
+    },
     { key: 'version', title: 'Version', dataIndex: 'version', responsive: ['md'] },
     { key: 'status', title: 'Status', render: (_v, m) => <AvailabilityTag module={m} /> },
     {
@@ -194,7 +213,7 @@ export function MarketplacePage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <Typography.Title level={3} className="!mb-1">
+          <Typography.Title level={1} className="!mb-1 !text-2xl">
             Module marketplace
           </Typography.Title>
           <Typography.Text type="secondary">Add capabilities to your organization.</Typography.Text>
@@ -202,10 +221,20 @@ export function MarketplacePage() {
         <Link href={`${base}/modules/installed`}>Installed modules</Link>
       </div>
       {!canInstall ? (
-        <Alert type="info" showIcon title="You can browse modules, but installing requires the modules.install permission." />
+        <Alert
+          type="info"
+          showIcon
+          title="You can browse modules, but installing requires the modules.install permission."
+        />
       ) : null}
       {actionError ? (
-        <Alert type="error" showIcon role="alert" closable={{ onClose: () => setActionError(null) }} title={actionError} />
+        <Alert
+          type="error"
+          showIcon
+          role="alert"
+          closable={{ onClose: () => setActionError(null) }}
+          title={actionError}
+        />
       ) : null}
       {catalog.isError ? (
         <Alert
@@ -221,6 +250,7 @@ export function MarketplacePage() {
         />
       ) : (
         <Table<CatalogModule>
+          scroll={{ x: 'max-content' }}
           rowKey="key"
           columns={columns}
           dataSource={catalog.data ?? []}

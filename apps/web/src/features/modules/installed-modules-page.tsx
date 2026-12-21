@@ -1,7 +1,8 @@
 'use client';
 
 import { CORE_PERMISSIONS } from '@nexuscore/contracts';
-import { Alert, App, Button, Drawer, Empty, Skeleton, Space, Table, type TableProps, Tag, Typography } from 'antd';
+import { Alert, App, Button, Drawer, Empty, Space, Table, type TableProps, Tag, Typography } from 'antd';
+import { LoadingSkeleton } from '@/components/query-state';
 import Link from 'next/link';
 import { useState } from 'react';
 
@@ -59,7 +60,7 @@ function ConfigureDrawer({
       destroyOnHidden
     >
       {config.isPending ? (
-        <Skeleton active />
+        <LoadingSkeleton />
       ) : config.isError ? (
         <Alert
           type="error"
@@ -174,7 +175,12 @@ export function InstalledModulesPage() {
               </Button>
             ) : null}
             {canManage && m.status === 'active' ? (
-              <Button size="small" loading={deactivate.isPending && deactivate.variables === m.moduleKey} onClick={() => confirmDeactivate(m)} aria-label={`Disable ${m.name}`}>
+              <Button
+                size="small"
+                loading={deactivate.isPending && deactivate.variables === m.moduleKey}
+                onClick={() => confirmDeactivate(m)}
+                aria-label={`Disable ${m.name}`}
+              >
                 Disable
               </Button>
             ) : null}
@@ -193,10 +199,7 @@ export function InstalledModulesPage() {
                 size="small"
                 onClick={() => {
                   setActionError(null);
-                  reinstall.mutate(
-                    { key: m.moduleKey },
-                    { onError: (e) => setActionError(lifecycleError(e, m.name)) },
-                  );
+                  reinstall.mutate({ key: m.moduleKey }, { onError: (e) => setActionError(lifecycleError(e, m.name)) });
                 }}
                 aria-label={`Retry installing ${m.name}`}
               >
@@ -218,7 +221,7 @@ export function InstalledModulesPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <Typography.Title level={3} className="!mb-1">
+          <Typography.Title level={1} className="!mb-1 !text-2xl">
             Installed modules
           </Typography.Title>
           <Typography.Text type="secondary">Enable, configure or remove modules of this organization.</Typography.Text>
@@ -226,7 +229,13 @@ export function InstalledModulesPage() {
         <Link href={`${base}/modules`}>Browse marketplace</Link>
       </div>
       {actionError ? (
-        <Alert type="error" showIcon role="alert" closable={{ onClose: () => setActionError(null) }} title={actionError} />
+        <Alert
+          type="error"
+          showIcon
+          role="alert"
+          closable={{ onClose: () => setActionError(null) }}
+          title={actionError}
+        />
       ) : null}
       {installed.isError ? (
         <Alert
@@ -242,6 +251,7 @@ export function InstalledModulesPage() {
         />
       ) : (
         <Table<ModuleInstallation>
+          scroll={{ x: 'max-content' }}
           rowKey="moduleKey"
           columns={columns}
           dataSource={installed.data ?? []}
