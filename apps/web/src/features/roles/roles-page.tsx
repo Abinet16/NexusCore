@@ -148,7 +148,7 @@ export function RolesPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <Typography.Title level={2} className="!mb-1">
+          <Typography.Title level={1} className="!mb-1 !text-2xl">
             Roles & permissions
           </Typography.Title>
           <Typography.Text type="secondary">

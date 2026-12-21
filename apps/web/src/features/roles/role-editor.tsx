@@ -185,7 +185,9 @@ export function RoleEditor({
           </Form.Item>
         </Form>
         <div>
-          <Typography.Title level={5}>Permissions ({permissionKeys.length})</Typography.Title>
+          <Typography.Title level={3} className="!text-base">
+            Permissions ({permissionKeys.length})
+          </Typography.Title>
           <PermissionMatrix
             catalog={catalog}
             value={permissionKeys}
