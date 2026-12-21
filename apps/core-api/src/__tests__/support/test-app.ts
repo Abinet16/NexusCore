@@ -75,8 +75,11 @@ export async function startCoreApi(
     BILLING_INTERNAL_URL: billing.url,
     ...env,
   });
-  const builder = Test.createTestingModule({ imports: [AppModule.forRoot(config, silentLogger, { serverModules: (options.serverModules ?? []) as never })] });
-  if (options.manifests) builder.overrideProvider(MODULE_MANIFESTS).useValue(options.manifests);
+  const builder = Test.createTestingModule({
+    imports: [AppModule.forRoot(config, silentLogger, { serverModules: (options.serverModules ?? []) as never })],
+  });
+  // tests start with an empty registry (the production bundle has the real modules) unless they bring their own manifests
+  builder.overrideProvider(MODULE_MANIFESTS).useValue(options.manifests ?? []);
   const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>({ logger: false });
   configureServiceApp(app, {
