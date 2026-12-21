@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { NextConfig } from 'next';
 
 import { edgeRewrites, edgeTargetsFromEnv } from './src/lib/edge-routes';
+import { securityHeaders } from './src/lib/security-headers';
 
 /**
  * Same-origin API proxy (ARCHITECTURE §6.1): rewrites are resolved at BUILD time from
@@ -20,6 +21,9 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   transpilePackages: ['@nexuscore/ui', '@nexuscore/module-project-management', '@nexuscore/module-reporting-analytics'],
   ...(standalone ? { output: 'standalone', outputFileTracingRoot: join(__dirname, '../..') } : {}),
+  async headers() {
+    return [{ source: '/:path*', headers: securityHeaders(process.env.NODE_ENV === 'production') }];
+  },
   async rewrites() {
     return { beforeFiles: edgeRewrites(edgeTargetsFromEnv()), afterFiles: [], fallback: [] };
   },
