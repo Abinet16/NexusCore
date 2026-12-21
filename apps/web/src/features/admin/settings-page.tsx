@@ -1,13 +1,14 @@
 'use client';
 
 import type { SettingsMap } from '@nexuscore/contracts';
-import { Alert, App, Button, Card, Form, Input, InputNumber, Skeleton, Switch, Typography } from 'antd';
+import { Alert, App, Button, Card, Form, Input, InputNumber, Switch, Typography } from 'antd';
+import { LoadingSkeleton, QueryError } from '@/components/query-state';
 
 import { errorMessage } from '@/lib/error-messages';
 
 import { useRedirectWhenUnauthenticated } from '../session/use-session-actions';
 import { usePlatformAccess } from './access';
-import { AdminPageHeader, QueryError } from './admin-ui';
+import { AdminPageHeader } from './admin-ui';
 import { useAdminSettings, useUpdateAdminSettings } from './api';
 
 const LABELS: Record<string, string> = {
@@ -82,7 +83,7 @@ export function AdminSettingsPage() {
       <AdminPageHeader title="Platform settings" description="Platform-wide configuration." />
       <Card>
         {settings.isPending ? (
-          <Skeleton active />
+          <LoadingSkeleton />
         ) : settings.isError ? (
           <QueryError error={settings.error} retry={() => void settings.refetch()} />
         ) : (

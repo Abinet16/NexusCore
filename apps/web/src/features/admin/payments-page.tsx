@@ -1,13 +1,14 @@
 'use client';
 
 import { type AdminPaymentView, PAGE_SIZE_DEFAULT, type PaymentStatus } from '@nexuscore/contracts';
-import { Button, Card, Descriptions, Drawer, Input, Select, Skeleton, Space, type TableProps, Tag } from 'antd';
+import { Button, Card, Descriptions, Drawer, Input, Select, Space, type TableProps, Tag } from 'antd';
+import { LoadingSkeleton, QueryError } from '@/components/query-state';
 import { useState } from 'react';
 
 import { formatDateTime } from '../authorization/format';
 import { formatMoney } from '../billing/format';
 import { useRedirectWhenUnauthenticated } from '../session/use-session-actions';
-import { AdminPageHeader, AdminTable, QueryError } from './admin-ui';
+import { AdminPageHeader, AdminTable } from './admin-ui';
 import { type AdminPaymentsQuery, useAdminPayment, useAdminPayments } from './api';
 
 export const PAYMENT_STATUSES: readonly PaymentStatus[] = [
@@ -44,7 +45,7 @@ function PaymentDrawer({ paymentId, onClose }: { paymentId: string | null; onClo
   return (
     <Drawer open={paymentId !== null} onClose={onClose} size={520} title="Payment" destroyOnHidden>
       {detail.isPending ? (
-        <Skeleton active />
+        <LoadingSkeleton />
       ) : detail.isError ? (
         <QueryError error={detail.error} retry={() => void detail.refetch()} />
       ) : p ? (

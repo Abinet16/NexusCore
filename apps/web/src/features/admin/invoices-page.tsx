@@ -1,27 +1,15 @@
 'use client';
 
 import { type AdminInvoiceSummaryView, type InvoiceStatus, PAGE_SIZE_DEFAULT } from '@nexuscore/contracts';
-import {
-  App,
-  Button,
-  Card,
-  Descriptions,
-  Drawer,
-  Input,
-  Select,
-  Skeleton,
-  Space,
-  Table,
-  type TableProps,
-  Tag,
-} from 'antd';
+import { App, Button, Card, Descriptions, Drawer, Input, Select, Space, Table, type TableProps, Tag } from 'antd';
+import { LoadingSkeleton, QueryError } from '@/components/query-state';
 import { useState } from 'react';
 
 import { formatDate, formatDateTime } from '../authorization/format';
 import { formatMoney } from '../billing/format';
 import { useRedirectWhenUnauthenticated } from '../session/use-session-actions';
 import { usePlatformAccess } from './access';
-import { AdminPageHeader, AdminTable, QueryError, ReasonModal } from './admin-ui';
+import { AdminPageHeader, AdminTable, ReasonModal } from './admin-ui';
 import { type AdminInvoicesQuery, useAdminInvoice, useAdminInvoices, useVoidInvoice } from './api';
 
 const STATUSES: readonly InvoiceStatus[] = ['draft', 'open', 'paid', 'void', 'uncollectible'];
@@ -53,7 +41,7 @@ function InvoiceDrawer({ invoiceId, onClose }: { invoiceId: string | null; onClo
       destroyOnHidden
     >
       {detail.isPending ? (
-        <Skeleton active />
+        <LoadingSkeleton />
       ) : detail.isError ? (
         <QueryError error={detail.error} retry={() => void detail.refetch()} />
       ) : inv ? (
@@ -72,6 +60,7 @@ function InvoiceDrawer({ invoiceId, onClose }: { invoiceId: string | null; onClo
             {inv.voidedAt ? <Descriptions.Item label="Voided">{formatDateTime(inv.voidedAt)}</Descriptions.Item> : null}
           </Descriptions>
           <Table
+            scroll={{ x: 'max-content' }}
             size="small"
             rowKey="id"
             aria-label="Invoice items"

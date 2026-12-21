@@ -2,20 +2,8 @@
 
 import type { AdminOrganizationSummary, OrganizationStatus } from '@nexuscore/contracts';
 import { PAGE_SIZE_DEFAULT } from '@nexuscore/contracts';
-import {
-  App,
-  Button,
-  Card,
-  Descriptions,
-  Drawer,
-  Input,
-  Select,
-  Skeleton,
-  Space,
-  type TableProps,
-  Tag,
-  Typography,
-} from 'antd';
+import { App, Button, Card, Descriptions, Drawer, Input, Select, Space, type TableProps, Tag, Typography } from 'antd';
+import { LoadingSkeleton, QueryError } from '@/components/query-state';
 import { useState } from 'react';
 
 import { errorMessage } from '@/lib/error-messages';
@@ -23,7 +11,7 @@ import { errorMessage } from '@/lib/error-messages';
 import { formatDateTime } from '../authorization/format';
 import { useRedirectWhenUnauthenticated } from '../session/use-session-actions';
 import { usePlatformAccess } from './access';
-import { AdminPageHeader, AdminTable, QueryError, ReasonModal } from './admin-ui';
+import { AdminPageHeader, AdminTable, ReasonModal } from './admin-ui';
 import {
   type AdminOrganizationsQuery,
   useAdminOrganization,
@@ -66,7 +54,7 @@ function OrganizationDrawer({ organizationId, onClose }: { organizationId: strin
       destroyOnHidden
     >
       {detail.isPending ? (
-        <Skeleton active />
+        <LoadingSkeleton />
       ) : detail.isError ? (
         <QueryError error={detail.error} retry={() => void detail.refetch()} />
       ) : org ? (
@@ -87,7 +75,9 @@ function OrganizationDrawer({ organizationId, onClose }: { organizationId: strin
           </Descriptions>
 
           <div>
-            <Typography.Title level={5}>Installed modules</Typography.Title>
+            <Typography.Title level={3} className="!text-base">
+              Installed modules
+            </Typography.Title>
             {org.modules.length === 0 ? (
               <Typography.Text type="secondary">No modules installed.</Typography.Text>
             ) : (

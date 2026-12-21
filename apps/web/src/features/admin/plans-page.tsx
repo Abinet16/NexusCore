@@ -11,13 +11,13 @@ import {
   InputNumber,
   Modal,
   Select,
-  Skeleton,
   Space,
   Switch,
   Table,
   type TableProps,
   Tag,
 } from 'antd';
+import { LoadingSkeleton, QueryError } from '@/components/query-state';
 import { useState } from 'react';
 
 import { errorMessage } from '@/lib/error-messages';
@@ -25,7 +25,7 @@ import { errorMessage } from '@/lib/error-messages';
 import { formatPrice } from '../billing/format';
 import { useRedirectWhenUnauthenticated } from '../session/use-session-actions';
 import { usePlatformAccess } from './access';
-import { AdminPageHeader, QueryError } from './admin-ui';
+import { AdminPageHeader } from './admin-ui';
 import { useAddPlanPrice, useAdminPlans, useCreatePlan, useUpdatePlan } from './api';
 
 interface PlanForm {
@@ -342,7 +342,7 @@ export function AdminPlansPage() {
         </div>
         {plans.isError ? <QueryError error={plans.error} retry={() => void plans.refetch()} /> : null}
         {plans.isPending ? (
-          <Skeleton active />
+          <LoadingSkeleton />
         ) : (
           <Table<AdminPlan>
             rowKey="id"

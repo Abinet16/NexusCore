@@ -1,13 +1,14 @@
 'use client';
 
 import { ADMIN_MODULE_STATUSES, type AdminUpdateModuleRequest } from '@nexuscore/contracts';
-import { App, Card, Radio, Skeleton, Table, type TableProps, Tag } from 'antd';
+import { App, Card, Radio, Table, type TableProps, Tag } from 'antd';
+import { LoadingSkeleton, QueryError } from '@/components/query-state';
 
 import { errorMessage } from '@/lib/error-messages';
 
 import { useRedirectWhenUnauthenticated } from '../session/use-session-actions';
 import { usePlatformAccess } from './access';
-import { AdminPageHeader, QueryError } from './admin-ui';
+import { AdminPageHeader } from './admin-ui';
 import { type AdminModuleSummary, useAdminModules, useSetModuleStatus } from './api';
 
 type ModuleStatus = AdminUpdateModuleRequest['status'];
@@ -91,7 +92,7 @@ export function AdminModulesPage() {
       <Card>
         {modules.isError ? <QueryError error={modules.error} retry={() => void modules.refetch()} /> : null}
         {modules.isPending ? (
-          <Skeleton active />
+          <LoadingSkeleton />
         ) : (
           <Table<AdminModuleSummary>
             rowKey="key"

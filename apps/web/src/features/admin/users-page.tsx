@@ -2,20 +2,8 @@
 
 import type { AdminUserSummary, PlatformRole } from '@nexuscore/contracts';
 import { PAGE_SIZE_DEFAULT } from '@nexuscore/contracts';
-import {
-  App,
-  Button,
-  Card,
-  Descriptions,
-  Drawer,
-  Input,
-  Select,
-  Skeleton,
-  Space,
-  type TableProps,
-  Tag,
-  Typography,
-} from 'antd';
+import { App, Button, Card, Descriptions, Drawer, Input, Select, Space, type TableProps, Tag, Typography } from 'antd';
+import { LoadingSkeleton, QueryError } from '@/components/query-state';
 import { useState } from 'react';
 
 import { errorMessage } from '@/lib/error-messages';
@@ -23,7 +11,7 @@ import { errorMessage } from '@/lib/error-messages';
 import { formatDateTime } from '../authorization/format';
 import { useRedirectWhenUnauthenticated } from '../session/use-session-actions';
 import { usePlatformAccess } from './access';
-import { AdminPageHeader, AdminTable, QueryError } from './admin-ui';
+import { AdminPageHeader, AdminTable } from './admin-ui';
 import { type AdminUsersQuery, useAdminUser, useAdminUsers, useDisableUser, useEnableUser } from './api';
 
 const ROLE_LABEL: Record<PlatformRole, string> = {
@@ -62,7 +50,7 @@ function UserDrawer({ userId, onClose }: { userId: string | null; onClose: () =>
   return (
     <Drawer open={userId !== null} onClose={onClose} size={520} title={user?.name ?? 'User'} destroyOnHidden>
       {detail.isPending ? (
-        <Skeleton active />
+        <LoadingSkeleton />
       ) : detail.isError ? (
         <QueryError error={detail.error} retry={() => void detail.refetch()} />
       ) : user ? (
@@ -78,7 +66,9 @@ function UserDrawer({ userId, onClose }: { userId: string | null; onClose: () =>
             <Descriptions.Item label="Created">{formatDateTime(user.createdAt)}</Descriptions.Item>
           </Descriptions>
           <div>
-            <Typography.Title level={5}>Memberships</Typography.Title>
+            <Typography.Title level={3} className="!text-base">
+              Memberships
+            </Typography.Title>
             {user.memberships.length === 0 ? (
               <Typography.Text type="secondary">Not a member of any organization.</Typography.Text>
             ) : (

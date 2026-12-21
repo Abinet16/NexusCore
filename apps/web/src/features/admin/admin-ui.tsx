@@ -1,13 +1,16 @@
 'use client';
 
 import type { UseQueryResult } from '@tanstack/react-query';
-import { Alert, Button, Form, Input, Modal, Table, type TableProps, Typography } from 'antd';
+import { Alert, Form, Input, Modal, Table, type TableProps, Typography } from 'antd';
 import type { ReactNode } from 'react';
 
+import { QueryError } from '@/components/query-state';
 import { errorMessage } from '@/lib/error-messages';
 
 import type { Page } from './api';
 import { usePlatformAccess } from './access';
+
+export { QueryError };
 
 export const SHORT_ID = (value: string) => value.slice(0, 8);
 
@@ -26,7 +29,7 @@ export function AdminPageHeader({
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <Typography.Title level={2} className="!mb-1">
+          <Typography.Title level={1} className="!mb-1 !text-2xl">
             {title}
           </Typography.Title>
           {description ? <Typography.Text type="secondary">{description}</Typography.Text> : null}
@@ -41,23 +44,6 @@ export function AdminPageHeader({
         />
       ) : null}
     </div>
-  );
-}
-
-export function QueryError({ error, retry }: { error: unknown; retry: () => void }) {
-  return (
-    <Alert
-      type="error"
-      showIcon
-      role="alert"
-      className="!mb-4"
-      title={errorMessage(error)}
-      action={
-        <Button size="small" onClick={retry}>
-          Retry
-        </Button>
-      }
-    />
   );
 }
 
