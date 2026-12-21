@@ -15,6 +15,7 @@ export function DashboardShell({
   headerStart,
   headerEnd,
   sider,
+  navLabel = 'Workspace',
   children,
 }: {
   title?: string;
@@ -24,6 +25,8 @@ export function DashboardShell({
   /** Right side of the header (e.g. user menu). */
   headerEnd?: ReactNode;
   sider?: ReactNode;
+  /** Accessible name of the sider navigation landmark. */
+  navLabel?: string;
   children: ReactNode;
 }) {
   return (
@@ -39,7 +42,7 @@ export function DashboardShell({
           NexusCore
         </Link>
         {sider ? (
-          <nav aria-label="Workspace" className="px-3 py-2">
+          <nav aria-label={navLabel} className="px-3 py-2">
             {sider}
           </nav>
         ) : null}
