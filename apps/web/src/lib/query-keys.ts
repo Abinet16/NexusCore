@@ -53,6 +53,16 @@ export const queryKeys = {
     settings: (orgId: string) => ['tenant', orgId, 'settings'] as const,
     permissionCatalog: (orgId: string) => ['tenant', orgId, 'permissions'] as const,
   },
+  /** Platform administration (`/admin/**`); every admin mutation invalidates the whole prefix. */
+  admin: {
+    all: ['admin'] as const,
+    list: (area: string, query: object) => ['admin', area, 'list', query] as const,
+    detail: (area: string, id: string) => ['admin', area, 'detail', id] as const,
+    plans: (includeInactive: boolean) => ['admin', 'plans', 'list', includeInactive] as const,
+    modules: () => ['admin', 'modules', 'list'] as const,
+    settings: () => ['admin', 'settings'] as const,
+    auditLogs: (filters: object) => ['admin', 'audit-logs', 'list', filters] as const,
+  },
   billing: {
     publicPlans: () => ['billing', 'public-plans'] as const,
   },
