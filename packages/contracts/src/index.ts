@@ -10,6 +10,7 @@ export * from './auth/users.js';
 export * from './auth/credentials.js';
 export * from './auth/rbac.js';
 export * from './audit/audit-logs.js';
+export * from './admin/admin.js';
 export * from './settings/registry.js';
 export * from './tenancy/organizations.js';
 export * from './notifications/email.js';
