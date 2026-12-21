@@ -14,7 +14,7 @@ Last updated: 2026-12-18 (Phase 7 complete)
 | 6 | Payment integrations & invoicing | **Implemented (P6-1…P6-10) on main**; known gaps listed in BILLING.md “Phase 6” | See “Phase 6 — status” below |
 | 7 | Audit logs, settings & notifications | **Implemented (P7-1…P7-4)**, committed on main | See “Phase 7 — status” below |
 | 8 | Plugin & module infrastructure | **In progress (P8-1…P8-6 done)**, committed on main | See “Phase 8 — status” below |
-| 9 | Frontend dashboard & administration | **In progress (P9-1 done)** | See “Phase 9 — status” below |
+| 9 | Frontend dashboard & administration | **In progress (P9-1, P9-2a done)** | See “Phase 9 — status” below |
 | 10 | Example business modules | Not started | |
 | 11 | Security & quality assurance | Not started | |
 | 12 | Deployment & documentation | Not started | |
@@ -390,8 +390,9 @@ Deviations: no Idempotency-Key enforcement (P6-2); hard meters not enforced (P5-
 | Item | State |
 |---|---|
 | P9-1 web: organization overview dashboard (plan/subscription, usage vs limits, members, latest invoices, modules, recent activity — each card gated by `/context` permissions, with skeleton / empty / error+retry states) and the dashboard widgets extension point (`features/modules/widget-registry.ts` `MODULE_WIDGETS`, rendered only for modules `active` in `/context`, per-widget error boundary), with unit tests | Done |
+| P9-2a backend for the platform admin area (web UI is P9-2b). core-api: `GET /admin/organizations[/:organizationId]`, `POST …/suspend` (reason required) and `…/reactivate` (org status + `suspended_at/reason`, audit `platform.organization_*`, outbox `organization.status_changed`; enforced per request so tenant routes answer 403 `ORGANIZATION_SUSPENDED` at once), `GET /admin/users[/:userId]` (search, status/role filters, memberships) next to the existing disable/enable, `PATCH /admin/modules/:moduleKey` (platform-wide `active\|deprecated\|disabled`, audit `platform.module_status_changed`, `platformEnabled` flag on the registry list). billing-service: `GET /admin/billing/payments[/:id]` and `GET /admin/billing/invoices[/:id]` (cross-tenant, filters, page envelope). Reused unchanged: plans/prices/entitlements/archive, subscriptions list + transition, refund, invoice void, `/admin/settings`, `/admin/audit-logs`, user disable/enable. Contracts: `packages/contracts/src/admin/admin.ts` + admin payment/invoice schemas/views in `billing/api.ts`. Integration tests: `admin-platform.int.test.ts` (core, 9) and `admin-billing.int.test.ts` (billing, 7): 403 matrix for non-admins on every admin route, support read-only, filters/validation, audits | Done |
 
-**Known gaps:** no module contributes widgets yet (registry empty until Phase 10); the web app has its own widget types mirroring `WebWidgetDefinition` (no `@nexuscore/plugin-sdk` dependency, eager components only); the activity card loads the audit page size (25) and shows 5; no browser run of the dashboard.
+**Known gaps:** no module contributes widgets yet (registry empty until Phase 10); the web app has its own widget types mirroring `WebWidgetDefinition` (no `@nexuscore/plugin-sdk` dependency, eager components only); the activity card loads the audit page size (25) and shows 5; no browser run of the dashboard. P9-2a: no admin impersonation (PRD); org list has no plan column (plan lives in billing: use `/admin/billing/subscriptions?organizationId=`); no `mark-uncollectible`, billing-settings or webhook-replay admin additions; disabling a module does not stop existing installations; admin reads are not individually audited (mutations are).
 
 ## Database changes
 
