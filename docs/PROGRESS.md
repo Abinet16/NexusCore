@@ -16,7 +16,7 @@ Last updated: 2026-12-21 (P11-1 security test matrix, pen-test review, scans)
 | 8 | Plugin & module infrastructure | **In progress (P8-1…P8-6 done)**, committed on main | See “Phase 8 — status” below |
 | 9 | Frontend dashboard & administration | **Done (P9-1, P9-2a, P9-2b, P9-3, P9-4)** | See “Phase 9 — status” below |
 | 10 | Example business modules | **Done (P10-1, P10-2)** | See “Phase 10 — status” below |
-| 11 | Security & quality assurance | **In progress (P11-1 done)** | See “Phase 11 — status” below |
+| 11 | Security & quality assurance | **In progress (P11-1, P11-2 done; mTLS deferred to Phase 12)** | See “Phase 11 — status” below |
 | 12 | Deployment & documentation | Not started | |
 
 ## Phase 1 deliverables
@@ -423,13 +423,15 @@ Deviations: no Idempotency-Key enforcement (P6-2); hard meters not enforced (P5-
 | Item | State |
 |---|---|
 | P11-1 SECURITY §4 test matrix, pen-test style review, scans | **Done.** All 11 rows Covered: [`SECURITY-TEST-MATRIX.md`](./SECURITY-TEST-MATRIX.md) maps every row to tests with file:line. Review and findings (7 fixed, 9 recommendations, 3 accepted): [`SECURITY-REVIEW-P11.md`](./SECURITY-REVIEW-P11.md) |
-| P11-2 RLS, mTLS | Not started |
+| P11-2 RLS, mTLS | **RLS done; mTLS deferred.** Postgres RLS on all 23 tenant-owned tables (core 11 incl. `pm_*`/`ra_*`, billing 12): policy on transaction-local `app.current_organization_id` / `app.bypass_rls`, FORCE'd, runtime roles non-owner. Tenant client runs every operation in the org context; the system client (platform admin, worker, webhook correlation, scans) sets the bypass — full list in [MULTI-TENANCY §8.3](./MULTI-TENANCY.md). Migrations `20261221130000_row_level_security` (db-core, db-billing) applied to the dev DB; drift clean. Tests: `db-core`/`db-billing` `rls.int.test.ts` (runtime role, raw SQL), core-api `rls.int.test.ts`, service-kit `rls.test.ts`. Not under RLS (follow-up): hybrid nullable-org tables `audit_logs`, `notifications`, `roles`, `outbox_events`, `webhook_events`. **mTLS for internal traffic: not implemented, plan documented** (SECURITY §3.10a, ARCHITECTURE §14) — deferred to Phase 12 deployment (`INTERNAL_TLS_ENABLED=true` stays rejected at boot). Also done here: R-5 fake payment provider opt-in (`FAKE_PAYMENT_PROVIDER_ENABLED`), R-2 `AUTH_TRUSTED_PROXIES` documented in `.env.example`/Compose env |
 | P11-3 load test | Not started |
 | P11-4 platform 2FA, breached-password check | Not started |
 
 **New tests (P11-1):** core-api `security-matrix.int.test.ts` (12: tampered `ui.last_organization_id`, response/error exposure, cookie flags, CSRF, case-variant internal/admin paths, preview rate limit per client); billing-service `security-matrix.int.test.ts` (16: router-generated route matrix, org A × org B invoice ids, spoofed success returns, return-URL validation, response exposure, CSRF, internal casing); service-kit `http-pipeline.test.ts` (+4: case-insensitive gate, `originGuard`) and `access-log.test.ts` (1); web `security-headers.test.ts` (2).
 
 **Vulnerabilities fixed (most severe first):** F-1 internal routes reachable on the public port with a case-variant path (`/Internal/v1/*`; needs a valid service token) · F-2 no `Origin` check on cookie-authenticated mutations (new `originGuard` in service-kit, both services) · F-3 web app sent no CSP/HSTS/frame/nosniff headers (`apps/web/src/lib/security-headers.ts`) · F-4 client-supplied checkout `successUrl`/`cancelUrl` forwarded to providers (now same-origin only) · F-5 `trust proxy` never configured (preview rate limit was one global bucket; honours `AUTH_TRUSTED_PROXIES` now) · F-6 case-sensitive admin default-deny regex · F-7 Prisma CLI CVEs (below).
+
+**New config (P11-2 / R-5):** billing-service and worker `FAKE_PAYMENT_PROVIDER_ENABLED` (default false; registers the FakePaymentProvider only outside production; refuses to boot in production) and `FAKE_PROVIDER_WEBHOOK_SECRET` (no default; required when enabled unless `NODE_ENV=test`). **Developers who used the fake provider locally must now set both in `apps/billing-service/.env` and `apps/worker/.env`.** The Playwright config sets them for the e2e stack (`E2E_FAKE_PROVIDER_WEBHOOK_SECRET`, default `e2e-fake-webhook-secret`); the billing/worker jest setups enable the flag for integration tests.
 
 **Operational notes:** the browser origin must equal `APP_URL` for mutations (already required by Better Auth `trustedOrigins`); set `AUTH_TRUSTED_PROXIES` in deployments (R-2). Open recommendations R-1…R-9 (nonce CSP, webhook/public rate limits, per-email sign-in throttle, opt-in fake payment provider, session-token exposure in `list-sessions`, …) are in the review document.
 

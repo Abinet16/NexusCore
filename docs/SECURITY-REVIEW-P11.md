@@ -19,14 +19,14 @@ Status: **Fixed** (code/config change + regression test), **Recommendation** (op
 | F-6 | Low | Admin default-deny regex was case-sensitive (latent fail-open for any future undecorated `/admin` route) | Fixed |
 | F-7 | High (scanner) / low real risk | Prisma 6 CLI transitive deps `deepmerge-ts` 7.1.5, `effect` 3.21.0 | Fixed (overrides, verified) |
 | R-1 | Low | CSP still needs `'unsafe-inline'` for scripts/styles (Next bootstrap + Ant Design CSS-in-JS) | Recommendation |
-| R-2 | Medium (deploy) | `AUTH_TRUSTED_PROXIES` unset in Compose/prod: Better Auth trusts a single-entry `X-Forwarded-For` | Recommendation |
+| R-2 | Medium (deploy) | `AUTH_TRUSTED_PROXIES` unset in Compose/prod: Better Auth trusts a single-entry `X-Forwarded-For` | Documented (P11-2: `.env.example` + Compose env; value to be set at deployment, P12-1) |
 | R-3 | Medium | No rate limiting on webhooks, public plans and internal endpoints (SECURITY §2 promises Throttler) | Recommendation |
 | R-4 | Low–Medium | Sign-in is rate limited per IP only (SECURITY §3.1 says per IP **and** per email) | Recommendation |
-| R-5 | Medium (misconfig) | `FakePaymentProvider` (default webhook secret) is registered whenever `NODE_ENV != production` | Recommendation |
+| R-5 | Medium (misconfig) | `FakePaymentProvider` (default webhook secret) is registered whenever `NODE_ENV != production` | **Fixed (P11-2)** |
 | R-6 | Low | Module table prefix = initials, collisions possible (`project-management` / `payment-methods` → `pm_`) | Recommendation |
 | R-7 | Low | `PLUGIN_NOTIFICATIONS` only checks that the type prefix is *a* registered module, not the caller | Recommendation |
 | R-8 | Low | Better Auth `GET /api/auth/list-sessions` returns raw session tokens to JS (HttpOnly bypass after an XSS) | Recommendation |
-| R-9 | Info | Breached-password check and platform 2FA are P11-4; mTLS/RLS are P11-2 | Tracked |
+| R-9 | Info | Breached-password check and platform 2FA are P11-4; RLS done in P11-2, mTLS deferred to Phase 12 (plan in SECURITY §3.10a) | Tracked |
 | A-1 | Info | ArifPay notify token is static per secret (replayable) | Accepted |
 | A-2 | Info | Webhook provider enumeration (404 unknown vs 400 bad signature) | Accepted |
 | A-3 | Info | Compose sets `SWAGGER_ENABLED=true` for the local stack | Accepted (production default is off) |
@@ -117,7 +117,7 @@ Tests: core `security-matrix.int.test.ts:247`, billing admin matrix (casing vari
 * **R-1 Nonce-based CSP.** Issue a per-request nonce in `proxy.ts`, pass it to Next (`script-src 'nonce-…'
   'strict-dynamic'`) and to Ant Design's CSS-in-JS (`StyleProvider nonce`), then drop `'unsafe-inline'`. Requires
   dynamic rendering for pages; measure the cost first.
-* **R-2 Set `AUTH_TRUSTED_PROXIES`** in the Compose/k8s reference (P12-1) to the web/ingress CIDRs and make the
+* **R-2 (documented in P11-2: `apps/core-api/.env.example`, `infra/compose/env/core-api.env`; the actual CIDRs are a deployment value, P12-1) Set `AUTH_TRUSTED_PROXIES`** in the Compose/k8s reference (P12-1) to the web/ingress CIDRs and make the
   ingress overwrite (not append) `X-Forwarded-For`. Without it Better Auth trusts a single-entry header, so a client
   reaching core-api directly can rotate IPs to dodge the sign-in limit; behind the web rewrite the header has two
   entries and is ignored (limit degrades to "unknown client").
@@ -127,7 +127,7 @@ Tests: core `security-matrix.int.test.ts:247`, billing admin matrix (casing vari
   `FixedWindowRateLimiter` pattern in billing.
 * **R-4 Per-email sign-in throttling / progressive delay** (credential stuffing across many IPs against one account);
   Better Auth's limiter keys by IP only.
-* **R-5 Make the fake payment provider opt-in.** `buildProviders` registers it for every `NODE_ENV != production`
+* **R-5 (fixed in P11-2: `FAKE_PAYMENT_PROVIDER_ENABLED=true` required, never in production — boot refused —, no default secret outside `NODE_ENV=test`; tests in billing-service/worker `config.test.ts` and `payments.test.ts`) Make the fake payment provider opt-in.** `buildProviders` registers it for every `NODE_ENV != production`
   with default secret `dev-fake-webhook-secret`. All Dockerfiles/Compose set `NODE_ENV=production`, but a container
   started without it would accept forged "paid" webhooks. Require an explicit `FAKE_PROVIDER_ENABLED=true` (no
   default secret) and refuse to boot when real provider keys are configured together with the fake.
@@ -139,7 +139,7 @@ Tests: core `security-matrix.int.test.ts:247`, billing admin matrix (casing vari
 * **R-8 Better Auth `list-sessions`** returns every session `token` of the caller to JavaScript. After an XSS this
   yields session theft that `HttpOnly` was meant to prevent. Strip `token` in an after-hook (the UI needs only
   id/ip/user agent/dates) or expose a sanitised `/me/sessions`.
-* **R-9** Breached-password check (HIBP) and platform-role 2FA: P11-4. mTLS for internal traffic and RLS: P11-2.
+* **R-9** Breached-password check (HIBP) and platform-role 2FA: P11-4. RLS: done in P11-2; mTLS for internal traffic: plan documented, deployment in Phase 12.
 
 ## Accepted
 

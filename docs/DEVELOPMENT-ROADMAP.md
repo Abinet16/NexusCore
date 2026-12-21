@@ -142,7 +142,7 @@ Notes: billing-service work (P5/P6) starts once core-api exposes `/internal/v1/a
 | ID | Item | Owner |
 |---|---|---|
 | P11-1 | Complete SECURITY §4 test matrix, pen-test style review, dependency/container scans clean | QA |
-| P11-2 | Postgres RLS defence-in-depth (MULTI-TENANCY §8), mTLS for internal traffic in staging | BE + ARCH + QA |
+| P11-2 | Postgres RLS defence-in-depth (MULTI-TENANCY §8) — **done**; mTLS for internal traffic in staging — plan documented (SECURITY §3.10a), implementation deferred to Phase 12 deployment | BE + ARCH + QA |
 | P11-3 | Load test (p95 targets), authz cache hit ratio verification | QA |
 | P11-4 | 2FA for platform roles, breached-password check | AUTH |
 
