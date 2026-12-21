@@ -51,10 +51,11 @@ Shared helpers: `apps/web/e2e/support/` (`mailpit.ts`, `flows.ts`, `admin-creden
 ### Limits
 
 * **Billing / payment provider.** No real Stripe/Chapa/ArifPay sandbox keys. billing-service registers its built-in
-  `FakePaymentProvider` outside production (`NODE_ENV` development/test; keys empty). The spec exercises the real checkout
+  `FakePaymentProvider` only when `FAKE_PAYMENT_PROVIDER_ENABLED=true` (opt-in, never with `NODE_ENV=production`;
+  `apps/web/playwright.config.ts` sets it, and the secret, for billing-service and the worker; keys empty). The spec exercises the real checkout
   (invoice, payment, provider session, return page polling) but the hosted page host `fake-pay.test` does not exist, so
   the test fulfils that one request with a stub, and posts the provider's "payment succeeded" webhook itself, signed with
-  the fake provider's secret (`FAKE_PROVIDER_WEBHOOK_SECRET`, default `dev-fake-webhook-secret`). Real provider redirect
+  the fake provider's secret (`FAKE_PROVIDER_WEBHOOK_SECRET`; e2e value `E2E_FAKE_PROVIDER_WEBHOOK_SECRET`, default `e2e-fake-webhook-secret`; the fake has no default secret outside `NODE_ENV=test`). Real provider redirect
   pages, 3-D Secure and real webhook payloads are not covered (adapter unit/integration tests cover the signatures).
 * **Modules.** The registry is empty until the first plugin exists (Phase 10), so no module can be installed in the stack.
   The install-and-activate test is skipped with that reason; the catalog/empty-state/nav and "unknown module → 404"
@@ -69,4 +70,6 @@ Shared helpers: `apps/web/e2e/support/` (`mailpit.ts`, `flows.ts`, `admin-creden
 
 The `e2e-web` job in `.github/workflows/ci.yml` already provides Postgres, Redis and Mailpit service containers, builds,
 migrates, seeds and runs `pnpm --filter @nexuscore/web test:e2e`, so the P9 specs run there unchanged. Needs: a
-`NODE_ENV=development` billing-service (the default from `.env.example`) for the fake provider.
+non-production billing-service for the fake provider; the Playwright config enables it, so the job needs no extra env.
+With `E2E_REUSE_SERVERS=1` you must start billing-service and the worker yourself with
+`FAKE_PAYMENT_PROVIDER_ENABLED=true` and `FAKE_PROVIDER_WEBHOOK_SECRET=e2e-fake-webhook-secret`.

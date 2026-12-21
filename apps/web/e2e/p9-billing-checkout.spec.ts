@@ -15,8 +15,8 @@ import { expect, test } from '@playwright/test';
 import { createOrganization, newUser, organizationId, registerAndVerify, uniqueSuffix } from './support/flows';
 
 const BILLING_URL = process.env.E2E_BILLING_URL ?? 'http://127.0.0.1:4300';
-// Dev default of FAKE_PROVIDER_WEBHOOK_SECRET (apps/billing-service/src/config/billing-service.config.ts)
-const FAKE_WEBHOOK_SECRET = process.env.FAKE_PROVIDER_WEBHOOK_SECRET ?? 'dev-fake-webhook-secret';
+// Same secret playwright.config.ts hands to billing-service + worker (the fake provider has no default secret outside tests)
+const FAKE_WEBHOOK_SECRET = process.env.E2E_FAKE_PROVIDER_WEBHOOK_SECRET ?? 'e2e-fake-webhook-secret';
 const FAKE_CHECKOUT_HOST = 'fake-pay.test';
 
 test('billing: choose a paid plan → checkout starts with a pending invoice → webhook settles it → plan active', async ({

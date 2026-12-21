@@ -217,6 +217,7 @@ jobs:
       - name: Install Chromium system dependencies (cached browser)
         if: steps.playwright-cache.outputs.cache-hit == 'true'
         run: pnpm --filter @nexuscore/web exec playwright install-deps chromium
+      # the Playwright config opts billing-service + worker into the FakePaymentProvider (FAKE_PAYMENT_PROVIDER_ENABLED, R-5)
       - name: Playwright M1 + M2 + P9 flows (signup/invite, billing checkout via fake provider, modules, admin smoke)
         run: pnpm --filter @nexuscore/web test:e2e
       - name: Upload Playwright report

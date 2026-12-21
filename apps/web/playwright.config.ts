@@ -28,6 +28,13 @@ const serviceEnv = {
   OTEL_EXPORTER_OTLP_ENDPOINT: '',
 };
 
+// The e2e billing flow runs against the opt-in FakePaymentProvider (SECURITY-REVIEW-P11 R-5): billing-service and the worker
+// must both enable it, with the same webhook secret (also used by e2e/p9-billing-checkout.spec.ts to sign webhooks).
+const fakeProviderEnv = {
+  FAKE_PAYMENT_PROVIDER_ENABLED: 'true',
+  FAKE_PROVIDER_WEBHOOK_SECRET: process.env.E2E_FAKE_PROVIDER_WEBHOOK_SECRET ?? 'e2e-fake-webhook-secret',
+};
+
 export default defineConfig({
   testDir: './e2e',
   timeout: 90_000,
@@ -63,7 +70,7 @@ export default defineConfig({
       command: 'node dist/main.js',
       cwd: resolve(apps, 'billing-service'),
       url: 'http://127.0.0.1:4300/health/ready',
-      env: serviceEnv,
+      env: { ...serviceEnv, ...fakeProviderEnv },
       reuseExistingServer,
       timeout: 60_000,
       stdout: 'ignore',
@@ -74,7 +81,7 @@ export default defineConfig({
       command: 'node dist/main.js',
       cwd: resolve(apps, 'worker'),
       url: 'http://127.0.0.1:4400/health/ready',
-      env: { LOG_LEVEL: serviceEnv.LOG_LEVEL, OTEL_EXPORTER_OTLP_ENDPOINT: '' },
+      env: { LOG_LEVEL: serviceEnv.LOG_LEVEL, OTEL_EXPORTER_OTLP_ENDPOINT: '', ...fakeProviderEnv },
       reuseExistingServer,
       timeout: 60_000,
       stdout: 'ignore',
