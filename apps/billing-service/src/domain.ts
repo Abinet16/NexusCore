@@ -22,3 +22,4 @@ export {
   type ReconcileScanResult,
   type RenewalScanResult,
 } from './modules/renewals/application/renewals.service.js';
+export { applyFakeProviderRules, fakeProviderEnv } from './config/fake-provider.config.js';

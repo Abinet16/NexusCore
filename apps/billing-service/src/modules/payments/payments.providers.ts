@@ -1,7 +1,7 @@
 /**
  * PaymentsModule wiring. Real adapters (stripe / chapa / arifpay) are added to
- * `buildProviders`; the FakePaymentProvider is registered only when NODE_ENV is `test` or `development`
- * and no real adapter occupies the key.
+ * `buildProviders`; the FakePaymentProvider is opt-in: registered only when FAKE_PAYMENT_PROVIDER_ENABLED=true
+ * AND NODE_ENV is not `production`, and only for keys no real adapter occupies (SECURITY-REVIEW-P11 R-5).
  */
 import type { PaymentProvider } from '@nexuscore/contracts';
 import { SERVICE_CONFIG } from '@nexuscore/service-kit';
@@ -29,33 +29,69 @@ import { FakePaymentProvider } from './infrastructure/providers/fake-payment.pro
 import { PaymentsRepository } from './infrastructure/payments.repository.js';
 import { PAYMENT_PROVIDER_REGISTRY } from './payments.tokens.js';
 
-export const buildProviders = (config: Pick<BillingServiceConfig, 'NODE_ENV'> &
-    Partial<Pick<BillingServiceConfig, 'FAKE_PROVIDER_WEBHOOK_SECRET' | 'STRIPE_SECRET_KEY' | 'STRIPE_WEBHOOK_SECRET' | 'CHAPA_SECRET_KEY' | 'CHAPA_WEBHOOK_SECRET' | 'ARIFPAY_API_KEY' | 'ARIFPAY_WEBHOOK_SECRET' | 'ARIFPAY_BENEFICIARY_ACCOUNT' | 'ARIFPAY_BENEFICIARY_BANK'>>): PaymentProvider[] => {
+export const buildProviders = (
+  config: Pick<BillingServiceConfig, 'NODE_ENV'> &
+    Partial<
+      Pick<
+        BillingServiceConfig,
+        | 'FAKE_PAYMENT_PROVIDER_ENABLED'
+        | 'FAKE_PROVIDER_WEBHOOK_SECRET'
+        | 'STRIPE_SECRET_KEY'
+        | 'STRIPE_WEBHOOK_SECRET'
+        | 'CHAPA_SECRET_KEY'
+        | 'CHAPA_WEBHOOK_SECRET'
+        | 'ARIFPAY_API_KEY'
+        | 'ARIFPAY_WEBHOOK_SECRET'
+        | 'ARIFPAY_BENEFICIARY_ACCOUNT'
+        | 'ARIFPAY_BENEFICIARY_BANK'
+      >
+    >,
+): PaymentProvider[] => {
   const real: PaymentProvider[] = [];
   if (config.STRIPE_SECRET_KEY && config.STRIPE_WEBHOOK_SECRET) {
-    real.push(new StripePaymentProvider(new StripeClient({ secretKey: config.STRIPE_SECRET_KEY }), config.STRIPE_WEBHOOK_SECRET));
+    real.push(
+      new StripePaymentProvider(
+        new StripeClient({ secretKey: config.STRIPE_SECRET_KEY }),
+        config.STRIPE_WEBHOOK_SECRET,
+      ),
+    );
   }
   if (config.CHAPA_SECRET_KEY && config.CHAPA_WEBHOOK_SECRET) {
-    real.push(new ChapaPaymentProvider(new ChapaClient({ secretKey: config.CHAPA_SECRET_KEY }), config.CHAPA_WEBHOOK_SECRET));
+    real.push(
+      new ChapaPaymentProvider(new ChapaClient({ secretKey: config.CHAPA_SECRET_KEY }), config.CHAPA_WEBHOOK_SECRET),
+    );
   }
   if (config.ARIFPAY_API_KEY && config.ARIFPAY_WEBHOOK_SECRET) {
-    const beneficiary = config.ARIFPAY_BENEFICIARY_ACCOUNT && config.ARIFPAY_BENEFICIARY_BANK
-      ? { accountNumber: config.ARIFPAY_BENEFICIARY_ACCOUNT, bank: config.ARIFPAY_BENEFICIARY_BANK }
-      : undefined;
-    real.push(new ArifPayPaymentProvider(new ArifPayClient({ apiKey: config.ARIFPAY_API_KEY }), config.ARIFPAY_WEBHOOK_SECRET, beneficiary));
+    const beneficiary =
+      config.ARIFPAY_BENEFICIARY_ACCOUNT && config.ARIFPAY_BENEFICIARY_BANK
+        ? { accountNumber: config.ARIFPAY_BENEFICIARY_ACCOUNT, bank: config.ARIFPAY_BENEFICIARY_BANK }
+        : undefined;
+    real.push(
+      new ArifPayPaymentProvider(
+        new ArifPayClient({ apiKey: config.ARIFPAY_API_KEY }),
+        config.ARIFPAY_WEBHOOK_SECRET,
+        beneficiary,
+      ),
+    );
   }
-  if (config.NODE_ENV === 'production') return real;
+  if (config.NODE_ENV === 'production' || !config.FAKE_PAYMENT_PROVIDER_ENABLED) return real;
   const taken = new Set(real.map((p) => p.key));
   return [
     ...real,
-    ...[new FakePaymentProvider('stripe', ['USD'], config.FAKE_PROVIDER_WEBHOOK_SECRET),
+    ...[
+      new FakePaymentProvider('stripe', ['USD'], config.FAKE_PROVIDER_WEBHOOK_SECRET),
       new FakePaymentProvider('chapa', ['ETB'], config.FAKE_PROVIDER_WEBHOOK_SECRET),
       new FakePaymentProvider('arifpay', ['ETB'], config.FAKE_PROVIDER_WEBHOOK_SECRET),
     ].filter((p) => !taken.has(p.key)),
   ];
 };
 
-export const PAYMENTS_CONTROLLERS = [PaymentsController, BillingPaymentsController, WebhooksController, AdminWebhookEventsController];
+export const PAYMENTS_CONTROLLERS = [
+  PaymentsController,
+  BillingPaymentsController,
+  WebhooksController,
+  AdminWebhookEventsController,
+];
 export const PAYMENTS_PROVIDERS: Provider[] = [
   PaymentsRepository,
   PaidInvoiceIntentService,
