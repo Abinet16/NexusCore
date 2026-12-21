@@ -15,3 +15,10 @@ allowBuilds:
   # optional native msgpack accel for bullmq; pure-JS fallback is used
   msgpackr-extract: false
   prisma: true
+
+# Security overrides (P11-1): patched transitive deps of the Prisma 6 CLI (`@prisma/config`), which pins
+# deepmerge-ts 7.1.5 (GHSA-ggr8-5vv4-36mx) and effect 3.21.0 (GHSA-7589-6fvf-x4pw). Verified with
+# `pnpm db:generate` and `prisma migrate deploy` (docs/SECURITY-REVIEW-P11.md).
+overrides:
+  deepmerge-ts: 8.0.3
+  effect: 3.22.6
