@@ -109,7 +109,7 @@ export function AuditLogsPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <Typography.Title level={3} className="!mb-0">
+      <Typography.Title level={1} className="!mb-0 !text-2xl">
         Audit log
       </Typography.Title>
       <Card>
@@ -148,6 +148,8 @@ export function AuditLogsPage() {
         />
       ) : null}
       <Table<AuditLogEntry>
+        aria-label="Audit log entries"
+        scroll={{ x: 'max-content' }}
         rowKey="id"
         size="small"
         columns={columns}

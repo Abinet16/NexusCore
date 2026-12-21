@@ -1,7 +1,8 @@
 'use client';
 
 import type { NotificationPreferenceView } from '@nexuscore/contracts';
-import { Alert, App, Button, Card, Form, Popconfirm, Select, Skeleton, Switch, Table, Typography } from 'antd';
+import { Alert, App, Button, Card, Form, Popconfirm, Select, Switch, Table, Typography } from 'antd';
+import { LoadingSkeleton, QueryError } from '@/components/query-state';
 import { useMemo } from 'react';
 
 import { errorMessage } from '@/lib/error-messages';
@@ -23,8 +24,8 @@ function PreferencesForm() {
   const settings = useMySettings();
   const update = useUpdateMySettings();
   const { message } = App.useApp();
-  if (settings.isPending) return <Skeleton active />;
-  if (settings.isError) return <Alert type="error" showIcon role="alert" title={errorMessage(settings.error)} />;
+  if (settings.isPending) return <LoadingSkeleton />;
+  if (settings.isError) return <QueryError error={settings.error} retry={() => void settings.refetch()} />;
   const data = settings.data;
   return (
     <Form
@@ -70,8 +71,8 @@ function NotificationMatrix() {
     return [...byType.values()];
   }, [prefs.data]);
 
-  if (prefs.isPending) return <Skeleton active />;
-  if (prefs.isError) return <Alert type="error" showIcon role="alert" title={errorMessage(prefs.error)} />;
+  if (prefs.isPending) return <LoadingSkeleton />;
+  if (prefs.isError) return <QueryError error={prefs.error} retry={() => void prefs.refetch()} />;
 
   const toggle = (row: MatrixRow, channel: NotificationPreferenceView['channel']) => (
     <Switch
@@ -90,6 +91,8 @@ function NotificationMatrix() {
         <Alert className="!mb-4" type="error" showIcon role="alert" title={errorMessage(update.error)} />
       ) : null}
       <Table<MatrixRow>
+        aria-label="Notification preferences"
+        scroll={{ x: 'max-content' }}
         rowKey="type"
         size="small"
         pagination={false}
@@ -111,13 +114,15 @@ function Sessions() {
     mutationFn: (token: string) => authApi.revokeSession(token),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.me.sessions() }),
   });
-  if (sessions.isError) return <Alert type="error" showIcon role="alert" title={errorMessage(sessions.error)} />;
+  if (sessions.isError) return <QueryError error={sessions.error} retry={() => void sessions.refetch()} />;
   return (
     <>
       {revoke.isError ? (
         <Alert className="!mb-4" type="error" showIcon role="alert" title={errorMessage(revoke.error)} />
       ) : null}
       <Table
+        aria-label="Active sessions"
+        scroll={{ x: 'max-content' }}
         rowKey="id"
         size="small"
         pagination={false}
@@ -155,7 +160,7 @@ export function PersonalSettingsPage() {
   if (redirecting) return null;
   return (
     <div className="flex flex-col gap-4">
-      <Typography.Title level={3} className="!mb-0">
+      <Typography.Title level={1} className="!mb-0 !text-2xl">
         Account settings
       </Typography.Title>
       <Card title="Preferences">

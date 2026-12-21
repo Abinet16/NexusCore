@@ -1,7 +1,8 @@
 'use client';
 
 import { CORE_PERMISSIONS, type SettingsMap } from '@nexuscore/contracts';
-import { Alert, App, Button, Card, Form, Select, Skeleton, Switch, Typography } from 'antd';
+import { Alert, App, Button, Card, Form, Select, Switch, Typography } from 'antd';
+import { LoadingSkeleton } from '@/components/query-state';
 
 import { errorMessage } from '@/lib/error-messages';
 
@@ -93,12 +94,12 @@ export function OrganizationSettingsPage() {
 
   return (
     <div className="flex max-w-2xl flex-col gap-4">
-      <Typography.Title level={3} className="!mb-0">
+      <Typography.Title level={1} className="!mb-0 !text-2xl">
         Organization settings
       </Typography.Title>
       <Card>
         {settings.isPending ? (
-          <Skeleton active />
+          <LoadingSkeleton />
         ) : settings.isError ? (
           <Alert
             type="error"
