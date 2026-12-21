@@ -40,7 +40,13 @@ export interface SwaggerInfo {
 }
 
 export interface ConfigureOptions {
-  config: Pick<BaseServiceConfig, 'NODE_ENV' | 'SWAGGER_ENABLED'>;
+  /**
+   * `APP_URL` activates the {@link originGuard} CSRF defence (SECURITY §3.2); `bootstrapService` always passes the
+   * full config, so production always has it on. `TRUSTED_PROXIES` (CIDRs/IPs of the reverse proxies in front of
+   * the service) enables Express `trust proxy` so `req.ip` is the real client address (rate limits, audit).
+   */
+  config: Pick<BaseServiceConfig, 'NODE_ENV' | 'SWAGGER_ENABLED'> & { APP_URL?: string };
+  trustedProxies?: readonly string[];
   logger: Logger;
   swagger?: SwaggerInfo;
   /**
@@ -66,7 +72,8 @@ function notFound(req: Request, res: Response): void {
 
 /** Listener gating (see file header). Exported for tests. */
 export function listenerGate(req: Request, res: Response, next: NextFunction): void {
-  const path = req.path;
+  // Express routing is case-insensitive, so the gate must be too (`/Internal/v1/...` must not slip through).
+  const path = req.path.toLowerCase();
   const internalPath =
     path === INTERNAL_BASE_PATH || path.startsWith(`${INTERNAL_BASE_PATH}/`) || path.startsWith('/internal/');
   if (isInternalSocket(req.socket)) {
@@ -75,6 +82,51 @@ export function listenerGate(req: Request, res: Response, next: NextFunction): v
   }
   if (internalPath || path === '/internal') return notFound(req, res);
   next();
+}
+
+const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+const originOf = (value: string | undefined): string | null => {
+  if (!value) return null;
+  try {
+    const origin = new URL(value).origin;
+    return origin === 'null' ? null : origin;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * CSRF defence in depth for cookie-authenticated mutations (SECURITY §3.2): on the public listener, a
+ * state-changing request whose `Origin` (else `Referer`) is not the web app's origin, or that the browser marks
+ * `Sec-Fetch-Site: cross-site`, answers 403. Requests carrying none of these headers are non-browser clients
+ * (cookie CSRF needs a browser) and pass. Provider webhooks are exempt (signature-authenticated, no cookies).
+ * Exported for tests.
+ */
+export function originGuard(appUrl: string) {
+  const allowed = originOf(appUrl);
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (!allowed || !UNSAFE_METHODS.has(req.method) || isInternalSocket(req.socket)) return next();
+    if (req.path.startsWith(`${API_BASE_PATH}/webhooks/`)) return next();
+    const originHeader = req.header('origin');
+    const refererHeader = req.header('referer');
+    const claimed = originHeader !== undefined ? originOf(originHeader) : originOf(refererHeader);
+    const present = originHeader !== undefined || refererHeader !== undefined;
+    const crossSite = req.header('sec-fetch-site') === 'cross-site';
+    if ((present && claimed !== allowed) || (!present && crossSite)) {
+      const requestId = RequestContext.requestId() ?? uuidv7();
+      const { status, body } = mapException(
+        new AppException('PERMISSION_DENIED', 'Cross-origin requests are not allowed.', {
+          meta: { reason: 'ORIGIN_NOT_ALLOWED' },
+        }),
+        requestId,
+      );
+      res.setHeader(HEADERS.REQUEST_ID, requestId);
+      res.status(status).json(body);
+      return;
+    }
+    next();
+  };
 }
 
 /** Applies prefix, middleware, body limits and Swagger. Call before `app.init()`/listen. */
@@ -92,9 +144,11 @@ export function configureServiceApp(app: NestExpressApplication, options: Config
   });
   app.disable('x-powered-by');
   app.set('query parser', 'simple');
+  if (options.trustedProxies?.length) app.set('trust proxy', [...options.trustedProxies]);
 
   app.use(requestContextMiddleware);
   app.use(listenerGate);
+  if (options.config.APP_URL) app.use(originGuard(options.config.APP_URL));
   const securityHeaders = helmet();
   app.use((req: Request, res: Response, next: NextFunction) =>
     req.path.startsWith(`/${SWAGGER_PATH}`) ? next() : securityHeaders(req, res, next),
