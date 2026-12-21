@@ -83,10 +83,11 @@ export async function startCoreApi(
   const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>({ logger: false });
   configureServiceApp(app, {
-    config: { NODE_ENV: 'test', SWAGGER_ENABLED: 'true' },
+    config: { NODE_ENV: 'test', SWAGGER_ENABLED: 'true', APP_URL: config.APP_URL },
     logger: silentLogger,
     swagger: { title: 'core-api', description: 'test', version: '0' },
     globalPrefixExclude: [AUTH_ROUTE_PREFIX_EXCLUDE],
+    trustedProxies: config.AUTH_TRUSTED_PROXIES,
   });
   const listeners = await startServiceListeners(app, { host: '127.0.0.1', port: 0, internalPort: 0 });
   return {
