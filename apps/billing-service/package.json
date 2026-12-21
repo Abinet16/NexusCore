@@ -28,6 +28,7 @@
     "@nexuscore/contracts": "workspace:*",
     "@nexuscore/db-billing": "workspace:*",
     "@nexuscore/module-project-management": "workspace:*",
+    "@nexuscore/module-reporting-analytics": "workspace:*",
     "@nexuscore/observability": "workspace:*",
     "@nexuscore/service-kit": "workspace:*",
     "reflect-metadata": "^0.2.2",

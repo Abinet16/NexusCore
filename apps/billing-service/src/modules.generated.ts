@@ -4,5 +4,6 @@
  */
 import type { ModuleManifest } from '@nexuscore/contracts';
 import projectManagement from '@nexuscore/module-project-management/manifest';
+import reportingAnalytics from '@nexuscore/module-reporting-analytics/manifest';
 
-export const BUNDLED_MODULE_MANIFESTS: readonly ModuleManifest[] = [projectManagement];
+export const BUNDLED_MODULE_MANIFESTS: readonly ModuleManifest[] = [projectManagement, reportingAnalytics];
