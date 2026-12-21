@@ -36,12 +36,14 @@ export function UserMenu() {
     },
     { type: 'divider' },
     { key: 'organizations', label: 'All organizations' },
+    ...(me.data && me.data.platformRole !== 'user' ? [{ key: 'admin', label: 'Platform administration' }] : []),
     { key: 'settings', label: 'Account settings' },
     { key: 'sign-out', label: 'Sign out', danger: true },
   ];
 
   const onClick: MenuProps['onClick'] = ({ key }) => {
     if (key === 'organizations') router.push(ORGANIZATION_PICKER_PATH);
+    if (key === 'admin') router.push('/admin/organizations');
     if (key === 'settings') router.push('/settings');
     if (key === 'sign-out') void signOut();
   };
