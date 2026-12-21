@@ -2,9 +2,27 @@
  * Platform-admin billing routes of Phase 5 (API-CONTRACTS §6.16 (B)); role checked by the PrincipalGuard
  * (§10 step 6). Path params are `organizationId` (never `orgId`): these are not tenant routes.
  */
-import { Body, Controller, Delete, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, UseInterceptors } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Headers,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  UseInterceptors,
+} from '@nestjs/common';
 import { ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import {
+  type AdminInvoiceSummaryView,
+  type AdminInvoiceView,
+  adminListInvoicesQuerySchema,
+  adminListPaymentsQuerySchema,
+  type AdminPaymentView,
   adminEnsureAccountRequestSchema,
   adminRefundPaymentRequestSchema,
   type RefundView,
@@ -30,6 +48,7 @@ import { createZodDto, paginated, type PaginatedResult } from '@nexuscore/servic
 import { AccountProvisioningService } from '../../accounts/application/account-provisioning.service.js';
 import { type AdminPlanView, CatalogAdminService } from '../../catalog/application/catalog-admin.service.js';
 import { CatalogService } from '../../catalog/application/catalog.service.js';
+import { PaymentsQueryService } from '../../payments/application/payments-query.service.js';
 import { PaymentsService } from '../../payments/application/payments.service.js';
 import { IdempotencyInterceptor } from '../../payments/controllers/idempotency.interceptor.js';
 import { InvoicesService } from '../../invoices/application/invoices.service.js';
@@ -50,6 +69,8 @@ class CreatePlanDto extends createZodDto(createPlanRequestSchema) {}
 class UpdatePlanDto extends createZodDto(updatePlanRequestSchema) {}
 class SetPlanEntitlementsDto extends createZodDto(setPlanEntitlementsRequestSchema) {}
 class AddPriceDto extends createZodDto(addPlanPriceRequestSchema) {}
+class ListPaymentsDto extends createZodDto(adminListPaymentsQuerySchema) {}
+class ListInvoicesDto extends createZodDto(adminListInvoicesQuerySchema) {}
 class ListSubscriptionsDto extends createZodDto(adminListSubscriptionsQuerySchema) {}
 
 const admin = (p: BillingPrincipal) => ({ type: 'platform_admin' as const, userId: p.userId });
@@ -67,6 +88,7 @@ export class AdminBillingController {
     private readonly provisioning: AccountProvisioningService,
     private readonly invoices: InvoicesService,
     private readonly payments: PaymentsService,
+    private readonly paymentQueries: PaymentsQueryService,
   ) {}
 
   @Get('plans')
@@ -183,6 +205,30 @@ export class AdminBillingController {
     @Param('featureKey') featureKey: string,
   ): Promise<void> {
     await this.overrides.remove(organizationId, featureKey, admin(p));
+  }
+
+  @Get('invoices')
+  @PlatformRoles('platform_support', 'platform_admin')
+  listInvoices(@Query() q: ListInvoicesDto): Promise<PaginatedResult<AdminInvoiceSummaryView>> {
+    return this.invoices.adminList(q);
+  }
+
+  @Get('invoices/:invoiceId')
+  @PlatformRoles('platform_support', 'platform_admin')
+  invoice(@Param('invoiceId') invoiceId: string): Promise<AdminInvoiceView> {
+    return this.invoices.adminGet(invoiceId);
+  }
+
+  @Get('payments')
+  @PlatformRoles('platform_support', 'platform_admin')
+  listPayments(@Query() q: ListPaymentsDto): Promise<PaginatedResult<AdminPaymentView>> {
+    return this.paymentQueries.adminList(q);
+  }
+
+  @Get('payments/:paymentId')
+  @PlatformRoles('platform_support', 'platform_admin')
+  payment(@Param('paymentId') paymentId: string): Promise<AdminPaymentView> {
+    return this.paymentQueries.adminGet(paymentId);
   }
 
   @Post('invoices/:invoiceId/void')
