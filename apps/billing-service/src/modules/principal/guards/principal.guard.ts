@@ -28,7 +28,8 @@ import { PrincipalAuditAdapter } from '../infrastructure/principal-audit.adapter
 import { PLATFORM_ROLES_KEY } from '../platform-roles.decorator.js';
 import type { BillingRequest } from '../principal.types.js';
 
-const ADMIN_PATH = /^\/api\/v1\/admin(\/|$)/;
+// case-insensitive: Express matches routes case-insensitively, so `/API/V1/Admin/...` is still an admin route
+const ADMIN_PATH = /^\/api\/v1\/admin(\/|$)/i;
 
 const denied = (permission?: string) =>
   new AppException('PERMISSION_DENIED', 'You do not have permission to perform this action.', {
