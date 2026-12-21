@@ -6,7 +6,8 @@
 import type { ModuleManifest } from '@nexuscore/contracts';
 import type { ServerModuleDefinition } from '@nexuscore/plugin-sdk/server';
 import projectManagement from '@nexuscore/module-project-management/server';
+import reportingAnalytics from '@nexuscore/module-reporting-analytics/server';
 
-export const BUNDLED_SERVER_MODULES: readonly ServerModuleDefinition[] = [projectManagement];
+export const BUNDLED_SERVER_MODULES: readonly ServerModuleDefinition[] = [projectManagement, reportingAnalytics];
 
 export const BUNDLED_SERVER_MANIFESTS: readonly ModuleManifest[] = BUNDLED_SERVER_MODULES.map((m) => m.manifest);
