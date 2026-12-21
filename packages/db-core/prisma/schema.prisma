@@ -253,6 +253,8 @@ model Organization {
   notifications        Notification[]
   moduleInstallations  ModuleInstallation[]
   moduleConfigurations ModuleConfiguration[]
+  pmProjects           PmProject[]
+  pmTasks              PmTask[]
 
   @@index([status])
   @@map("organizations")
@@ -747,3 +749,61 @@ model InboxEvent {
 // Plugin-owned models are appended below in delimited sections, one per module, with a table
 // prefix (e.g. "pm_") and NOT NULL organization_id. See docs/PLUGIN-ARCHITECTURE.md §9.
 // -----------------------------------------------------------------------------
+
+
+// =============================================================================
+// MODULE project-management (PLUGIN-ARCHITECTURE §9, §11.1) — tables prefixed "pm_".
+// Owned by plugins/project-management; reachable by module code only through PLUGIN_DB (restricted to this prefix).
+// No FKs into core other than organizations; users are soft references (created_by_id, assignee_user_id).
+// =============================================================================
+
+enum PmProjectStatus {
+  ACTIVE
+  ARCHIVED
+
+  @@map("pm_project_status")
+}
+
+model PmProject {
+  id             String          @id @default(uuid(7)) @db.Uuid
+  organizationId String          @map("organization_id") @db.Uuid
+  name           String          @db.VarChar(120)
+  description    String?         @db.VarChar(2000)
+  status         PmProjectStatus @default(ACTIVE)
+  createdById    String          @map("created_by_id") @db.Uuid
+  archivedAt     DateTime?       @map("archived_at")
+  createdAt      DateTime        @default(now()) @map("created_at")
+  updatedAt      DateTime        @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  tasks        PmTask[]
+
+  /// Target of the composite FK of pm_tasks: a task can only point at a project of the same organization.
+  @@unique([id, organizationId])
+  @@index([organizationId, status])
+  @@index([organizationId, createdAt])
+  @@map("pm_projects")
+}
+
+model PmTask {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  projectId      String    @map("project_id") @db.Uuid
+  title          String    @db.VarChar(200)
+  description    String?   @db.VarChar(4000)
+  /// One of the org's configured task statuses (module configuration `defaultTaskStatuses`).
+  status         String    @db.VarChar(40)
+  assigneeUserId String?   @map("assignee_user_id") @db.Uuid
+  dueAt          DateTime? @map("due_at")
+  completedAt    DateTime? @map("completed_at")
+  createdById    String    @map("created_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project      PmProject    @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@index([organizationId, projectId, status])
+  @@index([organizationId, assigneeUserId])
+  @@map("pm_tasks")
+}
