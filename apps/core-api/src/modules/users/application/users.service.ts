@@ -8,23 +8,38 @@
  */
 import { Injectable } from '@nestjs/common';
 import {
+  type AdminListUsersQuery,
+  type AdminUserDetail,
   type AdminUserStatus,
+  type AdminUserSummary,
   EVENT_TYPES,
   type MeResponse,
   type UpdateProfileRequest,
   type UserProfile,
   type UserUpdatedEvent,
 } from '@nexuscore/contracts';
-import { AppException, writeOutboxEvent } from '@nexuscore/service-kit';
+import { AppException, paginated, type PaginatedResult, writeOutboxEvent } from '@nexuscore/service-kit';
 
 import { TransactionHost } from '../../../database/transaction-host.js';
 import { AuditService } from '../../audit-logs/application/audit.service.js';
 import { IdentityService } from '../../auth/application/identity.service.js';
 import { SessionRevocationService } from '../../auth/application/session-revocation.service.js';
 import { type AuthPrincipal, toApiPlatformRole } from '../../auth/auth.types.js';
-import { type UserRow, UsersRepository } from '../infrastructure/users.repository.js';
+import { type AdminUserRow, type UserRow, UsersRepository } from '../infrastructure/users.repository.js';
 
 const toProfile = (u: UserRow): UserProfile => ({ id: u.id, name: u.name, email: u.email, image: u.image });
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const toAdminSummary = (u: AdminUserRow): AdminUserSummary => ({
+  id: u.id,
+  name: u.name,
+  email: u.email,
+  emailVerified: u.emailVerified,
+  platformRole: toApiPlatformRole(u.platformRole),
+  disabledAt: u.disabledAt?.toISOString() ?? null,
+  createdAt: u.createdAt.toISOString(),
+});
 
 const userNotFound = () => new AppException('NOT_FOUND', 'User not found.');
 
@@ -78,6 +93,33 @@ export class UsersService {
     });
     await this.identity.refreshCachedUser(updated.id, updated.name);
     return toProfile(updated);
+  }
+
+  /** GET /admin/users [page] (platform support/admin). */
+  async adminList(q: AdminListUsersQuery): Promise<PaginatedResult<AdminUserSummary>> {
+    const { rows, total } = await this.users.adminList(q);
+    return paginated(rows.map(toAdminSummary), {
+      type: 'page',
+      page: q.page,
+      pageSize: q.pageSize,
+      totalItems: total,
+      totalPages: Math.ceil(total / q.pageSize),
+    });
+  }
+
+  /** GET /admin/users/:userId (platform support/admin). */
+  async adminDetail(userId: string): Promise<AdminUserDetail> {
+    const row = UUID.test(userId) ? await this.users.adminFind(userId) : null;
+    if (!row) throw userNotFound();
+    return {
+      ...toAdminSummary(row),
+      memberships: row.memberships.map((m) => ({
+        organizationId: m.organization.id,
+        organizationName: m.organization.name,
+        organizationSlug: m.organization.slug,
+        status: m.status.toLowerCase() as AdminUserDetail['memberships'][number]['status'],
+      })),
+    };
   }
 
   /** POST /admin/users/:userId/disable (PLATFORM_ADMIN). */
