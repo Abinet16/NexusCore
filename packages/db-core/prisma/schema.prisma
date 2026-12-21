@@ -600,6 +600,9 @@ model Module {
   category     String?
   isFirstParty Boolean      @default(true) @map("is_first_party")
   status       ModuleStatus @default(ACTIVE)
+  /// Why the module is DISABLED: 'registry_sync' = its manifest left the bundle (sync re-enables it when it returns);
+  /// NULL = disabled by a platform admin (never changed by sync).
+  disabledReason String?    @map("disabled_reason")
   createdAt    DateTime     @default(now()) @map("created_at")
   updatedAt    DateTime     @updatedAt @map("updated_at")
 
@@ -807,3 +810,4 @@ model PmTask {
   @@index([organizationId, assigneeUserId])
   @@map("pm_tasks")
 }
+
