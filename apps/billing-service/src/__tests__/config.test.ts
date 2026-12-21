@@ -26,4 +26,42 @@ describe('billing-service config', () => {
     expect(attempt).toThrow(/BILLING_DATABASE_URL/);
     expect(() => loadBillingServiceConfig({ ...valid, SERVICE_NAME: 'core-api' })).toThrow(/SERVICE_NAME/);
   });
+
+  describe('fake payment provider opt-in (SECURITY-REVIEW-P11 R-5)', () => {
+    it('is off by default and the secret has no default', () => {
+      const config = loadBillingServiceConfig({ ...valid, NODE_ENV: 'development' });
+      expect(config.FAKE_PAYMENT_PROVIDER_ENABLED).toBe(false);
+      expect(config.FAKE_PROVIDER_WEBHOOK_SECRET).toBeUndefined();
+    });
+
+    it('outside tests, enabling it requires a configured secret (>= 8 chars)', () => {
+      const dev = { ...valid, NODE_ENV: 'development', FAKE_PAYMENT_PROVIDER_ENABLED: 'true' };
+      expect(() => loadBillingServiceConfig(dev)).toThrow(/FAKE_PROVIDER_WEBHOOK_SECRET/);
+      expect(() => loadBillingServiceConfig({ ...dev, FAKE_PROVIDER_WEBHOOK_SECRET: 'short' })).toThrow(
+        /FAKE_PROVIDER_WEBHOOK_SECRET/,
+      );
+      expect(loadBillingServiceConfig({ ...dev, FAKE_PROVIDER_WEBHOOK_SECRET: 'a-long-enough-secret' })).toMatchObject({
+        FAKE_PAYMENT_PROVIDER_ENABLED: true,
+        FAKE_PROVIDER_WEBHOOK_SECRET: 'a-long-enough-secret',
+      });
+    });
+
+    it('NODE_ENV=test may default the secret', () => {
+      expect(
+        loadBillingServiceConfig({ ...valid, NODE_ENV: 'test', FAKE_PAYMENT_PROVIDER_ENABLED: 'true' }),
+      ).toMatchObject({ FAKE_PAYMENT_PROVIDER_ENABLED: true, FAKE_PROVIDER_WEBHOOK_SECRET: 'dev-fake-webhook-secret' });
+    });
+
+    it('refuses to boot with the flag set in production', () => {
+      const attempt = () =>
+        loadBillingServiceConfig({
+          ...valid,
+          NODE_ENV: 'production',
+          FAKE_PAYMENT_PROVIDER_ENABLED: 'true',
+          FAKE_PROVIDER_WEBHOOK_SECRET: 'a-long-enough-secret',
+        });
+      expect(attempt).toThrow(ConfigValidationError);
+      expect(attempt).toThrow(/FAKE_PAYMENT_PROVIDER_ENABLED/);
+    });
+  });
 });

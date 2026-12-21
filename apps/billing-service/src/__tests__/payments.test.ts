@@ -12,9 +12,11 @@ describe('payment state machine', () => {
     expect(canTransitionPayment('FAILED', 'PENDING')).toBe(false);
   });
   it('allows late success after failure/expiry but never leaves success/refund states', () => {
-    for (const s of ['FAILED', 'EXPIRED', 'CANCELLED'] as PaymentState[]) expect(canTransitionPayment(s, 'SUCCEEDED')).toBe(true);
+    for (const s of ['FAILED', 'EXPIRED', 'CANCELLED'] as PaymentState[])
+      expect(canTransitionPayment(s, 'SUCCEEDED')).toBe(true);
     for (const s of ['SUCCEEDED', 'REFUNDED', 'PARTIALLY_REFUNDED'] as PaymentState[]) {
-      for (const t of ['PENDING', 'FAILED', 'SUCCEEDED', 'EXPIRED'] as PaymentState[]) expect(canTransitionPayment(s, t)).toBe(false);
+      for (const t of ['PENDING', 'FAILED', 'SUCCEEDED', 'EXPIRED'] as PaymentState[])
+        expect(canTransitionPayment(s, t)).toBe(false);
     }
   });
 });
@@ -41,8 +43,15 @@ describe('PaymentProviderRegistry', () => {
   it('rejects duplicate keys', () => {
     expect(() => new PaymentProviderRegistry([stripe, stripe])).toThrow(/Duplicate/);
   });
-  it('registers the fake provider only outside production', () => {
-    expect(buildProviders({ NODE_ENV: 'test' }).map((p) => p.key)).toEqual(['stripe', 'chapa', 'arifpay']);
+  it('registers the fake provider only when explicitly enabled and not in production', () => {
+    expect(buildProviders({ NODE_ENV: 'test' })).toEqual([]);
+    expect(buildProviders({ NODE_ENV: 'development', FAKE_PAYMENT_PROVIDER_ENABLED: false })).toEqual([]);
+    expect(buildProviders({ NODE_ENV: 'test', FAKE_PAYMENT_PROVIDER_ENABLED: true }).map((p) => p.key)).toEqual([
+      'stripe',
+      'chapa',
+      'arifpay',
+    ]);
+    expect(buildProviders({ NODE_ENV: 'production', FAKE_PAYMENT_PROVIDER_ENABLED: true })).toEqual([]);
     expect(buildProviders({ NODE_ENV: 'production' })).toEqual([]);
   });
 });
