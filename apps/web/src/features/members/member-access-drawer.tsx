@@ -18,7 +18,6 @@ import {
   Empty,
   Form,
   Input,
-  List,
   Popconfirm,
   Radio,
   Select,
@@ -125,50 +124,48 @@ function RolesTab({
 
   return (
     <div className="flex flex-col gap-4">
-      <List
-        aria-label="Role assignments"
-        dataSource={member.roles}
-        locale={{ emptyText: <Empty description="No roles assigned" image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}
-        renderItem={(assignment) => {
-          const scope = scopeLabel(assignment.scope);
-          return (
-            <List.Item
-              actions={
-                readOnlyReason
-                  ? []
-                  : [
-                      <Popconfirm
-                        key="remove"
-                        title={`Remove the ${assignment.role.name} role?`}
-                        okText="Remove"
-                        okButtonProps={{ danger: true }}
-                        onConfirm={() =>
-                          unassign.mutateAsync(assignment.id).then(
-                            () => void message.success('Role removed.'),
-                            (error: unknown) => void message.error(errorMessage(error)),
-                          )
-                        }
-                      >
-                        <Button size="small" type="link" danger aria-label={`Remove role ${assignment.role.name}`}>
-                          Remove
-                        </Button>
-                      </Popconfirm>,
-                    ]
-              }
-            >
-              <List.Item.Meta
-                title={
-                  <span>
+      {member.roles.length === 0 ? (
+        <Empty description="No roles assigned" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+      ) : (
+        <ul aria-label="Role assignments" className="m-0 flex list-none flex-col p-0">
+          {member.roles.map((assignment) => {
+            const scope = scopeLabel(assignment.scope);
+            return (
+              <li
+                key={assignment.id}
+                className="flex items-center justify-between gap-3 border-b border-[var(--color-border)] py-3 last:border-b-0"
+              >
+                <div className="min-w-0">
+                  <div className="font-medium">
                     {assignment.role.name}{' '}
                     {assignment.role.isSystem ? <Tag>System</Tag> : <Tag color="purple">Custom</Tag>}
-                  </span>
-                }
-                description={scope ? `Scope: ${scope}` : 'Entire organization'}
-              />
-            </List.Item>
-          );
-        }}
-      />
+                  </div>
+                  <Typography.Text type="secondary">
+                    {scope ? `Scope: ${scope}` : 'Entire organization'}
+                  </Typography.Text>
+                </div>
+                {readOnlyReason ? null : (
+                  <Popconfirm
+                    title={`Remove the ${assignment.role.name} role?`}
+                    okText="Remove"
+                    okButtonProps={{ danger: true }}
+                    onConfirm={() =>
+                      unassign.mutateAsync(assignment.id).then(
+                        () => void message.success('Role removed.'),
+                        (error: unknown) => void message.error(errorMessage(error)),
+                      )
+                    }
+                  >
+                    <Button size="small" type="link" danger aria-label={`Remove role ${assignment.role.name}`}>
+                      Remove
+                    </Button>
+                  </Popconfirm>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
 
       {readOnlyReason ? null : (
         <Form
