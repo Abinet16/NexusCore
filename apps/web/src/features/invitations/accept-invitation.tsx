@@ -1,7 +1,8 @@
 'use client';
 
 import { RBAC_RULES } from '@nexuscore/contracts';
-import { Alert, Button, Descriptions, Result, Skeleton, Typography } from 'antd';
+import { Alert, Button, Descriptions, Result, Typography } from 'antd';
+import { LoadingSkeleton, QueryError } from '@/components/query-state';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
@@ -51,7 +52,7 @@ export function AcceptInvitation({ token }: { token: string }) {
   const decline = useDeclineInvitation(token);
   const { signOut, pending: signingOut } = useSignOut();
 
-  if (preview.isPending) return <Skeleton active avatar paragraph={{ rows: 4 }} />;
+  if (preview.isPending) return <LoadingSkeleton avatar paragraph={{ rows: 4 }} />;
   if (isApiErrorCode(preview.error, 'INVITATION_EXPIRED') || isApiErrorCode(accept.error, 'INVITATION_EXPIRED')) {
     return <Invalid />;
   }
@@ -98,7 +99,7 @@ export function AcceptInvitation({ token }: { token: string }) {
     <div className="flex flex-col gap-5">
       <div className="flex flex-col items-center gap-3 text-center">
         <OrganizationAvatar name={invitation.organization.name} logoUrl={invitation.organization.logoUrl} />
-        <Typography.Title level={3} className="!mb-0">
+        <Typography.Title level={1} className="!mb-0 !text-2xl">
           Join {invitation.organization.name}
         </Typography.Title>
         <Typography.Text type="secondary">
@@ -116,7 +117,7 @@ export function AcceptInvitation({ token }: { token: string }) {
         ]}
       />
 
-      {me.isPending ? <Skeleton active paragraph={{ rows: 1 }} title={false} /> : null}
+      {me.isPending ? <LoadingSkeleton paragraph={{ rows: 1 }} title={false} /> : null}
 
       {anonymous ? (
         <div className="flex flex-col gap-3">
@@ -130,7 +131,7 @@ export function AcceptInvitation({ token }: { token: string }) {
         </div>
       ) : null}
 
-      {me.isError && !anonymous ? <Alert type="error" showIcon role="alert" title={errorMessage(me.error)} /> : null}
+      {me.isError && !anonymous ? <QueryError error={me.error} retry={() => void me.refetch()} /> : null}
 
       {user ? (
         <div className="flex flex-col gap-3">

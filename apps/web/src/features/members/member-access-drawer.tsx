@@ -22,12 +22,12 @@ import {
   Popconfirm,
   Radio,
   Select,
-  Skeleton,
   Table,
   Tabs,
   Tag,
   Typography,
 } from 'antd';
+import { LoadingSkeleton, QueryError } from '@/components/query-state';
 import { useMemo } from 'react';
 
 import { errorMessage } from '@/lib/error-messages';
@@ -191,7 +191,9 @@ function RolesTab({
             );
           }}
         >
-          <Typography.Title level={5}>Assign a role</Typography.Title>
+          <Typography.Title level={3} className="!text-base">
+            Assign a role
+          </Typography.Title>
           <Form.Item name="roleId" label="Role" rules={[{ required: true, message: 'Choose a role' }]}>
             <Select
               showSearch={{ optionFilterProp: 'label' }}
@@ -325,7 +327,9 @@ function OverridesTab({
             );
           }}
         >
-          <Typography.Title level={5}>Add or replace an override</Typography.Title>
+          <Typography.Title level={3} className="!text-base">
+            Add or replace an override
+          </Typography.Title>
           <Form.Item
             name="permissionKey"
             label="Permission"
@@ -370,7 +374,7 @@ export function EffectivePermissionsView({ data }: { data: EffectivePermissions 
   return (
     <div className="flex flex-col gap-4">
       <div>
-        <Typography.Title level={5}>
+        <Typography.Title level={3} className="!text-base">
           Effective organization-wide permissions ({data.permissions.length})
         </Typography.Title>
         {data.permissions.length ? (
@@ -385,7 +389,9 @@ export function EffectivePermissionsView({ data }: { data: EffectivePermissions 
       </div>
       {data.scopedGrants.length || data.scopedDenies.length ? (
         <div>
-          <Typography.Title level={5}>Resource-scoped</Typography.Title>
+          <Typography.Title level={3} className="!text-base">
+            Resource-scoped
+          </Typography.Title>
           <div className="flex flex-wrap gap-1">
             {data.scopedGrants.map((g) => (
               <Tag key={`g:${g.permission}:${g.scope.type}:${g.scope.id}`} color="green">
@@ -401,7 +407,9 @@ export function EffectivePermissionsView({ data }: { data: EffectivePermissions 
         </div>
       ) : null}
       <div>
-        <Typography.Title level={5}>Why</Typography.Title>
+        <Typography.Title level={3} className="!text-base">
+          Why
+        </Typography.Title>
         <Table
           rowKey={(row) => `${row.kind}:${row.sourceId}:${row.permission}:${row.scope.type}:${row.scope.id}`}
           size="small"
@@ -437,8 +445,8 @@ export function EffectivePermissionsView({ data }: { data: EffectivePermissions 
 
 function EffectiveTab({ orgId, membershipId }: { orgId: string; membershipId: string }) {
   const effective = useEffectivePermissions(orgId, membershipId);
-  if (effective.isPending) return <Skeleton active />;
-  if (effective.isError) return <Alert type="error" showIcon role="alert" title={errorMessage(effective.error)} />;
+  if (effective.isPending) return <LoadingSkeleton />;
+  if (effective.isError) return <QueryError error={effective.error} retry={() => void effective.refetch()} />;
   return <EffectivePermissionsView data={effective.data} />;
 }
 
@@ -481,7 +489,7 @@ export function MemberAccessDrawer({ membershipId, onClose }: { membershipId: st
       title={member ? `Access · ${member.user.name}` : 'Access'}
       destroyOnHidden
     >
-      {membershipId && loading && !error ? <Skeleton active paragraph={{ rows: 8 }} /> : null}
+      {membershipId && loading && !error ? <LoadingSkeleton paragraph={{ rows: 8 }} /> : null}
       {error ? <Alert type="error" showIcon role="alert" title={errorMessage(error)} /> : null}
       {member && roles.data && catalog.data ? (
         <div className="flex flex-col gap-4">
