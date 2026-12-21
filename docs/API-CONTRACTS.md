@@ -287,12 +287,12 @@ Core-domain admin routes are served by core-api; **billing admin routes live und
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
-| GET | `/admin/organizations` [page] | support | list/search orgs (`?q=&status=`) with plan & member count |
-| GET | `/admin/organizations/:orgId` | support | detail: subscription, usage, installs (no tenant business data) |
-| POST | `/admin/organizations/:orgId/suspend` · `/reactivate` | admin | platform suspension `{ reason }` |
+| GET | `/admin/organizations` [page] | support | **Implemented (P9-2a).** `?q=&status=active\|suspended\|deleted&sort=createdAt\|-createdAt\|name\|-name&page=&pageSize=` → `AdminOrganizationSummary { id, name, slug, logoUrl, status, memberCount, suspendedAt, suspendedReason, createdAt }`. Plan lives in billing: use `GET /admin/billing/subscriptions?organizationId=` |
+| GET | `/admin/organizations/:organizationId` | support | **Implemented.** `AdminOrganizationDetail` = summary + `createdById`, `updatedAt`, installed `modules[]` (no tenant business data); unknown/malformed id → 404 |
+| POST | `/admin/organizations/:organizationId/suspend` · `/reactivate` | admin | **Implemented.** suspend `{ reason }` (required, ≤500); reactivate `{}`. → `AdminOrganizationSummary`. 409 `CONFLICT` when already in that state; audit `platform.organization_suspended\|reactivated` (`organization_id` set) + outbox `organization.status_changed`. Path param is `organizationId` (not `orgId`: not a tenant route) |
 | PUT | `/admin/billing/organizations/:orgId/entitlement-overrides` **(B)** | admin | `{ featureKey, enabled, limitValue?, reason, expiresAt? }` |
 | DELETE | `/admin/billing/organizations/:orgId/entitlement-overrides/:featureKey` **(B)** | admin | remove override |
-| GET | `/admin/users` [page] · `/admin/users/:userId` | support | users + memberships |
+| GET | `/admin/users` [page] · `/admin/users/:userId` | support | **Implemented.** `?q=` (email/name) `&status=active\|disabled&platformRole=user\|platform_support\|platform_admin&sort=` → `AdminUserSummary { id, name, email, emailVerified, platformRole, disabledAt, createdAt }`; detail adds `memberships[] { organizationId, organizationName, organizationSlug, status }` (never credentials/sessions) |
 | POST | `/admin/users/:userId/disable` · `/enable` | admin | disable revokes all sessions → `{ data: AdminUserStatus { id, email, disabledAt, revokedSessions? } }`; 422 `BUSINESS_RULE_VIOLATION` (`meta.rule = self_disable`) when disabling oneself |
 | PATCH | `/admin/users/:userId/platform-role` | admin | `{ platformRole }` (cannot demote self) |
 | GET/POST | `/admin/billing/plans` **(B)** | support/admin | list / create plan |
@@ -301,17 +301,18 @@ Core-domain admin routes are served by core-api; **billing admin routes live und
 | POST | `/admin/billing/plans/:planId/prices` **(B)** | admin | add price (new immutable row) |
 | POST | `/admin/billing/plan-prices/:priceId/deactivate` **(B)** | admin | deactivate price |
 | GET | `/admin/billing/features` **(B)** | support | feature catalog |
-| GET | `/admin/billing/subscriptions` [page] **(B)** | support | filter by status/plan |
+| GET | `/admin/billing/subscriptions` [page] **(B)** | support | `?status=&planKey=&organizationId=` → `AdminSubscriptionView` (with `organizationName`) |
 | POST | `/admin/billing/subscriptions/:id/transition` **(B)** | admin | manual transition `{ to, reason }` (state machine enforced) |
-| GET | `/admin/billing/payments` [page] · `/admin/billing/payments/:id` **(B)** | support | payments across tenants |
+| GET | `/admin/billing/payments` [page] · `/admin/billing/payments/:id` **(B)** | support | **Implemented (P9-2a).** `?status=&organizationId=&invoiceId=&provider=stripe\|chapa\|arifpay\|manual` → `AdminPaymentView` (`PaymentView` + `organizationId`) |
+| GET | `/admin/billing/invoices` [page] · `/admin/billing/invoices/:id` **(B)** | support | **Implemented (P9-2a).** `?status=draft\|open\|paid\|void\|uncollectible&organizationId=&from=&to=` → `AdminInvoiceSummaryView`; detail `AdminInvoiceView` (items + `organizationId`) |
 | POST | `/admin/billing/payments/:id/refund` [Idem] **(B)** | admin | `{ amountMinor?, reason }` |
 | POST | `/admin/billing/payments/:id/reconcile` **(B)** | admin | force verify with provider |
 | POST | `/admin/billing/invoices/:id/record-manual-payment` [Idem] **(B)** | admin | `{ amountMinor, reference, paidAt }` (provider MANUAL) |
-| POST | `/admin/billing/invoices/:id/void` · `/mark-uncollectible` **(B)** | admin | invoice corrections |
+| POST | `/admin/billing/invoices/:id/void` **(B)** | admin | implemented: `{ reason? }`, OPEN unpaid only (409 `INVALID_STATE_TRANSITION` otherwise), audited via outbox. `mark-uncollectible` not implemented |
 | GET | `/admin/billing/webhook-events` [cursor] · POST `/admin/billing/webhook-events/:id/retry` **(B)** | support/admin | webhook inspection/replay |
 | GET | `/admin/modules` · `/admin/modules/:moduleKey` | support | registry |
 | POST | `/admin/modules/sync` | admin | re-sync registry from bundled manifests |
-| PATCH | `/admin/modules/:moduleKey` | admin | `{ status: active\|deprecated\|disabled }` |
+| PATCH | `/admin/modules/:moduleKey` | admin | **Implemented (P9-2a).** `{ status: active\|deprecated\|disabled }` → `AdminModuleDetail`; non-active modules leave org catalogs and cannot be installed (existing installs keep running); idempotent; audit `platform.module_status_changed`. `GET /admin/modules` rows carry `platformEnabled` (= status ACTIVE) |
 | GET/PATCH | `/admin/settings` | support/admin | platform settings (core) |
 | GET/PATCH | `/admin/billing/settings` **(B)** | support/admin | billing settings (grace, suspension, tax, fallback/default plan, seller details) |
 | POST | `/admin/billing/accounts/:orgId/ensure` **(B)** | admin | re-run billing provisioning for an org |
