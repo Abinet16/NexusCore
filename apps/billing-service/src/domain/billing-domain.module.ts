@@ -16,6 +16,7 @@ import {
 import { PrismaClient } from '@nexuscore/db-billing';
 import type { HealthIndicator } from '@nexuscore/service-kit';
 
+import { createBillingSystemClient } from '../database/tenant-client.js';
 import { AccountProvisioningService } from '../modules/accounts/application/account-provisioning.service.js';
 import { createOrgProvisioningHandler } from '../modules/accounts/events/org-provisioning.handler.js';
 import { createInvoicePdfHandler } from '../modules/invoices/events/invoice-pdf.handler.js';
@@ -89,7 +90,9 @@ export class BillingDomainModule {
       providers: [
         {
           provide: BILLING_DB,
-          useFactory: () => new PrismaClient({ datasourceUrl: options.databaseUrl, log: ['warn', 'error'] }),
+          // SYSTEM client (RLS bypass, MULTI-TENANCY §8.3): the worker's billing handlers/scans cross tenants.
+          useFactory: () =>
+            createBillingSystemClient(new PrismaClient({ datasourceUrl: options.databaseUrl, log: ['warn', 'error'] })),
         },
         ...BILLING_DOMAIN_PROVIDERS,
         ...BILLING_WORKER_PAYMENT_PROVIDERS,
@@ -103,7 +106,9 @@ export class BillingDomainModule {
           inject: [AccountProvisioningService],
           useFactory: (provisioning: AccountProvisioningService) => [
             ...billingEventHandlers(provisioning),
-            ...(options.invoicePdfDir ? [createInvoicePdfHandler(new LocalInvoicePdfStore(options.invoicePdfDir))] : []),
+            ...(options.invoicePdfDir
+              ? [createInvoicePdfHandler(new LocalInvoicePdfStore(options.invoicePdfDir))]
+              : []),
             ...(options.extraEventHandlers ?? []),
           ],
         },

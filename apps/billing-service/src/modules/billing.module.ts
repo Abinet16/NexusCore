@@ -1,6 +1,6 @@
 /**
  * billing-service business modules of Phase 5 (catalog, subscriptions, entitlements, admin, internal API).
- * Domain providers are shared with the worker (BILLING_DOMAIN_PROVIDERS); `BILLING_DB` is the PrismaService.
+ * Domain providers are shared with the worker (BILLING_DOMAIN_PROVIDERS); `BILLING_DB` is the SYSTEM-wrapped PrismaService (RLS bypass).
  */
 import { Module } from '@nestjs/common';
 
@@ -32,7 +32,17 @@ import { BillingController } from './subscriptions/controllers/billing.controlle
 
 @Module({
   imports: [InternalModule],
-  controllers: [BillingProfileController, BillingController, CheckoutController, PublicPlansController, AdminBillingController, BillingInternalController, UsageController, InvoicesController, ...PAYMENTS_CONTROLLERS],
+  controllers: [
+    BillingProfileController,
+    BillingController,
+    CheckoutController,
+    PublicPlansController,
+    AdminBillingController,
+    BillingInternalController,
+    UsageController,
+    InvoicesController,
+    ...PAYMENTS_CONTROLLERS,
+  ],
   providers: [
     ...BILLING_DOMAIN_PROVIDERS,
     CheckoutService,
