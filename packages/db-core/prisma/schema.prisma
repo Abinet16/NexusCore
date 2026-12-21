@@ -255,6 +255,7 @@ model Organization {
   moduleConfigurations ModuleConfiguration[]
   pmProjects           PmProject[]
   pmTasks              PmTask[]
+  raSavedReports       RaSavedReport[]
 
   @@index([status])
   @@map("organizations")
@@ -811,3 +812,27 @@ model PmTask {
   @@map("pm_tasks")
 }
 
+
+// =============================================================================
+// MODULE reporting-analytics (PLUGIN-ARCHITECTURE §9, §11.2) — tables prefixed "ra_".
+// Owned by plugins/reporting; reachable by module code only through PLUGIN_DB (restricted to this prefix).
+// No FKs into core other than organizations; the creator is a soft reference (created_by_id).
+// =============================================================================
+
+model RaSavedReport {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  name           String   @db.VarChar(120)
+  /// 'activity' | 'members' | 'usage' (validated by the module)
+  kind           String   @db.VarChar(20)
+  /// Rolling window in days.
+  rangeDays      Int      @map("range_days")
+  createdById    String   @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@map("ra_saved_reports")
+}
