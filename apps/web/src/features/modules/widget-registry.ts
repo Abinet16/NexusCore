@@ -1,4 +1,5 @@
 import projectManagement from '@nexuscore/module-project-management/web';
+import reportingAnalytics from '@nexuscore/module-reporting-analytics/web';
 import type { ComponentType } from 'react';
 
 import { widgetsFromWebModule } from './web-module-adapter';
@@ -25,4 +26,5 @@ export interface DashboardWidgetDefinition {
  */
 export const MODULE_WIDGETS: Record<string, DashboardWidgetDefinition[]> = {
   [projectManagement.key]: widgetsFromWebModule(projectManagement),
+  [reportingAnalytics.key]: widgetsFromWebModule(reportingAnalytics),
 };

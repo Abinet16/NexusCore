@@ -1,4 +1,5 @@
 import projectManagement from '@nexuscore/module-project-management/web';
+import reportingAnalytics from '@nexuscore/module-reporting-analytics/web';
 import type { ComponentType } from 'react';
 
 import { viewFromWebModule } from './web-module-adapter';
@@ -19,4 +20,5 @@ export interface ModuleViewProps {
  */
 export const MODULE_VIEWS: Record<string, ComponentType<ModuleViewProps>> = {
   [projectManagement.key]: viewFromWebModule(projectManagement),
+  [reportingAnalytics.key]: viewFromWebModule(reportingAnalytics),
 };
