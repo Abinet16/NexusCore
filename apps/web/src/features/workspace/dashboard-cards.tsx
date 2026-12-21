@@ -1,7 +1,8 @@
 'use client';
 
 import { CORE_PERMISSIONS } from '@nexuscore/contracts';
-import { Alert, Button, Card, Col, Empty, Row, Skeleton, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Col, Empty, Row, Table, Tag, Typography } from 'antd';
+import { LoadingSkeleton } from '@/components/query-state';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 
@@ -46,7 +47,7 @@ function DashboardCard({
     <Card title={title} extra={extra} data-testid={testId} className="h-full">
       {query.isPending ? (
         <div data-testid={`${testId}-loading`}>
-          <Skeleton active paragraph={{ rows: 3 }} />
+          <LoadingSkeleton paragraph={{ rows: 3 }} />
         </div>
       ) : null}
       {query.isError ? (
@@ -166,6 +167,7 @@ function InvoicesCard({ orgId, base }: { orgId: string; base: string }) {
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No invoices yet" />
       ) : (
         <Table
+          aria-label="Latest invoices"
           rowKey="id"
           size="small"
           pagination={false}
