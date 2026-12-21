@@ -1,4 +1,3 @@
-import { createParamDecorator, type ExecutionContext } from '@nestjs/common';
 import type { ModuleContext } from '@nexuscore/plugin-sdk';
 
 import type { RequestTenant } from '../auth/auth.types.js';
@@ -11,9 +10,5 @@ export const tenantOf = (ctx: ModuleContext): RequestTenant | undefined => tenan
 
 export type ModuleRequest = { moduleContext?: ModuleContext };
 
-/** Route-handler parameter: the {@link ModuleContext} of the current module request (set by ModuleActiveGuard). */
-export const CurrentModuleContext = createParamDecorator((_data: unknown, host: ExecutionContext): ModuleContext => {
-  const ctx = host.switchToHttp().getRequest<ModuleRequest>().moduleContext;
-  if (!ctx) throw new Error('CurrentModuleContext used on a route that is not a module route');
-  return ctx;
-});
+/** Route-handler parameter: the {@link ModuleContext} of the current module request — defined in the SDK so module packages can use it. */
+export { CurrentModuleContext } from '@nexuscore/plugin-sdk/server';

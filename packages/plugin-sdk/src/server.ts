@@ -1,3 +1,4 @@
+import { createParamDecorator, type ExecutionContext } from '@nestjs/common';
 import type { ModuleManifest } from '@nexuscore/contracts';
 import type { ModuleContext } from './context.js';
 
@@ -44,12 +45,15 @@ export function defineServerModule(def: ServerModuleDefinition): ServerModuleDef
   for (const h of HOOK_NAMES) {
     const declared = def.manifest.lifecycle?.[h] === true;
     const provided = typeof def.hooks?.[h] === 'function';
-    if (declared && !provided) throw new Error(`defineServerModule(${id}): manifest.lifecycle.${h} is true but hooks.${h} is missing`);
-    if (provided && !declared) throw new Error(`defineServerModule(${id}): hooks.${h} is provided but manifest.lifecycle.${h} is not true`);
+    if (declared && !provided)
+      throw new Error(`defineServerModule(${id}): manifest.lifecycle.${h} is true but hooks.${h} is missing`);
+    if (provided && !declared)
+      throw new Error(`defineServerModule(${id}): hooks.${h} is provided but manifest.lifecycle.${h} is not true`);
   }
   const subscribed = new Set(def.manifest.events?.subscribes ?? []);
   for (const e of Object.keys(def.eventHandlers ?? {})) {
-    if (!subscribed.has(e)) throw new Error(`defineServerModule(${id}): handler for "${e}" requires it in manifest.events.subscribes`);
+    if (!subscribed.has(e))
+      throw new Error(`defineServerModule(${id}): handler for "${e}" requires it in manifest.events.subscribes`);
   }
   return def;
 }
@@ -118,7 +122,10 @@ export interface PluginAudit {
 
 export interface PluginNotifications {
   /** `type` must be `<moduleKey>.<x>`. */
-  notify(userIds: string[], notification: { type: string; title: string; body?: string; data?: Record<string, unknown> }): Promise<void>;
+  notify(
+    userIds: string[],
+    notification: { type: string; title: string; body?: string; data?: Record<string, unknown> },
+  ): Promise<void>;
 }
 
 export interface PluginSettings {
@@ -145,3 +152,13 @@ export interface PluginMemberSummary {
 export interface PluginMembers {
   getMembers(ctx: ModuleContext, ids: string[]): Promise<PluginMemberSummary[]>;
 }
+
+/**
+ * Route-handler parameter: the {@link ModuleContext} of the current module request (`/orgs/:orgId/m/<key>/**`), created by
+ * core's ModuleActiveGuard. Throws when used on a route that is not a module route.
+ */
+export const CurrentModuleContext = createParamDecorator((_data: unknown, host: ExecutionContext): ModuleContext => {
+  const ctx = host.switchToHttp().getRequest<{ moduleContext?: ModuleContext }>().moduleContext;
+  if (!ctx) throw new Error('CurrentModuleContext used on a route that is not a module route');
+  return ctx;
+});
