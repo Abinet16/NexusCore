@@ -102,7 +102,10 @@ describe('HTTP pipeline (envelope, errors, listeners, service guard)', () => {
       controllers: [ThingsController, InternalController],
     }).compile();
     app = moduleRef.createNestApplication<NestExpressApplication>({ logger: false });
-    configureServiceApp(app, { config: { NODE_ENV: 'test', SWAGGER_ENABLED: 'false' }, logger: silent });
+    configureServiceApp(app, {
+      config: { NODE_ENV: 'test', SWAGGER_ENABLED: 'false', APP_URL: 'https://app.example.test' },
+      logger: silent,
+    });
     listeners = await startServiceListeners(app, { host: '127.0.0.1', port: 0, internalPort: 0 });
     pub = `http://127.0.0.1:${listeners.publicPort}`;
     internal = `http://127.0.0.1:${listeners.internalPort}`;
@@ -191,6 +194,51 @@ describe('HTTP pipeline (envelope, errors, listeners, service guard)', () => {
 
     it('public API routes are not reachable on the internal listener', async () => {
       await request(internal).get('/api/v1/things/one').expect(404);
+      await request(internal).get('/API/V1/things/one').expect(404);
+    });
+
+    it('the gate is case-insensitive: Express routing is, so /Internal/v1/... must not reach the handler on the public port (SECURITY §3.10a)', async () => {
+      for (const path of ['/Internal/v1/ping', '/INTERNAL/v1/ping', '/internal/V1/ping'])
+        await request(pub)
+          .get(path)
+          .set('authorization', `Service ${billing.sign({ aud: 'core-api' })}`)
+          .expect(404);
+    });
+  });
+
+  describe('originGuard (CSRF defence in depth, SECURITY §3.2)', () => {
+    const body = { name: 'ok', count: 1 };
+
+    it('rejects state-changing requests from another origin (Origin or Referer) with 403, before the handler runs', async () => {
+      for (const set of [
+        { origin: 'https://evil.example' },
+        { origin: 'null' },
+        { origin: 'https://app.example.test.evil.example' },
+        { origin: 'http://app.example.test' },
+        { referer: 'https://evil.example/page' },
+      ]) {
+        const res = await request(pub).post('/api/v1/things').set(set).send(body).expect(403);
+        expect(res.body.error).toMatchObject({ code: 'PERMISSION_DENIED', meta: { reason: 'ORIGIN_NOT_ALLOWED' } });
+      }
+      await request(pub).post('/api/v1/things').set('sec-fetch-site', 'cross-site').send(body).expect(403);
+      await request(pub).delete('/api/v1/things').set('origin', 'https://evil.example').expect(403);
+    });
+
+    it('lets the web origin, same-site/none fetch metadata and header-less (non-browser) clients through; GET is never blocked', async () => {
+      await request(pub).post('/api/v1/things').set('origin', 'https://app.example.test').send(body).expect(201);
+      await request(pub)
+        .post('/api/v1/things')
+        .set('referer', 'https://app.example.test/o/acme')
+        .send(body)
+        .expect(201);
+      await request(pub).post('/api/v1/things').set('sec-fetch-site', 'same-origin').send(body).expect(201);
+      await request(pub).post('/api/v1/things').send(body).expect(201);
+      await request(pub).get('/api/v1/things/one').set('origin', 'https://evil.example').expect(200);
+    });
+
+    it('exempts provider webhooks (signature-authenticated, no cookies)', async () => {
+      const res = await request(pub).post('/api/v1/webhooks/stripe').set('origin', 'https://evil.example').send({});
+      expect(res.status).not.toBe(403);
     });
   });
 
