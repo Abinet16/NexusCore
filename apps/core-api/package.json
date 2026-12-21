@@ -28,6 +28,7 @@
     "@nestjs/swagger": "^11.4.8",
     "@nexuscore/contracts": "workspace:*",
     "@nexuscore/db-core": "workspace:*",
+    "@nexuscore/module-project-management": "workspace:*",
     "@nexuscore/observability": "workspace:*",
     "@nexuscore/plugin-sdk": "workspace:*",
     "@nexuscore/service-kit": "workspace:*",
