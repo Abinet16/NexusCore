@@ -28,10 +28,11 @@ export class ModuleHostRepository extends TenantRepository {
     return this.db({ organizationId }, tx);
   }
 
-  // ---- aggregated reads for PLUGIN_INSIGHTS (explicit organization_id predicate on every query) -------------------
+  // ---- aggregated reads for PLUGIN_INSIGHTS: explicit organization_id predicate on every query, and run under the
+  // organization's RLS context (the raw SQL below is not rewritten by the tenant client) -------------------
 
   async auditCountsByDay(organizationId: string, from: Date, to: Date): Promise<{ date: string; count: number }[]> {
-    const rows = await this.unscoped().$queryRaw<{ day: string; n: bigint }[]>`
+    const rows = await this.db({ organizationId }).$queryRaw<{ day: string; n: bigint }[]>`
       SELECT to_char(date_trunc('day', created_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS day, COUNT(*) AS n
       FROM audit_logs
       WHERE organization_id = ${organizationId}::uuid AND created_at >= ${from} AND created_at < ${to}
@@ -45,7 +46,7 @@ export class ModuleHostRepository extends TenantRepository {
     to: Date,
     limit: number,
   ): Promise<{ action: string; count: number }[]> {
-    const rows = await this.unscoped().$queryRaw<{ action: string; n: bigint }[]>`
+    const rows = await this.db({ organizationId }).$queryRaw<{ action: string; n: bigint }[]>`
       SELECT action, COUNT(*) AS n
       FROM audit_logs
       WHERE organization_id = ${organizationId}::uuid AND created_at >= ${from} AND created_at < ${to}
@@ -63,7 +64,7 @@ export class ModuleHostRepository extends TenantRepository {
   }
 
   async membershipJoinsByDay(organizationId: string, from: Date, to: Date): Promise<{ date: string; count: number }[]> {
-    const rows = await this.unscoped().$queryRaw<{ day: string; n: bigint }[]>`
+    const rows = await this.db({ organizationId }).$queryRaw<{ day: string; n: bigint }[]>`
       SELECT to_char(date_trunc('day', joined_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS day, COUNT(*) AS n
       FROM memberships
       WHERE organization_id = ${organizationId}::uuid AND joined_at >= ${from} AND joined_at < ${to}
