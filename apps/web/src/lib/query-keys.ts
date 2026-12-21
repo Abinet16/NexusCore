@@ -46,6 +46,10 @@ export const queryKeys = {
     billingProfile: (orgId: string) => ['tenant', orgId, 'billing', 'profile'] as const,
     auditLogs: (orgId: string, filters: object) => ['tenant', orgId, 'audit-logs', 'list', filters] as const,
     auditExport: (orgId: string, exportId: string) => ['tenant', orgId, 'audit-logs', 'export', exportId] as const,
+    moduleCatalog: (orgId: string) => ['tenant', orgId, 'modules', 'catalog'] as const,
+    installedModules: (orgId: string) => ['tenant', orgId, 'modules', 'installed'] as const,
+    moduleConfiguration: (orgId: string, moduleKey: string) =>
+      ['tenant', orgId, 'modules', 'configuration', moduleKey] as const,
     settings: (orgId: string) => ['tenant', orgId, 'settings'] as const,
     permissionCatalog: (orgId: string) => ['tenant', orgId, 'permissions'] as const,
   },
