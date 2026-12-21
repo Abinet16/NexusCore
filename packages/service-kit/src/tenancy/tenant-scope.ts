@@ -19,7 +19,20 @@
  *
  * Global and hybrid models are passed through untouched; their repositories filter explicitly.
  * `$transaction(fn)` on a scoped client hands `fn` a scoped transaction client.
+ *
+ * With `{ rls: true }` (P11-2) every operation on a tenant model — and `$queryRaw`/`$executeRaw` — additionally
+ * runs under the Postgres RLS context of the organization (see ./rls.ts), so even a query that slipped past the
+ * rewrite above cannot touch another tenant's rows.
  */
+import {
+  isModelDelegate,
+  RLS_RAW,
+  type RlsContext,
+  rlsDelegate,
+  rlsRawMethod,
+  runInRlsContext,
+  unwrapRlsClient,
+} from './rls.js';
 
 export interface TenantModelMetadata {
   /** Prisma model name, e.g. `MembershipRole`. */
@@ -146,14 +159,23 @@ class Scoper {
 
 type AnyFn = (...args: unknown[]) => unknown;
 
-function scopeDelegate(delegate: object, scoper: Scoper): object {
+function scopeDelegate(delegate: object, scoper: Scoper, rls?: { client: object; ctx: RlsContext }): object {
   return new Proxy(delegate, {
     get(target, prop, receiver) {
       const value: unknown = Reflect.get(target, prop, receiver);
       if (typeof prop !== 'string' || typeof value !== 'function') return value;
-      return (args?: Args) => (value as AnyFn).call(target, scoper.rewrite(prop, args));
+      return (args?: Args) => {
+        const rewritten = scoper.rewrite(prop, args);
+        const call = () => (value as AnyFn).call(target, rewritten) as PromiseLike<unknown>;
+        return rls ? runInRlsContext(rls.client, rls.ctx, call) : call();
+      };
     },
   });
+}
+
+export interface TenantScopeOptions {
+  /** Also run every tenant-model operation and raw query under the organization's Postgres RLS context. */
+  readonly rls?: boolean;
 }
 
 /**
@@ -164,31 +186,48 @@ export function createTenantScopedClient<T extends object>(
   client: T,
   organizationId: string,
   models: TenantModelMap,
+  scopeOptions: TenantScopeOptions = {},
 ): T {
   if (!organizationId) throw new TenantIsolationError('organizationId is required for a tenant-scoped client');
+  const raw = unwrapRlsClient(client); // never layer the tenant context over a system (bypass) client
+  const rls = scopeOptions.rls ? { client: raw, ctx: { organizationId } as RlsContext } : undefined;
   const delegates = new Map<string, object>();
-  return new Proxy(client, {
+  return new Proxy(raw, {
     get(target, prop) {
+      if (prop === RLS_RAW) return target;
       const value: unknown = Reflect.get(target, prop, target);
       if (typeof prop !== 'string') return value;
       const meta = models[prop];
       if (meta && typeof value === 'object' && value !== null) {
         let scoped = delegates.get(prop);
         if (!scoped) {
-          scoped = scopeDelegate(value, new Scoper(organizationId, prop, meta));
+          scoped = scopeDelegate(value, new Scoper(organizationId, prop, meta), rls);
           delegates.set(prop, scoped);
         }
         return scoped;
       }
+      const rawMethod = rls ? rlsRawMethod(target, prop, rls.ctx) : undefined;
+      if (rawMethod) return rawMethod;
       if (prop === '$transaction' && typeof value === 'function') {
         return (arg: unknown, options?: unknown) =>
           typeof arg === 'function'
             ? (value as AnyFn).call(
                 target,
-                (tx: object) => (arg as (tx: object) => unknown)(createTenantScopedClient(tx, organizationId, models)),
+                (tx: object) =>
+                  (arg as (tx: object) => unknown)(createTenantScopedClient(tx, organizationId, models, scopeOptions)),
                 options,
               )
             : (value as AnyFn).call(target, arg, options);
+      }
+      // Global/hybrid model: no rewrite, but under RLS it still runs in the org context (its relation
+      // selects/filters may read tenant-owned tables).
+      if (rls && isModelDelegate(prop, value)) {
+        let wrapped = delegates.get(prop);
+        if (!wrapped) {
+          wrapped = rlsDelegate(rls.client, value, rls.ctx);
+          delegates.set(prop, wrapped);
+        }
+        return wrapped;
       }
       return typeof value === 'function' ? (value as AnyFn).bind(target) : value;
     },
