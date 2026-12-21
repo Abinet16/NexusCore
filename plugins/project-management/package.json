@@ -1,0 +1,67 @@
+{
+  "name": "@nexuscore/module-project-management",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NexusCore demo module: Project Management (projects + tasks). Manifest, server part (hosted in core-api) and web part (hosted in web) — docs/PLUGIN-ARCHITECTURE.md §11.1.",
+  "exports": {
+    "./manifest": {
+      "types": "./dist/manifest.d.ts",
+      "default": "./dist/manifest.js"
+    },
+    "./server": {
+      "types": "./dist/server/index.d.ts",
+      "default": "./dist/server/index.js"
+    },
+    "./web": "./web/index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "web",
+    "shared"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "jest"
+  },
+  "peerDependencies": {
+    "@tanstack/react-query": "^5.0.0",
+    "antd": "^6.7.0",
+    "react": "^19.2.0"
+  },
+  "peerDependenciesMeta": {
+    "@tanstack/react-query": {
+      "optional": true
+    },
+    "antd": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "@nestjs/common": "^11.2.12",
+    "@nexuscore/contracts": "workspace:*",
+    "@nexuscore/plugin-sdk": "workspace:*",
+    "@nexuscore/service-kit": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@nestjs/core": "^11.2.12",
+    "@nexuscore/config": "workspace:*",
+    "@tanstack/react-query": "~5.108.4",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^22.20.7",
+    "@types/react": "~19.3.3",
+    "antd": "~6.7.2",
+    "eslint": "^9.39.5",
+    "jest": "^30.5.2",
+    "react": "~19.3.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "typescript": "~5.9.3"
+  }
+}
