@@ -14,7 +14,7 @@ Last updated: 2026-12-18 (Phase 7 complete)
 | 6 | Payment integrations & invoicing | **Implemented (P6-1…P6-10) on main**; known gaps listed in BILLING.md “Phase 6” | See “Phase 6 — status” below |
 | 7 | Audit logs, settings & notifications | **Implemented (P7-1…P7-4)**, committed on main | See “Phase 7 — status” below |
 | 8 | Plugin & module infrastructure | **In progress (P8-1…P8-6 done)**, committed on main | See “Phase 8 — status” below |
-| 9 | Frontend dashboard & administration | Not started | |
+| 9 | Frontend dashboard & administration | **In progress (P9-1 done)** | See “Phase 9 — status” below |
 | 10 | Example business modules | Not started | |
 | 11 | Security & quality assurance | Not started | |
 | 12 | Deployment & documentation | Not started | |
@@ -384,6 +384,14 @@ Deviations: no Idempotency-Key enforcement (P6-2); hard meters not enforced (P5-
 | P8-1…P8-4 module registry sync, installation lifecycle (install / activate / configure / deactivate / uninstall, hooks, entitlement-loss deactivation), module route host with `ModuleActiveGuard` | Done (`module-installations.int.test.ts`, `module-host.int.test.ts`) |
 | P8-5 web: marketplace, installed modules, configuration auto-form, module route host and workspace nav entries, with unit tests | Done |
 | P8-6 security test #9 “Unauthorized module installation” — `apps/core-api/src/__tests__/module-security.int.test.ts` (8 tests): audited DENIED on member install/uninstall, DENY override beats role grant, `modules.manage` without `modules.install`, missing entitlement / dependency / platform-disabled module, route states (404 / `MODULE_NOT_ACTIVE` / `ENTITLEMENT_REQUIRED`), cross-tenant, module-permission grant ceiling. No product bug found | Done |
+
+## Phase 9 — status (2026-12-21)
+
+| Item | State |
+|---|---|
+| P9-1 web: organization overview dashboard (plan/subscription, usage vs limits, members, latest invoices, modules, recent activity — each card gated by `/context` permissions, with skeleton / empty / error+retry states) and the dashboard widgets extension point (`features/modules/widget-registry.ts` `MODULE_WIDGETS`, rendered only for modules `active` in `/context`, per-widget error boundary), with unit tests | Done |
+
+**Known gaps:** no module contributes widgets yet (registry empty until Phase 10); the web app has its own widget types mirroring `WebWidgetDefinition` (no `@nexuscore/plugin-sdk` dependency, eager components only); the activity card loads the audit page size (25) and shows 5; no browser run of the dashboard.
 
 ## Database changes
 
