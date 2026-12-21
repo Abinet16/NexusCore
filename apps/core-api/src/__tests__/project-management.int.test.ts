@@ -64,9 +64,8 @@ describe('project-management module (P10-1)', () => {
   beforeAll(async () => {
     api = await startCoreApi({}, { manifests: [projectManagement.manifest], serverModules: [projectManagement] });
     runner = api.app.get(ModuleLifecycleRunner);
-    // PM is a real module of the shared test database: other suites boot without it in their manifest list, and the
-    // registry sync then marks it platform-DISABLED (a removed module is never re-enabled automatically).
-    await api.prisma.module.updateMany({ where: { key: KEY }, data: { status: 'ACTIVE' } });
+    // PM is a real module of the shared test database: other suites boot without it in their manifest list, and their
+    // registry sync marks it DISABLED (reason registry_sync) — this suite's boot sync re-enables it (P10 registry fix).
   });
   afterAll(async () => {
     await api.prisma.pmTask.deleteMany({ where: { organizationId: { in: orgIds } } });
