@@ -246,14 +246,22 @@ The host route `app/(app)/o/[orgSlug]/m/[moduleKey]/[[...path]]/page.tsx` looks 
 |---|---|
 | Purpose | Projects and tasks per organization |
 | requiredFeatures | `module.project-management` |
-| features contributed | `limit.projects` (LIMIT, unit "projects") |
+| features contributed | none: `limit.projects` and `module.project-management` already exist in the core feature catalog / billing seed (a manifest re-declaring a core key would be a FeatureCatalogSync conflict) |
 | resourceTypes | `project-management.project` |
 | permissions | `project-management.projects.read`, `.projects.create`, `.projects.update`, `.projects.delete` (scopable to project), `project-management.tasks.read`, `.tasks.manage` (scopable to project) |
 | defaultRoleGrants | admin: all; member: `projects.read`, `tasks.read`, `tasks.manage` |
 | navigation | Projects (`/projects`, requires `projects.read`) |
 | configurationSchema | `{ defaultTaskStatuses: string[] (default ["todo","in_progress","done"]), allowGuestComments: boolean }` |
-| tables | `pm_projects (id, organization_id, name, description, status, created_by_id, …)`, `pm_tasks (id, organization_id, project_id, title, status, assignee_membership_id, due_at, …)` |
-| demonstrates | resource-scoped roles (project lead role on one project), limit enforcement (`limit.projects`), audit, notifications on assignment |
+| tables | `pm_projects (id, organization_id, name, description, status ACTIVE\|ARCHIVED, created_by_id, archived_at, …)`, `pm_tasks (id, organization_id, project_id, title, description, status (text, one of the configured statuses), assignee_user_id, due_at, completed_at, …)`; composite FK `(project_id, organization_id)` keeps tasks inside their project's organization |
+| demonstrates | resource-scoped roles (project lead role on one project), limit enforcement (`limit.projects`), audit, notifications on assignment, outbox event `project-management.task_completed` |
+
+Implementation notes (P10-1, as built):
+* Package layout: `plugins/project-management/{manifest.ts, shared/, server/, web/, __tests__/}` — package `@nexuscore/module-project-management` with entries `./manifest` and `./server` (tsc → `dist/`, consumed by core-api and billing-service) and `./web` (TypeScript/TSX source, transpiled by Next via `transpilePackages`; react/antd/@tanstack/react-query are optional peers). `shared/constants.ts` carries keys that server and web both need without loading the manifest validator in the browser.
+* The bundle lists are `apps/core-api/src/modules.generated.ts` (server modules + their manifests → host and registry sync) and `apps/billing-service/src/modules.generated.ts` (manifests only). They are hand-maintained today; `@nexuscore/contracts` `BUNDLED_MODULE_MANIFESTS` stays an empty default (contracts cannot depend on plugins).
+* `limit.projects` enforcement: `PLUGIN_ENTITLEMENTS.consume` is unimplemented and `assertWithinLimit` relies on a billing-side `used` gauge nobody reports for projects, so the module calls `assertFeature` (fail closed, read-only subscriptions refused), reads the limit from `getSnapshot`, counts its own ACTIVE projects through PLUGIN_DB and refuses with `LIMIT_EXCEEDED`; after the insert it re-counts and rolls the row back when a concurrent create overshot the limit. Archived projects do not count; restoring re-checks.
+* Assignees are stored as `assignee_user_id` (what `PLUGIN_MEMBERS` returns), validated as ACTIVE members of the organization.
+* SDK additions used by the module: `CurrentModuleContext` (`@nexuscore/plugin-sdk/server`), `ModulePageProps.permissions`, `WidgetProps`. Server code may also use the shared `@nexuscore/service-kit` helpers (`RequirePermissions`, `AppException`, `createZodDto`, `paginated`); the `plugin` ESLint boundary forbids db-*, core-api, billing-service, worker, observability, `apps/**` and `@prisma/client`.
+* PLUGIN_DB: a tenant-scoped client restricted to models whose table starts with the module prefix (`pm_` for `project-management`, derived by `tablePrefixOf`); the module types the two delegates it uses structurally (`server/infrastructure/pm-client.ts`) and never imports Prisma.
 
 ### 11.2 Reporting & Analytics (`reporting-analytics`)
 
