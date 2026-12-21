@@ -255,6 +255,21 @@ export interface AdminSubscriptionView extends SubscriptionView {
   organizationName: string;
 }
 
+/** GET /admin/billing/payments[/:paymentId] — cross-tenant payment with its owning organization. */
+export interface AdminPaymentView extends PaymentView {
+  organizationId: string;
+}
+
+/** GET /admin/billing/invoices — cross-tenant invoice summary with its owning organization. */
+export interface AdminInvoiceSummaryView extends InvoiceSummaryView {
+  organizationId: string;
+}
+
+/** GET /admin/billing/invoices/:invoiceId */
+export interface AdminInvoiceView extends InvoiceView {
+  organizationId: string;
+}
+
 /** `meta.rule` values of billing 409/422 answers. */
 export const BILLING_RULES = {
   /** The requested change needs a payment that cannot be started here (e.g. past-due: pay the open invoice). */
@@ -347,7 +362,11 @@ export const billingProfileInputSchema = z.strictObject({
   city: profileText(100),
   region: profileText(100),
   postalCode: profileText(20),
-  country: z.string().regex(/^[A-Z]{2}$/, 'must be an ISO-3166 alpha-2 code (upper-case)').nullable().optional(),
+  country: z
+    .string()
+    .regex(/^[A-Z]{2}$/, 'must be an ISO-3166 alpha-2 code (upper-case)')
+    .nullable()
+    .optional(),
   taxId: profileText(64),
 });
 export type BillingProfileInput = z.infer<typeof billingProfileInputSchema>;
@@ -356,14 +375,26 @@ export type BillingProfileInput = z.infer<typeof billingProfileInputSchema>;
 export const listPaymentsQuerySchema = z.strictObject({
   ...pageQuery,
   status: z
-    .enum(['pending', 'requires_action', 'processing', 'succeeded', 'failed', 'cancelled', 'expired', 'refunded', 'partially_refunded'])
+    .enum([
+      'pending',
+      'requires_action',
+      'processing',
+      'succeeded',
+      'failed',
+      'cancelled',
+      'expired',
+      'refunded',
+      'partially_refunded',
+    ])
     .optional(),
   invoiceId: z.uuid().optional(),
 });
 export type ListPaymentsQuery = z.infer<typeof listPaymentsQuerySchema>;
 
 /** POST /orgs/:orgId/billing/payment-methods/setup [Idem] */
-export const setupPaymentMethodRequestSchema = z.strictObject({ provider: z.enum(['stripe', 'chapa', 'arifpay']).default('stripe') });
+export const setupPaymentMethodRequestSchema = z.strictObject({
+  provider: z.enum(['stripe', 'chapa', 'arifpay']).default('stripe'),
+});
 export type SetupPaymentMethodRequest = z.infer<typeof setupPaymentMethodRequestSchema>;
 
 /** GET /orgs/:orgId/billing/invoices [page] */
@@ -480,6 +511,26 @@ export const adminListSubscriptionsQuerySchema = z.strictObject({
   organizationId: z.uuid().optional(),
 });
 export type AdminListSubscriptionsQuery = z.infer<typeof adminListSubscriptionsQuerySchema>;
+
+/** GET /admin/billing/payments [page] */
+export const adminListPaymentsQuerySchema = z.strictObject({
+  ...pageQuery,
+  status: listPaymentsQuerySchema.shape.status,
+  organizationId: z.uuid().optional(),
+  invoiceId: z.uuid().optional(),
+  provider: z.enum(['stripe', 'chapa', 'arifpay', 'manual']).optional(),
+});
+export type AdminListPaymentsQuery = z.infer<typeof adminListPaymentsQuerySchema>;
+
+/** GET /admin/billing/invoices [page] */
+export const adminListInvoicesQuerySchema = z.strictObject({
+  ...pageQuery,
+  status: listInvoicesQuerySchema.shape.status,
+  organizationId: z.uuid().optional(),
+  from: z.iso.datetime().optional(),
+  to: z.iso.datetime().optional(),
+});
+export type AdminListInvoicesQuery = z.infer<typeof adminListInvoicesQuerySchema>;
 
 /** POST /admin/billing/subscriptions/:id/transition — state machine enforced. */
 export const adminTransitionRequestSchema = z.strictObject({
