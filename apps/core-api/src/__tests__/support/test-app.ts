@@ -23,6 +23,7 @@ import {
 import { AppModule } from '../../app.module.js';
 import { type CoreApiConfig, loadCoreApiConfig } from '../../config/core-api.config.js';
 import { PrismaService } from '../../database/prisma.service.js';
+import { createCoreSystemClient } from '../../database/tenant-client.js';
 import { MODULE_MANIFESTS } from '../../modules/modules-registry/application/modules-registry.service.js';
 import { AUTH_ROUTE_PREFIX_EXCLUDE } from '../../modules/auth/controllers/auth.controller.js';
 import { createDeliverEmailHandler } from '../../modules/notifications/events/deliver-email.handler.js';
@@ -96,7 +97,8 @@ export async function startCoreApi(
     base: `http://127.0.0.1:${listeners.publicPort}`,
     internal: `http://127.0.0.1:${listeners.internalPort}`,
     config,
-    prisma: app.get(PrismaService),
+    // test fixtures act as the platform: SYSTEM client (RLS bypass); RLS itself is proven in rls.int.test.ts
+    prisma: createCoreSystemClient(app.get(PrismaService)),
     redis: app.get<Redis>(REDIS_CLIENT),
     billing,
     close: async () => {

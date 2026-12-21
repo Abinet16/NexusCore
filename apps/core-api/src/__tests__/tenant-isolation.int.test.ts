@@ -8,10 +8,12 @@ import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@nexuscore/db-core';
 import { TenantIsolationError } from '@nexuscore/service-kit';
 
-import { createTenantClient } from '../database/tenant-client.js';
+import { createCoreSystemClient, createTenantClient } from '../database/tenant-client.js';
 
 describe('tenant-scoped client (integration, core schema)', () => {
-  const prisma = new PrismaClient({ datasourceUrl: process.env.CORE_DATABASE_URL, log: [] });
+  const rawClient = new PrismaClient({ datasourceUrl: process.env.CORE_DATABASE_URL, log: [] });
+  // fixtures act as the platform (RLS bypass); the scoped clients below unwrap it and apply the tenant context
+  const prisma = createCoreSystemClient(rawClient);
   const tag = randomUUID().slice(0, 8);
   let orgA: string;
   let orgB: string;
@@ -55,7 +57,7 @@ describe('tenant-scoped client (integration, core schema)', () => {
   afterAll(async () => {
     await prisma.organization.deleteMany({ where: { id: { in: [orgA, orgB] } } }); // cascades tenant rows
     await prisma.user.deleteMany({ where: { id: { in: users } } });
-    await prisma.$disconnect();
+    await rawClient.$disconnect();
   });
 
   it('reads only its own tenant rows (list, first, unique, count)', async () => {
