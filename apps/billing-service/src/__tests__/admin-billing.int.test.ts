@@ -22,7 +22,8 @@ import {
 
 import { AppModule } from '../app.module.js';
 import { loadBillingServiceConfig } from '../config/billing-service.config.js';
-import { PrismaService } from '../database/prisma.service.js';
+import { type PrismaService } from '../database/prisma.service.js';
+import { BILLING_DB } from '../domain/tokens.js';
 import { AccountProvisioningService } from '../modules/accounts/application/account-provisioning.service.js';
 import { InvoicesService } from '../modules/invoices/application/invoices.service.js';
 
@@ -118,7 +119,7 @@ describe('platform admin billing (P9-2a)', () => {
     configureServiceApp(app, { config: { NODE_ENV: 'test', SWAGGER_ENABLED: 'false' }, logger: silent });
     listeners = await startServiceListeners(app, { host: '127.0.0.1', port: 0, internalPort: 0 });
     base = `http://127.0.0.1:${listeners.publicPort}/api/v1`;
-    prisma = app.get(PrismaService);
+    prisma = app.get<PrismaService>(BILLING_DB);
     invoices = app.get(InvoicesService);
     await cleanup();
     provisioning = app.get(AccountProvisioningService);

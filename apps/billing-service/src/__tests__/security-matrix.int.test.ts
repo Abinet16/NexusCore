@@ -36,7 +36,8 @@ import {
 
 import { AppModule } from '../app.module.js';
 import { loadBillingServiceConfig } from '../config/billing-service.config.js';
-import { PrismaService } from '../database/prisma.service.js';
+import { type PrismaService } from '../database/prisma.service.js';
+import { BILLING_DB } from '../domain/tokens.js';
 import { AccountProvisioningService } from '../modules/accounts/application/account-provisioning.service.js';
 import { onAppOrigin } from '../modules/payments/application/payments.service.js';
 import type { PaymentProviderRegistry } from '../modules/payments/domain/provider-registry.js';
@@ -199,7 +200,7 @@ describe('SECURITY §4 gap tests (billing-service): route matrix, cross-tenant r
     listeners = await startServiceListeners(app, { host: '127.0.0.1', port: 0, internalPort: 0 });
     origin = `http://127.0.0.1:${listeners.publicPort}`;
     base = `${origin}/api/v1`;
-    prisma = app.get(PrismaService);
+    prisma = app.get<PrismaService>(BILLING_DB);
     provisioning = app.get(AccountProvisioningService);
     registry = app.get(PAYMENT_PROVIDER_REGISTRY);
   });

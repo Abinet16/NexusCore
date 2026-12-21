@@ -21,7 +21,8 @@ import {
 
 import { AppModule } from '../app.module.js';
 import { loadBillingServiceConfig } from '../config/billing-service.config.js';
-import { PrismaService } from '../database/prisma.service.js';
+import { type PrismaService } from '../database/prisma.service.js';
+import { BILLING_DB } from '../domain/tokens.js';
 import { AccountProvisioningService } from '../modules/accounts/application/account-provisioning.service.js';
 import { PaymentsService } from '../modules/payments/application/payments.service.js';
 import { PAYMENT_PROVIDER_REGISTRY } from '../modules/payments/payments.tokens.js';
@@ -87,7 +88,13 @@ describe('billing payments (P6-2)', () => {
                       status: 'active',
                       authzVersion: 1,
                       membership: { id: randomUUID(), status: 'active', roleKeys: ['member'], isOwner: false },
-                      permissions: { orgGrants: s.perms, orgDenies: [], scopedGrants: [], scopedDenies: [], nextExpiry: null },
+                      permissions: {
+                        orgGrants: s.perms,
+                        orgDenies: [],
+                        scopedGrants: [],
+                        scopedDenies: [],
+                        nextExpiry: null,
+                      },
                     },
                   }),
             };
@@ -109,7 +116,7 @@ describe('billing payments (P6-2)', () => {
     configureServiceApp(app, { config: { NODE_ENV: 'test', SWAGGER_ENABLED: 'false' }, logger: silent });
     listeners = await startServiceListeners(app, { host: '127.0.0.1', port: 0, internalPort: 0 });
     base = `http://127.0.0.1:${listeners.publicPort}/api/v1`;
-    prisma = app.get(PrismaService);
+    prisma = app.get<PrismaService>(BILLING_DB);
     invoices = app.get(InvoicesService);
     payments = app.get(PaymentsService);
     registry = app.get(PAYMENT_PROVIDER_REGISTRY);
@@ -141,7 +148,11 @@ describe('billing payments (P6-2)', () => {
         },
         body: JSON.stringify(body),
       });
-      return { status: res.status, replayed: res.headers.get('idempotent-replayed'), body: (await res.json().catch(() => ({}))) as Body };
+      return {
+        status: res.status,
+        replayed: res.headers.get('idempotent-replayed'),
+        body: (await res.json().catch(() => ({}))) as Body,
+      };
     };
     return { orgId, post };
   }
@@ -149,7 +160,9 @@ describe('billing payments (P6-2)', () => {
   const system = { type: 'system' } as const;
   const fake = (k: 'stripe' | 'chapa') => registry.get(k) as unknown as FakePaymentProvider;
   async function openInvoice(orgId: string) {
-    const price = await prisma.planPrice.findFirstOrThrow({ where: { plan: { key: 'starter' }, currency: 'USD', isActive: true } });
+    const price = await prisma.planPrice.findFirstOrThrow({
+      where: { plan: { key: 'starter' }, currency: 'USD', isActive: true },
+    });
     const d = await invoices.createDraft({ organizationId: orgId, planPriceId: price.id }, system);
     return invoices.finalize(orgId, d.id, system, when);
   }
@@ -168,7 +181,10 @@ describe('billing payments (P6-2)', () => {
 
     const result = await fake('stripe').verifyPayment({ paymentId: pay.id, providerReference: pay.providerReference! });
     const first = await payments.applyResult(orgId, pay.id, result);
-    const [second, third] = await Promise.all([payments.applyResult(orgId, pay.id, result), payments.applyResult(orgId, pay.id, result)]);
+    const [second, third] = await Promise.all([
+      payments.applyResult(orgId, pay.id, result),
+      payments.applyResult(orgId, pay.id, result),
+    ]);
     expect(first.changed).toBe(true);
     expect([second.changed, third.changed]).toEqual([false, false]);
 
@@ -206,7 +222,9 @@ describe('billing payments (P6-2)', () => {
     fake('stripe').failNextCheckout = true;
     const res = await post(inv.id, keyOf());
     expect(res.status).toBe(502);
-    expect(await prisma.payment.findMany({ where: { invoiceId: inv.id } })).toMatchObject([{ status: 'FAILED', failureCode: 'provider_error' }]);
+    expect(await prisma.payment.findMany({ where: { invoiceId: inv.id } })).toMatchObject([
+      { status: 'FAILED', failureCode: 'provider_error' },
+    ]);
   });
 
   it('Idempotency-Key: replay returns the stored response, a different body conflicts, key is required', async () => {

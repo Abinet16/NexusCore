@@ -21,7 +21,8 @@ import {
 
 import { AppModule } from '../app.module.js';
 import { loadBillingServiceConfig } from '../config/billing-service.config.js';
-import { PrismaService } from '../database/prisma.service.js';
+import { type PrismaService } from '../database/prisma.service.js';
+import { BILLING_DB } from '../domain/tokens.js';
 import { AccountProvisioningService } from '../modules/accounts/application/account-provisioning.service.js';
 import { InvoicesService } from '../modules/invoices/application/invoices.service.js';
 import { PaymentsService } from '../modules/payments/application/payments.service.js';
@@ -52,7 +53,7 @@ describe('billing checkout & proration (P6-7)', () => {
   let app: NestExpressApplication;
   const sessions = new Map<string, { orgId: string; perms: PermissionKey[] }>();
   const orgIds: string[] = [];
-    const cleanup = async () => {
+  const cleanup = async () => {
     await prisma.payment.deleteMany({ where: { organizationId: { in: orgIds } } });
     await prisma.invoice.deleteMany({ where: { organizationId: { in: orgIds } } });
     await prisma.idempotencyKey.deleteMany({ where: { scope: { contains: ':' }, key: { startsWith: 'itest-' } } });
@@ -65,7 +66,9 @@ describe('billing checkout & proration (P6-7)', () => {
       req.on('end', () => {
         const gauges = /\/usage-gauges$/.test(req.url ?? '');
         if (gauges) {
-          res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: { organizationId: 'x', measuredAt: new Date().toISOString(), gauges: {} } }));
+          res
+            .writeHead(200, { 'content-type': 'application/json' })
+            .end(JSON.stringify({ data: { organizationId: 'x', measuredAt: new Date().toISOString(), gauges: {} } }));
           return;
         }
         const body = JSON.parse(raw || '{}') as { cookieHeader: string; organizationId?: string };
@@ -86,7 +89,13 @@ describe('billing checkout & proration (P6-7)', () => {
                       status: 'active',
                       authzVersion: 1,
                       membership: { id: randomUUID(), status: 'active', roleKeys: ['member'], isOwner: false },
-                      permissions: { orgGrants: s.perms, orgDenies: [], scopedGrants: [], scopedDenies: [], nextExpiry: null },
+                      permissions: {
+                        orgGrants: s.perms,
+                        orgDenies: [],
+                        scopedGrants: [],
+                        scopedDenies: [],
+                        nextExpiry: null,
+                      },
                     },
                   }),
             };
@@ -108,7 +117,7 @@ describe('billing checkout & proration (P6-7)', () => {
     configureServiceApp(app, { config: { NODE_ENV: 'test', SWAGGER_ENABLED: 'false' }, logger: silent });
     listeners = await startServiceListeners(app, { host: '127.0.0.1', port: 0, internalPort: 0 });
     base = `http://127.0.0.1:${listeners.publicPort}/api/v1`;
-    prisma = app.get(PrismaService);
+    prisma = app.get<PrismaService>(BILLING_DB);
     payments = app.get(PaymentsService);
     registry = app.get(PAYMENT_PROVIDER_REGISTRY);
     await cleanup();
@@ -139,15 +148,27 @@ describe('billing checkout & proration (P6-7)', () => {
         },
         body: JSON.stringify(body),
       });
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      return { status: res.status, replayed: res.headers.get('idempotent-replayed'), body: (await res.json().catch(() => ({}))) as { data?: Record<string, any>; error?: { code: string; meta?: Record<string, unknown> } } };
+       
+      return {
+        status: res.status,
+        replayed: res.headers.get('idempotent-replayed'),
+        body: (await res.json().catch(() => ({}))) as {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          data?: Record<string, any>;
+          error?: { code: string; meta?: Record<string, unknown> };
+        },
+      };
     };
     return { orgId, post };
   }
 
   const fake = (k: 'stripe' | 'chapa') => registry.get(k) as unknown as FakePaymentProvider;
   const priceOf = async (plan: string, currency = 'USD') =>
-    (await prisma.planPrice.findFirstOrThrow({ where: { plan: { key: plan }, currency, isActive: true, interval: 'MONTH' } })).id;
+    (
+      await prisma.planPrice.findFirstOrThrow({
+        where: { plan: { key: plan }, currency, isActive: true, interval: 'MONTH' },
+      })
+    ).id;
 
   /** Confirms the pending payment of a checkout the way a webhook would (provider-verified result → applyResult). */
   async function settle(orgId: string, paymentId: string) {
@@ -156,7 +177,10 @@ describe('billing checkout & proration (P6-7)', () => {
     return payments.applyResult(orgId, paymentId, result);
   }
   const live = (orgId: string) =>
-    prisma.subscription.findFirstOrThrow({ where: { organizationId: orgId, status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE', 'SUSPENDED'] } }, include: { plan: true } });
+    prisma.subscription.findFirstOrThrow({
+      where: { organizationId: orgId, status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE', 'SUSPENDED'] } },
+      include: { plan: true },
+    });
 
   async function paidOrg(plan = 'starter') {
     const o = await org();
@@ -174,12 +198,17 @@ describe('billing checkout & proration (P6-7)', () => {
     const data = res.body.data! as { paymentId: string; invoiceId: string; checkoutUrl: string };
     expect(data.checkoutUrl).toContain('fake-pay.test');
     const invoice = await prisma.invoice.findUniqueOrThrow({ where: { id: data.invoiceId }, include: { items: true } });
-    expect(invoice).toMatchObject({ status: 'OPEN', currency: 'USD', metadata: { intent: { kind: 'new_subscription', planPriceId: price } } });
+    expect(invoice).toMatchObject({
+      status: 'OPEN',
+      currency: 'USD',
+      metadata: { intent: { kind: 'new_subscription', planPriceId: price } },
+    });
     expect(invoice.number).toBeTruthy();
     expect(invoice.items).toHaveLength(1);
     expect((await live(o.orgId)).plan.key).toBe('free'); // not before payment
 
-    const before = (await prisma.billingAccount.findUniqueOrThrow({ where: { organizationId: o.orgId } })).entitlementsVersion;
+    const before = (await prisma.billingAccount.findUniqueOrThrow({ where: { organizationId: o.orgId } }))
+      .entitlementsVersion;
     expect((await settle(o.orgId, data.paymentId)).changed).toBe(true);
     expect((await settle(o.orgId, data.paymentId)).changed).toBe(false);
     const sub = await live(o.orgId);
@@ -187,8 +216,12 @@ describe('billing checkout & proration (P6-7)', () => {
     expect(sub.plan.key).toBe('starter');
     expect(sub.currentPeriodEnd.getTime()).toBeGreaterThan(Date.now() + 27 * 86_400_000);
     expect((await prisma.invoice.findUniqueOrThrow({ where: { id: data.invoiceId } })).status).toBe('PAID');
-    expect((await prisma.billingAccount.findUniqueOrThrow({ where: { organizationId: o.orgId } })).entitlementsVersion).toBe(before + 1);
-    const events = await prisma.outboxEvent.findMany({ where: { organizationId: o.orgId, type: 'subscription.plan_changed' } });
+    expect(
+      (await prisma.billingAccount.findUniqueOrThrow({ where: { organizationId: o.orgId } })).entitlementsVersion,
+    ).toBe(before + 1);
+    const events = await prisma.outboxEvent.findMany({
+      where: { organizationId: o.orgId, type: 'subscription.plan_changed' },
+    });
     expect(events).toHaveLength(1);
   });
 
@@ -208,7 +241,9 @@ describe('billing checkout & proration (P6-7)', () => {
     expect((await o2.post('checkout', { planPriceId: await priceOf('starter'), provider: 'stripe' })).status).toBe(502);
     expect(await prisma.invoice.findMany({ where: { organizationId: o2.orgId } })).toMatchObject([{ status: 'VOID' }]);
 
-    expect((await o2.post('checkout', { planPriceId: await priceOf('free'), provider: 'stripe' })).body.error?.meta?.rule).toBe('same_plan');
+    expect(
+      (await o2.post('checkout', { planPriceId: await priceOf('free'), provider: 'stripe' })).body.error?.meta?.rule,
+    ).toBe('same_plan');
     // a free target needs no payment: answered with the subscription (downgrade scheduled for the period end)
     const paid = await paidOrg('starter');
     const free = await paid.post('checkout', { planPriceId: await priceOf('free'), provider: 'stripe' });
@@ -229,8 +264,14 @@ describe('billing checkout & proration (P6-7)', () => {
     const res = await o.post('change-plan', { planPriceId: await priceOf('business'), provider: 'stripe' });
     expect(res.status).toBe(200);
     expect(res.body.data).toMatchObject({ effective: 'immediate', subscription: { plan: { key: 'starter' } } });
-    const { checkout, invoice } = res.body.data! as { checkout: { paymentId: string; invoiceId: string }; invoice: { totalMinor: number } };
-    const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: checkout.invoiceId }, include: { items: { orderBy: { amountMinor: 'asc' } } } });
+    const { checkout, invoice } = res.body.data! as {
+      checkout: { paymentId: string; invoiceId: string };
+      invoice: { totalMinor: number };
+    };
+    const inv = await prisma.invoice.findUniqueOrThrow({
+      where: { id: checkout.invoiceId },
+      include: { items: { orderBy: { amountMinor: 'asc' } } },
+    });
     expect(inv.items.map((i) => [i.type, Number(i.amountMinor)])).toEqual([
       ['PRORATION', -1267], // round(1900 × 20/30)
       ['PRORATION', 5267], // round(7900 × 20/30)
@@ -264,9 +305,19 @@ describe('billing checkout & proration (P6-7)', () => {
     const o = await paidOrg('starter');
     const sub = await live(o.orgId);
     await prisma.subscription.update({ where: { id: sub.id }, data: { status: 'PAST_DUE', pastDueAt: new Date() } });
-    const draft = await app.get(InvoicesService).createDraft({ organizationId: o.orgId, planPriceId: sub.planPriceId, subscriptionId: sub.id }, { type: 'system' });
+    const draft = await app
+      .get(InvoicesService)
+      .createDraft(
+        { organizationId: o.orgId, planPriceId: sub.planPriceId, subscriptionId: sub.id },
+        { type: 'system' },
+      );
     const inv = await app.get(InvoicesService).finalize(o.orgId, draft.id, { type: 'system' });
-    const co = await payments.pay(o.orgId, inv.id, { provider: 'stripe' }, { actor: { type: 'system' }, userEmail: 'u@example.test' });
+    const co = await payments.pay(
+      o.orgId,
+      inv.id,
+      { provider: 'stripe' },
+      { actor: { type: 'system' }, userEmail: 'u@example.test' },
+    );
     await settle(o.orgId, co.paymentId);
     expect(await live(o.orgId)).toMatchObject({ status: 'ACTIVE', pastDueAt: null });
   });
@@ -281,7 +332,9 @@ describe('billing checkout & proration (P6-7)', () => {
 
     const reader = await org(['billing.read']);
     const before = await prisma.invoice.count({ where: { organizationId: reader.orgId } });
-    expect((await reader.post('checkout', { planPriceId: await priceOf('starter'), provider: 'stripe' })).status).toBe(403);
+    expect((await reader.post('checkout', { planPriceId: await priceOf('starter'), provider: 'stripe' })).status).toBe(
+      403,
+    );
     expect((await reader.post('change-plan', { planPriceId: await priceOf('starter') })).status).toBe(403);
     expect(await prisma.invoice.count({ where: { organizationId: reader.orgId } })).toBe(before);
   });

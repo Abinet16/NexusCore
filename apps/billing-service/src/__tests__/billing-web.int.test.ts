@@ -25,7 +25,8 @@ import {
 
 import { AppModule } from '../app.module.js';
 import { loadBillingServiceConfig } from '../config/billing-service.config.js';
-import { PrismaService } from '../database/prisma.service.js';
+import { type PrismaService } from '../database/prisma.service.js';
+import { BILLING_DB } from '../domain/tokens.js';
 import { AccountProvisioningService } from '../modules/accounts/application/account-provisioning.service.js';
 import { InvoicesService } from '../modules/invoices/application/invoices.service.js';
 import { PAYMENT_PROVIDER_REGISTRY } from '../modules/payments/payments.tokens.js';
@@ -56,7 +57,10 @@ describe('billing web endpoints (P6-9 backend)', () => {
   let registry: PaymentProviderRegistry;
   const pdfDir = mkdtempSync(join(tmpdir(), 'nx-pdf-'));
   let provisioning: AccountProvisioningService;
-  const sessions = new Map<string, { orgId: string; perms: PermissionKey[]; platformRole?: 'user' | 'platform_admin' }>();
+  const sessions = new Map<
+    string,
+    { orgId: string; perms: PermissionKey[]; platformRole?: 'user' | 'platform_admin' }
+  >();
   const orgIds: string[] = [];
   const YEAR = 2099;
   const when = new Date(Date.UTC(YEAR, 5, 1));
@@ -81,7 +85,13 @@ describe('billing web endpoints (P6-9 backend)', () => {
           ? { authenticated: false }
           : {
               authenticated: true,
-              user: { id: randomUUID(), email: 'u@example.test', name: 'U', emailVerified: true, platformRole: s.platformRole ?? 'user' },
+              user: {
+                id: randomUUID(),
+                email: 'u@example.test',
+                name: 'U',
+                emailVerified: true,
+                platformRole: s.platformRole ?? 'user',
+              },
               sessionTokenHash: hashSessionToken(token),
               userVersion: 0,
               ...(body.organizationId === undefined
@@ -92,7 +102,13 @@ describe('billing web endpoints (P6-9 backend)', () => {
                       status: 'active',
                       authzVersion: 1,
                       membership: { id: randomUUID(), status: 'active', roleKeys: ['member'], isOwner: false },
-                      permissions: { orgGrants: s.perms, orgDenies: [], scopedGrants: [], scopedDenies: [], nextExpiry: null },
+                      permissions: {
+                        orgGrants: s.perms,
+                        orgDenies: [],
+                        scopedGrants: [],
+                        scopedDenies: [],
+                        nextExpiry: null,
+                      },
                     },
                   }),
             };
@@ -115,7 +131,7 @@ describe('billing web endpoints (P6-9 backend)', () => {
     configureServiceApp(app, { config: { NODE_ENV: 'test', SWAGGER_ENABLED: 'false' }, logger: silent });
     listeners = await startServiceListeners(app, { host: '127.0.0.1', port: 0, internalPort: 0 });
     base = `http://127.0.0.1:${listeners.publicPort}/api/v1`;
-    prisma = app.get(PrismaService);
+    prisma = app.get<PrismaService>(BILLING_DB);
     invoices = app.get(InvoicesService);
     registry = app.get(PAYMENT_PROVIDER_REGISTRY);
     await cleanup();
@@ -137,10 +153,20 @@ describe('billing web endpoints (P6-9 backend)', () => {
     const token = randomBytes(16).toString('hex');
     sessions.set(token, { orgId, perms, platformRole });
     await provisioning.ensure(orgId, `Org ${orgId.slice(0, 6)}`, { type: 'system' });
-    const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}, asOrg = orgId) => {
+    const call = async (
+      method: string,
+      path: string,
+      body?: unknown,
+      headers: Record<string, string> = {},
+      asOrg = orgId,
+    ) => {
       const res = await fetch(`${base}/orgs/${asOrg}/billing${path}`, {
         method,
-        headers: { cookie: `better-auth.session_token=${token}.sig`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...headers },
+        headers: {
+          cookie: `better-auth.session_token=${token}.sig`,
+          ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+          ...headers,
+        },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       });
       const raw = Buffer.from(await res.arrayBuffer());
@@ -157,7 +183,8 @@ describe('billing web endpoints (P6-9 backend)', () => {
 
   const system = { type: 'system' } as const;
   const priceId = async () =>
-    (await prisma.planPrice.findFirstOrThrow({ where: { plan: { key: 'starter' }, currency: 'USD', isActive: true } })).id;
+    (await prisma.planPrice.findFirstOrThrow({ where: { plan: { key: 'starter' }, currency: 'USD', isActive: true } }))
+      .id;
   const fake = (k: 'stripe' | 'chapa') => registry.get(k) as unknown as FakePaymentProvider;
   const idem = () => ({ 'idempotency-key': randomUUID() });
   const auditActions = async (orgId: string) =>
@@ -205,13 +232,25 @@ describe('billing web endpoints (P6-9 backend)', () => {
     expect(initial.status).toBe(200);
     expect(initial.body.data).toMatchObject({ taxExempt: false });
 
-    const put = await a.call('PUT', '/profile', { legalName: 'Acme PLC', email: 'billing@acme.test', city: 'Addis Ababa', country: 'ET', taxId: 'TIN123' });
+    const put = await a.call('PUT', '/profile', {
+      legalName: 'Acme PLC',
+      email: 'billing@acme.test',
+      city: 'Addis Ababa',
+      country: 'ET',
+      taxId: 'TIN123',
+    });
     expect(put.status).toBe(200);
-    expect(put.body.data).toMatchObject({ legalName: 'Acme PLC', email: 'billing@acme.test', country: 'ET', taxId: 'TIN123', taxExempt: false });
+    expect(put.body.data).toMatchObject({
+      legalName: 'Acme PLC',
+      email: 'billing@acme.test',
+      country: 'ET',
+      taxId: 'TIN123',
+      taxExempt: false,
+    });
     expect((await a.call('GET', '/profile')).body.data.legalName).toBe('Acme PLC');
-    const audit = (await prisma.outboxEvent.findMany({ where: { organizationId: a.orgId, type: 'audit.record_requested' } })).map(
-      (e) => (e.payload as { payload: { action: string; metadata: { fields: string[] } } }).payload,
-    );
+    const audit = (
+      await prisma.outboxEvent.findMany({ where: { organizationId: a.orgId, type: 'audit.record_requested' } })
+    ).map((e) => (e.payload as { payload: { action: string; metadata: { fields: string[] } } }).payload);
     const entry = audit.find((p) => p.action === 'billing_profile.updated');
     expect(entry?.metadata.fields).toEqual(expect.arrayContaining(['legalName', 'email', 'taxId']));
     expect(JSON.stringify(entry)).not.toContain('TIN123');
@@ -237,8 +276,13 @@ describe('billing web endpoints (P6-9 backend)', () => {
     const setup = await a.call('POST', '/payment-methods/setup', { provider: 'stripe' }, idem());
     expect(setup.status).toBe(200);
     expect(setup.body.data.setupUrl).toMatch(/^https:\/\/fake-pay\.test\/setup\//);
-    const customer = await prisma.billingCustomer.findFirstOrThrow({ where: { organizationId: a.orgId, provider: 'STRIPE' } });
-    expect(fake('stripe').setups.at(-1)).toMatchObject({ organizationId: a.orgId, providerCustomerId: customer.providerCustomerId });
+    const customer = await prisma.billingCustomer.findFirstOrThrow({
+      where: { organizationId: a.orgId, provider: 'STRIPE' },
+    });
+    expect(fake('stripe').setups.at(-1)).toMatchObject({
+      organizationId: a.orgId,
+      providerCustomerId: customer.providerCustomerId,
+    });
 
     const attach = (pmId: string, last4: string, custId = customer.providerCustomerId) => ({
       id: `evt_${randomUUID()}`,
@@ -255,7 +299,15 @@ describe('billing web endpoints (P6-9 backend)', () => {
     const list = await a.call('GET', '/payment-methods');
     expect(list.status).toBe(200);
     expect(list.body.data).toHaveLength(2);
-    expect(list.body.data[0]).toMatchObject({ provider: 'stripe', type: 'card', brand: 'visa', last4: '4242', expMonth: 12, expYear: 2031, isDefault: true });
+    expect(list.body.data[0]).toMatchObject({
+      provider: 'stripe',
+      type: 'card',
+      brand: 'visa',
+      last4: '4242',
+      expMonth: 12,
+      expYear: 2031,
+      isDefault: true,
+    });
     expect(JSON.stringify(list.body.data)).not.toContain('providerPaymentMethodId');
     expect((await b.call('GET', '/payment-methods')).body.data).toEqual([]);
     expect((await (await org([])).call('GET', '/payment-methods')).status).toBe(403);
@@ -278,9 +330,13 @@ describe('billing web endpoints (P6-9 backend)', () => {
     const afterRemove = (await a.call('GET', '/payment-methods')).body.data as { id: string; isDefault: boolean }[];
     expect(afterRemove).toEqual([expect.objectContaining({ id: first.id, isDefault: true })]);
     expect((await a.call('DELETE', `/payment-methods/${second.id}`)).status).toBe(404);
-    expect(await auditActions(a.orgId)).toEqual(expect.arrayContaining(['payment_method.added', 'payment_method.default_set', 'payment_method.removed']));
+    expect(await auditActions(a.orgId)).toEqual(
+      expect.arrayContaining(['payment_method.added', 'payment_method.default_set', 'payment_method.removed']),
+    );
 
-    expect(await deliver({ id: `evt_${randomUUID()}`, type: 'payment_method.detached', paymentMethod: { id: pm1 } })).toBe(200);
+    expect(
+      await deliver({ id: `evt_${randomUUID()}`, type: 'payment_method.detached', paymentMethod: { id: pm1 } }),
+    ).toBe(200);
     expect((await a.call('GET', '/payment-methods')).body.data).toEqual([]);
   });
 

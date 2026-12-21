@@ -11,7 +11,8 @@ import { createLogger } from '@nexuscore/observability';
 
 import { AppModule } from '../app.module.js';
 import { loadBillingServiceConfig } from '../config/billing-service.config.js';
-import { PrismaService } from '../database/prisma.service.js';
+import { type PrismaService } from '../database/prisma.service.js';
+import { BILLING_DB } from '../domain/tokens.js';
 import { AccountProvisioningService } from '../modules/accounts/application/account-provisioning.service.js';
 import { PaymentsService } from '../modules/payments/application/payments.service.js';
 import type { PaymentProviderRegistry } from '../modules/payments/domain/provider-registry.js';
@@ -45,12 +46,14 @@ describe('renewals, collection and reconciliation (P6-8)', () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule.forRoot(config, silent)] }).compile();
     app = moduleRef.createNestApplication({ logger: false });
     await app.init();
-    prisma = app.get(PrismaService);
+    prisma = app.get<PrismaService>(BILLING_DB);
     renewals = app.get(RenewalsService);
     lifecycle = app.get(SubscriptionLifecycleService);
     payments = app.get(PaymentsService);
     provisioning = app.get(AccountProvisioningService);
-    stripe = (app.get<PaymentProviderRegistry>(PAYMENT_PROVIDER_REGISTRY).get('stripe') as unknown) as FakePaymentProvider;
+    stripe = app
+      .get<PaymentProviderRegistry>(PAYMENT_PROVIDER_REGISTRY)
+      .get('stripe') as unknown as FakePaymentProvider;
     stripe.enableSavedPaymentMethods();
   });
 
@@ -68,14 +71,20 @@ describe('renewals, collection and reconciliation (P6-8)', () => {
   });
 
   const priceOf = async (plan: string) =>
-    (await prisma.planPrice.findFirstOrThrow({ where: { plan: { key: plan }, currency: 'USD', isActive: true, interval: 'MONTH' } })).id;
+    (
+      await prisma.planPrice.findFirstOrThrow({
+        where: { plan: { key: plan }, currency: 'USD', isActive: true, interval: 'MONTH' },
+      })
+    ).id;
 
   /** An org on a paid plan whose current period ends at `periodEnd`. */
   async function paidOrg(opts: { plan?: string; periodEnd: Date; method?: boolean; scheduled?: string }) {
     const orgId = randomUUID();
     orgIds.push(orgId);
     await provisioning.ensure(orgId, `Renewal ${orgId.slice(0, 6)}`, { type: 'system' });
-    const sub = await prisma.subscription.findFirstOrThrow({ where: { organizationId: orgId, status: { in: ['ACTIVE', 'TRIALING'] } } });
+    const sub = await prisma.subscription.findFirstOrThrow({
+      where: { organizationId: orgId, status: { in: ['ACTIVE', 'TRIALING'] } },
+    });
     const priceId = await priceOf(opts.plan ?? 'starter');
     const price = await prisma.planPrice.findUniqueOrThrow({ where: { id: priceId } });
     await prisma.subscription.update({
@@ -86,25 +95,40 @@ describe('renewals, collection and reconciliation (P6-8)', () => {
         planPriceId: priceId,
         currentPeriodStart: new Date(opts.periodEnd.getTime() - 30 * DAY),
         currentPeriodEnd: opts.periodEnd,
-        ...(opts.scheduled ? { scheduledPlanPriceId: await priceOf(opts.scheduled), scheduledChangeAt: opts.periodEnd } : {}),
+        ...(opts.scheduled
+          ? { scheduledPlanPriceId: await priceOf(opts.scheduled), scheduledChangeAt: opts.periodEnd }
+          : {}),
       },
     });
     if (opts.method) {
-      await prisma.billingCustomer.create({ data: { organizationId: orgId, provider: 'STRIPE', providerCustomerId: `cus_${orgId}` } });
+      await prisma.billingCustomer.create({
+        data: { organizationId: orgId, provider: 'STRIPE', providerCustomerId: `cus_${orgId}` },
+      });
       await prisma.paymentMethod.create({
-        data: { organizationId: orgId, provider: 'STRIPE', providerPaymentMethodId: `pm_${orgId}`, type: 'CARD', isDefault: true },
+        data: {
+          organizationId: orgId,
+          provider: 'STRIPE',
+          providerPaymentMethodId: `pm_${orgId}`,
+          type: 'CARD',
+          isDefault: true,
+        },
       });
     }
     return { orgId, subId: sub.id };
   }
 
-  const invoicesOf = (orgId: string) => prisma.invoice.findMany({ where: { organizationId: orgId }, orderBy: { createdAt: 'asc' } });
+  const invoicesOf = (orgId: string) =>
+    prisma.invoice.findMany({ where: { organizationId: orgId }, orderBy: { createdAt: 'asc' } });
   const subOf = (id: string) => prisma.subscription.findUniqueOrThrow({ where: { id }, include: { plan: true } });
 
   it('creates exactly one renewal invoice per period, also when scans run twice or concurrently', async () => {
     const periodEnd = new Date(Date.now() + 30 * 60_000);
     const o = await paidOrg({ periodEnd });
-    await Promise.all([renewals.renewalScan(new Date(), BATCH), renewals.renewalScan(new Date(), BATCH), renewals.renewalScan(new Date(), BATCH)]);
+    await Promise.all([
+      renewals.renewalScan(new Date(), BATCH),
+      renewals.renewalScan(new Date(), BATCH),
+      renewals.renewalScan(new Date(), BATCH),
+    ]);
     await renewals.renewalScan(new Date(), BATCH);
     const invoices = await invoicesOf(o.orgId);
     expect(invoices).toHaveLength(1);
@@ -160,8 +184,12 @@ describe('renewals, collection and reconciliation (P6-8)', () => {
     const [invoice] = await invoicesOf(o.orgId);
     expect(invoice).toMatchObject({ status: 'OPEN' });
     expect(await prisma.payment.count({ where: { organizationId: o.orgId } })).toBe(0);
-    const due = await prisma.outboxEvent.findMany({ where: { organizationId: o.orgId, type: 'notification.requested' } });
-    expect(due.filter((e) => (e.payload as { payload?: { type?: string } }).payload?.type === 'billing.invoice_payment_due')).toHaveLength(1);
+    const due = await prisma.outboxEvent.findMany({
+      where: { organizationId: o.orgId, type: 'notification.requested' },
+    });
+    expect(
+      due.filter((e) => (e.payload as { payload?: { type?: string } }).payload?.type === 'billing.invoice_payment_due'),
+    ).toHaveLength(1);
 
     expect((await lifecycle.periodEndScan(new Date())).failed).toBe(0);
     expect((await subOf(o.subId)).status).toBe('ACTIVE'); // paid renewals are not auto-renewed by the period-end scan
@@ -169,9 +197,17 @@ describe('renewals, collection and reconciliation (P6-8)', () => {
     expect((await subOf(o.subId)).status).toBe('PAST_DUE');
 
     // the customer adds a method → next collection attempt succeeds and reactivates the subscription
-    await prisma.billingCustomer.create({ data: { organizationId: o.orgId, provider: 'STRIPE', providerCustomerId: `cus_${o.orgId}` } });
+    await prisma.billingCustomer.create({
+      data: { organizationId: o.orgId, provider: 'STRIPE', providerCustomerId: `cus_${o.orgId}` },
+    });
     await prisma.paymentMethod.create({
-      data: { organizationId: o.orgId, provider: 'STRIPE', providerPaymentMethodId: `pm_${o.orgId}`, type: 'CARD', isDefault: true },
+      data: {
+        organizationId: o.orgId,
+        provider: 'STRIPE',
+        providerPaymentMethodId: `pm_${o.orgId}`,
+        type: 'CARD',
+        isDefault: true,
+      },
     });
     await renewals.collectScan(new Date(), BATCH);
     expect((await invoicesOf(o.orgId))[0]).toMatchObject({ status: 'PAID' });
@@ -186,7 +222,8 @@ describe('renewals, collection and reconciliation (P6-8)', () => {
     await renewals.renewalScan(new Date(), BATCH);
     const [invoice] = await invoicesOf(o.orgId);
     const due = invoice!.dueAt!;
-    const attempts = () => prisma.payment.findMany({ where: { organizationId: o.orgId }, orderBy: { createdAt: 'asc' } });
+    const attempts = () =>
+      prisma.payment.findMany({ where: { organizationId: o.orgId }, orderBy: { createdAt: 'asc' } });
 
     await renewals.collectScan(new Date(), BATCH);
     expect(await attempts()).toHaveLength(1);
@@ -197,10 +234,16 @@ describe('renewals, collection and reconciliation (P6-8)', () => {
     await renewals.collectScan(new Date(due.getTime() + 5 * DAY), BATCH);
     await renewals.collectScan(new Date(due.getTime() + 20 * DAY), BATCH); // exhausted
     const all = await attempts();
-    expect(all.map((p) => [p.idempotencyKey, p.status, p.failureCode])).toEqual([1, 2, 3, 4].map((n) => [`invoice:${invoice!.id}:attempt:${n}`, 'FAILED', 'card_declined']));
+    expect(all.map((p) => [p.idempotencyKey, p.status, p.failureCode])).toEqual(
+      [1, 2, 3, 4].map((n) => [`invoice:${invoice!.id}:attempt:${n}`, 'FAILED', 'card_declined']),
+    );
     expect((await invoicesOf(o.orgId))[0]).toMatchObject({ status: 'OPEN' });
-    const failed = await prisma.outboxEvent.findMany({ where: { organizationId: o.orgId, type: 'notification.requested' } });
-    expect(failed.filter((e) => (e.payload as { payload?: { type?: string } }).payload?.type === 'billing.payment_failed')).toHaveLength(4);
+    const failed = await prisma.outboxEvent.findMany({
+      where: { organizationId: o.orgId, type: 'notification.requested' },
+    });
+    expect(
+      failed.filter((e) => (e.payload as { payload?: { type?: string } }).payload?.type === 'billing.payment_failed'),
+    ).toHaveLength(4);
   });
 
   it('a scheduled downgrade is billed and applied at renewal (not by the period-end scan)', async () => {
@@ -219,7 +262,9 @@ describe('renewals, collection and reconciliation (P6-8)', () => {
     expect(sub.plan.key).toBe('starter');
     expect(sub.planPriceId).toBe(await priceOf('starter'));
     expect(sub.currentPeriodStart).toEqual(periodEnd);
-    const events = await prisma.outboxEvent.findMany({ where: { organizationId: o.orgId, type: 'subscription.plan_changed' } });
+    const events = await prisma.outboxEvent.findMany({
+      where: { organizationId: o.orgId, type: 'subscription.plan_changed' },
+    });
     expect(events).toHaveLength(1);
   });
 
@@ -227,7 +272,12 @@ describe('renewals, collection and reconciliation (P6-8)', () => {
     const o = await paidOrg({ periodEnd: new Date(Date.now() + 30 * 60_000) });
     await renewals.renewalScan(new Date(), BATCH);
     const [invoice] = await invoicesOf(o.orgId);
-    const checkout = await payments.pay(o.orgId, invoice!.id, { provider: 'stripe' }, { actor: { type: 'system' }, userEmail: 'x@example.test' });
+    const checkout = await payments.pay(
+      o.orgId,
+      invoice!.id,
+      { provider: 'stripe' },
+      { actor: { type: 'system' }, userEmail: 'x@example.test' },
+    );
     const old = new Date(Date.now() - 30 * 60_000);
     await prisma.payment.update({ where: { id: checkout.paymentId }, data: { createdAt: old } });
 
@@ -235,7 +285,12 @@ describe('renewals, collection and reconciliation (P6-8)', () => {
     const fresh = await paidOrg({ periodEnd: new Date(Date.now() + 30 * 60_000) });
     await renewals.renewalScan(new Date(), BATCH);
     const [freshInvoice] = await invoicesOf(fresh.orgId);
-    const freshPay = await payments.pay(fresh.orgId, freshInvoice!.id, { provider: 'stripe' }, { actor: { type: 'system' }, userEmail: 'x@example.test' });
+    const freshPay = await payments.pay(
+      fresh.orgId,
+      freshInvoice!.id,
+      { provider: 'stripe' },
+      { actor: { type: 'system' }, userEmail: 'x@example.test' },
+    );
 
     const ref = (await prisma.payment.findUniqueOrThrow({ where: { id: checkout.paymentId } })).providerReference!;
     stripe.failVerifyFor.add(ref);
@@ -247,7 +302,9 @@ describe('renewals, collection and reconciliation (P6-8)', () => {
     // the failed claim was handed back, so the very next scan retries it
     const ok = await renewals.reconcileScan(new Date(), { ...BATCH, minAgeMinutes: 10 });
     expect(ok.applied).toBeGreaterThanOrEqual(1);
-    expect(await prisma.payment.findUniqueOrThrow({ where: { id: checkout.paymentId } })).toMatchObject({ status: 'SUCCEEDED' });
+    expect(await prisma.payment.findUniqueOrThrow({ where: { id: checkout.paymentId } })).toMatchObject({
+      status: 'SUCCEEDED',
+    });
     expect((await invoicesOf(o.orgId))[0]).toMatchObject({ status: 'PAID' });
     expect((await subOf(o.subId)).currentPeriodStart.getTime()).toBe(invoice!.periodStart!.getTime());
     expect((await prisma.payment.findUniqueOrThrow({ where: { id: freshPay.paymentId } })).status).toBe('PENDING');

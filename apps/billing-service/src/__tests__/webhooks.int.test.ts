@@ -20,7 +20,8 @@ import {
 
 import { AppModule } from '../app.module.js';
 import { loadBillingServiceConfig } from '../config/billing-service.config.js';
-import { PrismaService } from '../database/prisma.service.js';
+import { type PrismaService } from '../database/prisma.service.js';
+import { BILLING_DB } from '../domain/tokens.js';
 import { AccountProvisioningService } from '../modules/accounts/application/account-provisioning.service.js';
 import { PaymentsService } from '../modules/payments/application/payments.service.js';
 import { PAYMENT_PROVIDER_REGISTRY } from '../modules/payments/payments.tokens.js';
@@ -39,7 +40,6 @@ const keyPair = () => {
 };
 const billingKey = keyPair();
 const coreKey = keyPair();
-
 
 describe('billing webhooks (P6-3)', () => {
   let listeners: Listeners;
@@ -86,7 +86,13 @@ describe('billing webhooks (P6-3)', () => {
                       status: 'active',
                       authzVersion: 1,
                       membership: { id: randomUUID(), status: 'active', roleKeys: ['member'], isOwner: false },
-                      permissions: { orgGrants: s.perms, orgDenies: [], scopedGrants: [], scopedDenies: [], nextExpiry: null },
+                      permissions: {
+                        orgGrants: s.perms,
+                        orgDenies: [],
+                        scopedGrants: [],
+                        scopedDenies: [],
+                        nextExpiry: null,
+                      },
                     },
                   }),
             };
@@ -108,7 +114,7 @@ describe('billing webhooks (P6-3)', () => {
     configureServiceApp(app, { config: { NODE_ENV: 'test', SWAGGER_ENABLED: 'false' }, logger: silent });
     listeners = await startServiceListeners(app, { host: '127.0.0.1', port: 0, internalPort: 0 });
     base = `http://127.0.0.1:${listeners.publicPort}/api/v1`;
-    prisma = app.get(PrismaService);
+    prisma = app.get<PrismaService>(BILLING_DB);
     invoices = app.get(InvoicesService);
     payments = app.get(PaymentsService);
     registry = app.get(PAYMENT_PROVIDER_REGISTRY);
@@ -139,7 +145,9 @@ describe('billing webhooks (P6-3)', () => {
   }
   async function pendingPayment() {
     const orgId = await newOrg();
-    const price = await prisma.planPrice.findFirstOrThrow({ where: { plan: { key: 'starter' }, currency: 'USD', isActive: true } });
+    const price = await prisma.planPrice.findFirstOrThrow({
+      where: { plan: { key: 'starter' }, currency: 'USD', isActive: true },
+    });
     const d = await invoices.createDraft({ organizationId: orgId, planPriceId: price.id }, system);
     const inv = await invoices.finalize(orgId, d.id, system, when);
     const out = await payments.pay(orgId, inv.id, {}, { actor: system, userEmail: 'u@example.test' });
@@ -156,7 +164,8 @@ describe('billing webhooks (P6-3)', () => {
     });
     return { status: res.status, body: (await res.json().catch(() => ({}))) as Record<string, unknown> };
   }
-  const admin = (path: string, cookie: string, method = 'GET') => fetch(`${base}/admin/billing/webhook-events${path}`, { method, headers: { cookie } });
+  const admin = (path: string, cookie: string, method = 'GET') =>
+    fetch(`${base}/admin/billing/webhook-events${path}`, { method, headers: { cookie } });
 
   it('valid signed webhook marks the payment succeeded and the invoice paid', async () => {
     const { pay, inv } = await pendingPayment();
@@ -177,11 +186,18 @@ describe('billing webhooks (P6-3)', () => {
     const { pay, orgId } = await pendingPayment();
     const id = evId();
     const payload = { id, type: 'payment.succeeded', providerReference: pay.providerReference };
-    const results = await Promise.all([deliver('stripe', payload), deliver('stripe', payload), deliver('stripe', payload)]);
+    const results = await Promise.all([
+      deliver('stripe', payload),
+      deliver('stripe', payload),
+      deliver('stripe', payload),
+    ]);
     expect((await deliver('stripe', payload)).status).toBe(200);
     expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
     expect(await prisma.webhookEvent.count({ where: { providerEventId: id } })).toBe(1);
-    expect(await prisma.webhookEvent.findFirstOrThrow({ where: { providerEventId: id } })).toMatchObject({ status: 'PROCESSED', attempts: 1 });
+    expect(await prisma.webhookEvent.findFirstOrThrow({ where: { providerEventId: id } })).toMatchObject({
+      status: 'PROCESSED',
+      attempts: 1,
+    });
     const events = await prisma.outboxEvent.findMany({ where: { organizationId: orgId } });
     expect(events.filter((e) => e.type === 'payment.succeeded')).toHaveLength(1);
     expect(events.filter((e) => e.type === 'invoice.paid')).toHaveLength(1);
@@ -197,23 +213,36 @@ describe('billing webhooks (P6-3)', () => {
   it('unknown provider is 404; unknown payment reference is stored as ignored', async () => {
     expect((await deliver('nope', { id: evId(), type: 'payment.succeeded' })).status).toBe(404);
     const id = evId();
-    expect((await deliver('stripe', { id, type: 'payment.succeeded', providerReference: 'fake_unknown' })).status).toBe(200);
-    expect(await prisma.webhookEvent.findFirstOrThrow({ where: { providerEventId: id } })).toMatchObject({ status: 'IGNORED' });
+    expect((await deliver('stripe', { id, type: 'payment.succeeded', providerReference: 'fake_unknown' })).status).toBe(
+      200,
+    );
+    expect(await prisma.webhookEvent.findFirstOrThrow({ where: { providerEventId: id } })).toMatchObject({
+      status: 'IGNORED',
+    });
   });
 
   it('a failed event is listed for platform admins and can be retried; non-admins get 403', async () => {
     const { pay, inv } = await pendingPayment();
     const id = evId();
     fake('stripe').failNextVerify = true;
-    expect((await deliver('stripe', { id, type: 'payment.succeeded', providerReference: pay.providerReference })).status).toBe(200);
+    expect(
+      (await deliver('stripe', { id, type: 'payment.succeeded', providerReference: pay.providerReference })).status,
+    ).toBe(200);
     const failed = await prisma.webhookEvent.findFirstOrThrow({ where: { providerEventId: id } });
-    expect(failed).toMatchObject({ status: 'FAILED', attempts: 1, lastError: expect.stringContaining('verify outage') });
+    expect(failed).toMatchObject({
+      status: 'FAILED',
+      attempts: 1,
+      lastError: expect.stringContaining('verify outage'),
+    });
     expect((await prisma.payment.findUniqueOrThrow({ where: { id: pay.id } })).status).toBe('PENDING');
 
     const adm = login('platform_admin');
     const listRes = await admin('?limit=100', adm.cookie);
     expect(listRes.status).toBe(200);
-    const list = (await listRes.json()) as { data: { id: string; status: string }[]; meta: { pagination: { type: string } } };
+    const list = (await listRes.json()) as {
+      data: { id: string; status: string }[];
+      meta: { pagination: { type: string } };
+    };
     expect(list.meta.pagination.type).toBe('cursor');
     expect(list.data.find((e) => e.id === failed.id)).toMatchObject({ status: 'failed', attempts: 1 });
 
@@ -234,11 +263,16 @@ describe('billing webhooks (P6-3)', () => {
     const b = await pendingPayment();
     const spoof = evId();
     await deliver('stripe', { id: spoof, type: 'payment.succeeded', paymentId: a.pay.id, organizationId: b.orgId });
-    expect(await prisma.webhookEvent.findFirstOrThrow({ where: { providerEventId: spoof } })).toMatchObject({ status: 'IGNORED' });
+    expect(await prisma.webhookEvent.findFirstOrThrow({ where: { providerEventId: spoof } })).toMatchObject({
+      status: 'IGNORED',
+    });
     expect((await prisma.payment.findUniqueOrThrow({ where: { id: a.pay.id } })).status).toBe('PENDING');
     const id = evId();
     await deliver('stripe', { id, type: 'payment.succeeded', paymentId: a.pay.id, organizationId: a.orgId });
-    expect(await prisma.webhookEvent.findFirstOrThrow({ where: { providerEventId: id } })).toMatchObject({ status: 'PROCESSED', paymentId: a.pay.id });
+    expect(await prisma.webhookEvent.findFirstOrThrow({ where: { providerEventId: id } })).toMatchObject({
+      status: 'PROCESSED',
+      paymentId: a.pay.id,
+    });
     expect(await prisma.payment.findUniqueOrThrow({ where: { id: a.pay.id } })).toMatchObject({ status: 'SUCCEEDED' });
   });
 
@@ -260,15 +294,32 @@ describe('billing webhooks (P6-3)', () => {
     const key = randomUUID();
     const first = await post(pay.id, { amountMinor: 100, reason: 'goodwill' }, adm.cookie, key);
     expect(first.status).toBe(200);
-    expect(((await first.json()) as { data: object }).data).toMatchObject({ amountMinor: 100, status: 'succeeded', paymentId: pay.id });
-    expect((await post(pay.id, { amountMinor: 100, reason: 'goodwill' }, adm.cookie, key)).headers.get('idempotent-replayed')).toBe('true');
+    expect(((await first.json()) as { data: object }).data).toMatchObject({
+      amountMinor: 100,
+      status: 'succeeded',
+      paymentId: pay.id,
+    });
+    expect(
+      (await post(pay.id, { amountMinor: 100, reason: 'goodwill' }, adm.cookie, key)).headers.get(
+        'idempotent-replayed',
+      ),
+    ).toBe('true');
     expect(fake('stripe').refunds.filter((r) => r.paymentId === pay.id)).toHaveLength(1);
-    expect(await prisma.payment.findUniqueOrThrow({ where: { id: pay.id } })).toMatchObject({ status: 'PARTIALLY_REFUNDED', amountRefundedMinor: 100n });
+    expect(await prisma.payment.findUniqueOrThrow({ where: { id: pay.id } })).toMatchObject({
+      status: 'PARTIALLY_REFUNDED',
+      amountRefundedMinor: 100n,
+    });
 
     expect((await post(pay.id, { amountMinor: total, reason: 'too much' }, adm.cookie)).status).toBe(422);
     const rest = await post(pay.id, { reason: 'rest' }, adm.cookie);
-    expect(((await rest.json()) as { data: object }).data).toMatchObject({ amountMinor: total - 100, status: 'succeeded' });
-    expect(await prisma.payment.findUniqueOrThrow({ where: { id: pay.id } })).toMatchObject({ status: 'REFUNDED', amountRefundedMinor: BigInt(total) });
+    expect(((await rest.json()) as { data: object }).data).toMatchObject({
+      amountMinor: total - 100,
+      status: 'succeeded',
+    });
+    expect(await prisma.payment.findUniqueOrThrow({ where: { id: pay.id } })).toMatchObject({
+      status: 'REFUNDED',
+      amountRefundedMinor: BigInt(total),
+    });
     expect((await post(pay.id, { reason: 'again' }, adm.cookie)).status).toBe(409);
 
     const events = await prisma.outboxEvent.findMany({ where: { organizationId: orgId, type: 'payment.refunded' } });

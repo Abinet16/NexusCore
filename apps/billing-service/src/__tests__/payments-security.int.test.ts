@@ -12,11 +12,18 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { type PermissionKey, type PaymentProviderKey, type ResolvePrincipalResponse } from '@nexuscore/contracts';
 import { createLogger } from '@nexuscore/observability';
-import { configureServiceApp, hashSessionToken, keyIdFor, type Listeners, startServiceListeners } from '@nexuscore/service-kit';
+import {
+  configureServiceApp,
+  hashSessionToken,
+  keyIdFor,
+  type Listeners,
+  startServiceListeners,
+} from '@nexuscore/service-kit';
 
 import { AppModule } from '../app.module.js';
 import { loadBillingServiceConfig } from '../config/billing-service.config.js';
-import { PrismaService } from '../database/prisma.service.js';
+import { type PrismaService } from '../database/prisma.service.js';
+import { BILLING_DB } from '../domain/tokens.js';
 import { AccountProvisioningService } from '../modules/accounts/application/account-provisioning.service.js';
 import { WebhooksService } from '../modules/payments/application/webhooks.service.js';
 import { PaymentProviderRegistry } from '../modules/payments/domain/provider-registry.js';
@@ -44,7 +51,9 @@ const coreKey = keyPair();
 const SECRETS = { stripe: 'whsec_sec7', chapa: 'chapa_sec7', arifpay: 'arif_sec7' } as const;
 const hmac = (secret: string, data: string | Buffer) => createHmac('sha256', secret).update(data).digest('hex');
 const hanging: typeof fetch = (_u, init) =>
-  new Promise((_, reject) => (init as RequestInit).signal?.addEventListener('abort', () => reject((init as RequestInit).signal?.reason)));
+  new Promise((_, reject) =>
+    (init as RequestInit).signal?.addEventListener('abort', () => reject((init as RequestInit).signal?.reason)),
+  );
 
 interface Delivery {
   path: string;
@@ -52,37 +61,82 @@ interface Delivery {
   raw: string;
 }
 type Scheme = (ref: string, tweak?: Record<string, unknown>) => { raw: string; sign: (raw: string) => Delivery };
-const schemes: Record<'fake' | 'stripe' | 'chapa' | 'arifpay', { provider: PaymentProviderKey; currency: string; build: Scheme }> = {
+const schemes: Record<
+  'fake' | 'stripe' | 'chapa' | 'arifpay',
+  { provider: PaymentProviderKey; currency: string; build: Scheme }
+> = {
   fake: {
     provider: 'stripe',
     currency: 'USD',
     build: (ref, tweak) => {
-      const raw = JSON.stringify({ id: `itest-${randomUUID()}`, type: 'payment.succeeded', providerReference: ref, ...tweak });
-      return { raw, sign: (r) => ({ path: 'stripe', raw: r, headers: { 'x-fake-signature': hmac('dev-fake-webhook-secret', r) } }) };
+      const raw = JSON.stringify({
+        id: `itest-${randomUUID()}`,
+        type: 'payment.succeeded',
+        providerReference: ref,
+        ...tweak,
+      });
+      return {
+        raw,
+        sign: (r) => ({ path: 'stripe', raw: r, headers: { 'x-fake-signature': hmac('dev-fake-webhook-secret', r) } }),
+      };
     },
   },
   stripe: {
     provider: 'stripe',
     currency: 'USD',
     build: (ref, tweak) => {
-      const raw = JSON.stringify({ id: `itest-${randomUUID()}`, type: 'checkout.session.completed', created: Math.floor(Date.now() / 1000), data: { object: { id: ref } }, ...tweak });
-      return { raw, sign: (r) => { const t = Math.floor(Date.now() / 1000); return { path: 'stripe', raw: r, headers: { 'stripe-signature': `t=${t},v1=${hmac(SECRETS.stripe, `${t}.${r}`)}` } }; } };
+      const raw = JSON.stringify({
+        id: `itest-${randomUUID()}`,
+        type: 'checkout.session.completed',
+        created: Math.floor(Date.now() / 1000),
+        data: { object: { id: ref } },
+        ...tweak,
+      });
+      return {
+        raw,
+        sign: (r) => {
+          const t = Math.floor(Date.now() / 1000);
+          return {
+            path: 'stripe',
+            raw: r,
+            headers: { 'stripe-signature': `t=${t},v1=${hmac(SECRETS.stripe, `${t}.${r}`)}` },
+          };
+        },
+      };
     },
   },
   chapa: {
     provider: 'chapa',
     currency: 'ETB',
     build: (ref, tweak) => {
-      const raw = JSON.stringify({ event: 'charge.success', status: 'success', tx_ref: ref, reference: `AP${randomUUID()}`, ...tweak });
-      return { raw, sign: (r) => ({ path: 'chapa', raw: r, headers: { 'x-chapa-signature': hmac(SECRETS.chapa, r) } }) };
+      const raw = JSON.stringify({
+        event: 'charge.success',
+        status: 'success',
+        tx_ref: ref,
+        reference: `AP${randomUUID()}`,
+        ...tweak,
+      });
+      return {
+        raw,
+        sign: (r) => ({ path: 'chapa', raw: r, headers: { 'x-chapa-signature': hmac(SECRETS.chapa, r) } }),
+      };
     },
   },
   arifpay: {
     provider: 'arifpay',
     currency: 'ETB',
     build: (ref, tweak) => {
-      const raw = JSON.stringify({ sessionId: ref, nonce: randomUUID(), transactionStatus: 'SUCCESS', transaction: { transactionId: `tx${randomUUID()}` }, ...tweak });
-      return { raw, sign: (r) => ({ path: `arifpay?token=${hmac(SECRETS.arifpay, 'arifpay-notify')}`, raw: r, headers: {} }) };
+      const raw = JSON.stringify({
+        sessionId: ref,
+        nonce: randomUUID(),
+        transactionStatus: 'SUCCESS',
+        transaction: { transactionId: `tx${randomUUID()}` },
+        ...tweak,
+      });
+      return {
+        raw,
+        sign: (r) => ({ path: `arifpay?token=${hmac(SECRETS.arifpay, 'arifpay-notify')}`, raw: r, headers: {} }),
+      };
     },
   },
 };
@@ -100,37 +154,53 @@ describe('billing payment security: duplicate webhooks, tenant safety, provider 
     arifpay: new FakePaymentProvider('arifpay', ['ETB']),
   };
   // Real adapters whose HTTP never answers: used to exercise the genuine client timeout path.
-  const realChapaHang = new ChapaPaymentProvider(new ChapaClient({ secretKey: 'CHASECK_TEST-x', fetchImpl: hanging, timeoutMs: 50 }), SECRETS.chapa);
-  const realStripeHang = new StripePaymentProvider(new StripeClient({ secretKey: 'sk_test_x', fetchImpl: hanging, timeoutMs: 50 }), SECRETS.stripe);
+  const realChapaHang = new ChapaPaymentProvider(
+    new ChapaClient({ secretKey: 'CHASECK_TEST-x', fetchImpl: hanging, timeoutMs: 50 }),
+    SECRETS.chapa,
+  );
+  const realStripeHang = new StripePaymentProvider(
+    new StripeClient({ secretKey: 'sk_test_x', fetchImpl: hanging, timeoutMs: 50 }),
+    SECRETS.stripe,
+  );
   let hangCheckout = false;
   let hangVerify = false;
   const sessions = new Map<string, { orgId: string; perms: PermissionKey[] }>();
   const orgIds: string[] = [];
   const cleanup = async () => {
-    await prisma.webhookEvent.deleteMany({ where: { OR: [{ organizationId: { in: orgIds } }, { providerEventId: { startsWith: 'itest-' } }] } });
+    await prisma.webhookEvent.deleteMany({
+      where: { OR: [{ organizationId: { in: orgIds } }, { providerEventId: { startsWith: 'itest-' } }] },
+    });
     await prisma.payment.deleteMany({ where: { organizationId: { in: orgIds } } });
     await prisma.invoice.deleteMany({ where: { organizationId: { in: orgIds } } });
     await prisma.idempotencyKey.deleteMany({ where: { scope: { contains: ':' }, key: { startsWith: 'itest-' } } });
   };
 
   beforeAll(async () => {
-    fakes.stripe.verifyWebhook = (i) => new StripePaymentProvider(new StripeClient({ secretKey: 'sk_test_x' }), SECRETS.stripe).verifyWebhook(i);
+    fakes.stripe.verifyWebhook = (i) =>
+      new StripePaymentProvider(new StripeClient({ secretKey: 'sk_test_x' }), SECRETS.stripe).verifyWebhook(i);
     fakes.chapa.verifyWebhook = (i) => realChapaHang.verifyWebhook(i); // verifyWebhook never does I/O
-    fakes.arifpay.verifyWebhook = (i) => new ArifPayPaymentProvider(new ArifPayClient({ apiKey: 'k' }), SECRETS.arifpay).verifyWebhook(i);
+    fakes.arifpay.verifyWebhook = (i) =>
+      new ArifPayPaymentProvider(new ArifPayClient({ apiKey: 'k' }), SECRETS.arifpay).verifyWebhook(i);
     const originalCheckout = fakes.chapa.createCheckoutSession.bind(fakes.chapa);
-    fakes.chapa.createCheckoutSession = (input) => (hangCheckout ? realChapaHang.createCheckoutSession(input) : originalCheckout(input));
+    fakes.chapa.createCheckoutSession = (input) =>
+      hangCheckout ? realChapaHang.createCheckoutSession(input) : originalCheckout(input);
     const originalVerify = fakes.stripe.verifyPayment.bind(fakes.stripe);
     fakes.stripe.verifyPayment = (input) => (hangVerify ? realStripeHang.verifyPayment(input) : originalVerify(input));
     // The fake `stripe` provider doubles as the "fake signature" path; swap the verifier per request header instead.
     const stripeVerify = fakes.stripe.verifyWebhook;
-    fakes.stripe.verifyWebhook = (i) => (i.headers['x-fake-signature'] ? FakePaymentProvider.prototype.verifyWebhook.call(fakes.stripe, i) : stripeVerify(i));
+    fakes.stripe.verifyWebhook = (i) =>
+      i.headers['x-fake-signature']
+        ? FakePaymentProvider.prototype.verifyWebhook.call(fakes.stripe, i)
+        : stripeVerify(i);
 
     stub = createServer((req, res) => {
       let raw = '';
       req.on('data', (c: Buffer) => (raw += c.toString()));
       req.on('end', () => {
         if (/\/usage-gauges$/.test(req.url ?? '')) {
-          res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: { organizationId: 'x', measuredAt: new Date().toISOString(), gauges: {} } }));
+          res
+            .writeHead(200, { 'content-type': 'application/json' })
+            .end(JSON.stringify({ data: { organizationId: 'x', measuredAt: new Date().toISOString(), gauges: {} } }));
           return;
         }
         const body = JSON.parse(raw || '{}') as { cookieHeader: string; organizationId?: string };
@@ -151,7 +221,13 @@ describe('billing payment security: duplicate webhooks, tenant safety, provider 
                       status: 'active',
                       authzVersion: 1,
                       membership: { id: randomUUID(), status: 'active', roleKeys: ['member'], isOwner: false },
-                      permissions: { orgGrants: s.perms, orgDenies: [], scopedGrants: [], scopedDenies: [], nextExpiry: null },
+                      permissions: {
+                        orgGrants: s.perms,
+                        orgDenies: [],
+                        scopedGrants: [],
+                        scopedDenies: [],
+                        nextExpiry: null,
+                      },
                     },
                   }),
             };
@@ -176,7 +252,7 @@ describe('billing payment security: duplicate webhooks, tenant safety, provider 
     configureServiceApp(app, { config: { NODE_ENV: 'test', SWAGGER_ENABLED: 'false' }, logger: silent });
     listeners = await startServiceListeners(app, { host: '127.0.0.1', port: 0, internalPort: 0 });
     base = `http://127.0.0.1:${listeners.publicPort}/api/v1`;
-    prisma = app.get(PrismaService);
+    prisma = app.get<PrismaService>(BILLING_DB);
     provisioning = app.get(AccountProvisioningService);
     await cleanup();
   });
@@ -198,16 +274,33 @@ describe('billing payment security: duplicate webhooks, tenant safety, provider 
     const req = async (method: string, path: string, body?: unknown, key: string | null = `itest-${randomUUID()}`) => {
       const res = await fetch(`${base}/orgs/${orgId}/billing/${path}`, {
         method,
-        headers: { cookie: `better-auth.session_token=${token}.sig`, 'content-type': 'application/json', ...(key ? { 'idempotency-key': key } : {}) },
+        headers: {
+          cookie: `better-auth.session_token=${token}.sig`,
+          'content-type': 'application/json',
+          ...(key ? { 'idempotency-key': key } : {}),
+        },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      return { status: res.status, body: (await res.json().catch(() => ({}))) as { data?: Record<string, any>; error?: { code: string } } };
+       
+      return {
+        status: res.status,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        body: (await res.json().catch(() => ({}))) as { data?: Record<string, any>; error?: { code: string } },
+      };
     };
-    return { orgId, checkout: (body: unknown, key?: string | null) => req('POST', 'subscription/checkout', body, key), pay: (invoiceId: string, body: unknown = {}, key?: string | null) => req('POST', `invoices/${invoiceId}/pay`, body, key) };
+    return {
+      orgId,
+      checkout: (body: unknown, key?: string | null) => req('POST', 'subscription/checkout', body, key),
+      pay: (invoiceId: string, body: unknown = {}, key?: string | null) =>
+        req('POST', `invoices/${invoiceId}/pay`, body, key),
+    };
   }
   const priceOf = async (plan: string, currency: string) =>
-    (await prisma.planPrice.findFirstOrThrow({ where: { plan: { key: plan }, currency, isActive: true, interval: 'MONTH' } })).id;
+    (
+      await prisma.planPrice.findFirstOrThrow({
+        where: { plan: { key: plan }, currency, isActive: true, interval: 'MONTH' },
+      })
+    ).id;
 
   async function pending(s: (typeof schemes)[keyof typeof schemes]) {
     const o = await org();
@@ -218,13 +311,21 @@ describe('billing payment security: duplicate webhooks, tenant safety, provider 
     return { o, orgId: o.orgId, pay, invoiceId: d.invoiceId, ref: pay.providerReference! };
   }
   const post = async (d: Delivery) => {
-    const res = await fetch(`${base}/webhooks/${d.path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...d.headers }, body: d.raw });
+    const res = await fetch(`${base}/webhooks/${d.path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...d.headers },
+      body: d.raw,
+    });
     return res.status;
   };
   const outbox = async (orgId: string) => {
     const events = await prisma.outboxEvent.findMany({ where: { organizationId: orgId } });
     const types = (t: string) => events.filter((e) => e.type === t).length;
-    const audits = (a: string) => events.filter((e) => e.type === 'audit.record_requested' && (e.payload as { payload?: { action?: string } }).payload?.action === a).length;
+    const audits = (a: string) =>
+      events.filter(
+        (e) =>
+          e.type === 'audit.record_requested' && (e.payload as { payload?: { action?: string } }).payload?.action === a,
+      ).length;
     return { types, audits };
   };
 
@@ -240,16 +341,25 @@ describe('billing payment security: duplicate webhooks, tenant safety, provider 
       expect(burst).toEqual([200, 200, 200, 200, 200, 200]);
       for (let i = 0; i < 3; i++) expect(await post(d)).toBe(200);
 
-      expect(await prisma.webhookEvent.findMany({ where: { paymentId: pay.id } })).toMatchObject([{ status: 'PROCESSED', attempts: 1, signatureValid: true }]);
+      expect(await prisma.webhookEvent.findMany({ where: { paymentId: pay.id } })).toMatchObject([
+        { status: 'PROCESSED', attempts: 1, signatureValid: true },
+      ]);
       expect(await prisma.payment.findUniqueOrThrow({ where: { id: pay.id } })).toMatchObject({ status: 'SUCCEEDED' });
-      expect(await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } })).toMatchObject({ status: 'PAID', amountDueMinor: 0n });
+      expect(await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } })).toMatchObject({
+        status: 'PAID',
+        amountDueMinor: 0n,
+      });
       const { types, audits } = await outbox(orgId);
       expect(types('payment.succeeded')).toBe(1);
       expect(types('invoice.paid')).toBe(1);
       expect(types('subscription.plan_changed')).toBe(1);
       expect(audits('payment.succeeded')).toBe(1);
       expect(audits('invoice.paid')).toBe(1);
-      expect(await prisma.subscription.count({ where: { organizationId: orgId, status: 'ACTIVE', plan: { key: 'starter' } } })).toBe(1);
+      expect(
+        await prisma.subscription.count({
+          where: { organizationId: orgId, status: 'ACTIVE', plan: { key: 'starter' } },
+        }),
+      ).toBe(1);
     });
 
     it('a modified body replayed with the original signature is rejected and stores nothing new', async () => {
@@ -277,7 +387,9 @@ describe('billing payment security: duplicate webhooks, tenant safety, provider 
       const b = await pending(s);
       const built = s.build(a.ref, { organizationId: b.orgId, paymentId: b.pay.id });
       expect(await post(built.sign(built.raw))).toBe(200);
-      expect(await prisma.payment.findUniqueOrThrow({ where: { id: a.pay.id } })).toMatchObject({ status: 'SUCCEEDED' });
+      expect(await prisma.payment.findUniqueOrThrow({ where: { id: a.pay.id } })).toMatchObject({
+        status: 'SUCCEEDED',
+      });
       expect(await prisma.payment.findUniqueOrThrow({ where: { id: b.pay.id } })).toMatchObject({ status: 'PENDING' });
       expect(await prisma.invoice.findUniqueOrThrow({ where: { id: b.invoiceId } })).toMatchObject({ status: 'OPEN' });
       expect((await outbox(b.orgId)).types('payment.succeeded')).toBe(0);
@@ -287,7 +399,11 @@ describe('billing payment security: duplicate webhooks, tenant safety, provider 
   it('fake path: a paymentId from org A paired with org B is ignored; the matching org applies', async () => {
     const a = await pending(schemes.fake);
     const b = await pending(schemes.fake);
-    const spoof = schemes.fake.build('unused', { providerReference: undefined, paymentId: a.pay.id, organizationId: b.orgId });
+    const spoof = schemes.fake.build('unused', {
+      providerReference: undefined,
+      paymentId: a.pay.id,
+      organizationId: b.orgId,
+    });
     expect(await post(spoof.sign(spoof.raw))).toBe(200);
     expect(await prisma.payment.findUniqueOrThrow({ where: { id: a.pay.id } })).toMatchObject({ status: 'PENDING' });
     expect(await prisma.payment.findUniqueOrThrow({ where: { id: b.pay.id } })).toMatchObject({ status: 'PENDING' });
@@ -305,7 +421,9 @@ describe('billing payment security: duplicate webhooks, tenant safety, provider 
         hangCheckout = false;
       }
       expect(await prisma.invoice.findMany({ where: { organizationId: o.orgId } })).toMatchObject([{ status: 'VOID' }]);
-      expect(await prisma.payment.findMany({ where: { organizationId: o.orgId } })).toMatchObject([{ status: 'FAILED', failureCode: 'provider_error' }]);
+      expect(await prisma.payment.findMany({ where: { organizationId: o.orgId } })).toMatchObject([
+        { status: 'FAILED', failureCode: 'provider_error' },
+      ]);
       const retry = await o.checkout(body);
       expect(retry.status).toBe(200);
       expect(await prisma.invoice.count({ where: { organizationId: o.orgId, status: 'OPEN' } })).toBe(1);
@@ -322,7 +440,9 @@ describe('billing payment security: duplicate webhooks, tenant safety, provider 
         hangCheckout = false;
       }
       expect(await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } })).toMatchObject({ status: 'OPEN' });
-      expect((await prisma.payment.findMany({ where: { invoiceId }, orderBy: { createdAt: 'desc' } }))[0]).toMatchObject({ status: 'FAILED', failureCode: 'provider_error' });
+      expect(
+        (await prisma.payment.findMany({ where: { invoiceId }, orderBy: { createdAt: 'desc' } }))[0],
+      ).toMatchObject({ status: 'FAILED', failureCode: 'provider_error' });
       const retry = await o.pay(invoiceId, { provider: 'chapa' });
       expect(retry.status).toBe(200);
       expect(await prisma.payment.count({ where: { invoiceId, status: 'PENDING' } })).toBe(1);
@@ -338,15 +458,24 @@ describe('billing payment security: duplicate webhooks, tenant safety, provider 
       } finally {
         hangVerify = false;
       }
-      const failed = await prisma.webhookEvent.findFirstOrThrow({ where: { providerEventId: JSON.parse(built.raw).id as string } });
+      const failed = await prisma.webhookEvent.findFirstOrThrow({
+        where: { providerEventId: JSON.parse(built.raw).id as string },
+      });
       expect(failed).toMatchObject({ status: 'FAILED', attempts: 1 });
       expect(failed.lastError).toBeTruthy();
       expect(await prisma.payment.findUniqueOrThrow({ where: { id: pay.id } })).toMatchObject({ status: 'PENDING' });
       // a redelivery of a FAILED event is not re-processed inline (the unique row exists); an admin retry does it
       expect(await post(d)).toBe(200);
-      expect(await prisma.webhookEvent.findUniqueOrThrow({ where: { id: failed.id } })).toMatchObject({ status: 'FAILED', attempts: 1 });
+      expect(await prisma.webhookEvent.findUniqueOrThrow({ where: { id: failed.id } })).toMatchObject({
+        status: 'FAILED',
+        attempts: 1,
+      });
       await app.get(WebhooksService).retry(failed.id, { type: 'system' });
-      expect(await prisma.webhookEvent.findUniqueOrThrow({ where: { id: failed.id } })).toMatchObject({ status: 'PROCESSED', attempts: 2, lastError: null });
+      expect(await prisma.webhookEvent.findUniqueOrThrow({ where: { id: failed.id } })).toMatchObject({
+        status: 'PROCESSED',
+        attempts: 2,
+        lastError: null,
+      });
       expect(await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } })).toMatchObject({ status: 'PAID' });
       expect((await outbox(orgId)).types('payment.succeeded')).toBe(1);
     });

@@ -34,7 +34,8 @@ import {
 
 import { AppModule } from '../app.module.js';
 import { loadBillingServiceConfig } from '../config/billing-service.config.js';
-import { PrismaService } from '../database/prisma.service.js';
+import { type PrismaService } from '../database/prisma.service.js';
+import { BILLING_DB } from '../domain/tokens.js';
 import { AccountProvisioningService } from '../modules/accounts/application/account-provisioning.service.js';
 import { SubscriptionLifecycleService } from '../modules/subscriptions/application/subscription-lifecycle.service.js';
 
@@ -160,7 +161,7 @@ describe('billing-service subscriptions, entitlements and lifecycle (Phase 5)', 
     base = `http://127.0.0.1:${listeners.publicPort}/api/v1`;
     internal = `http://127.0.0.1:${listeners.internalPort}/internal/v1`;
     redis = app.get<Redis>(REDIS_CLIENT);
-    prisma = app.get(PrismaService);
+    prisma = app.get<PrismaService>(BILLING_DB);
     lifecycle = app.get(SubscriptionLifecycleService);
     provisioning = app.get(AccountProvisioningService);
     coreSigner = new ServiceTokenSigner('core-api', createPrivateKey(coreKey.privatePem));
@@ -254,7 +255,10 @@ describe('billing-service subscriptions, entitlements and lifecycle (Phase 5)', 
     const pay = await o.call('POST', '/subscription/change-plan', { planPriceId: starter });
     // P6-7: free → paid answers with an invoice + checkout; the plan only switches after payment
     expect(pay.status).toBe(200);
-    expect(pay.body.data).toMatchObject({ subscription: { plan: { key: 'free' } }, checkout: { checkoutUrl: expect.any(String) } });
+    expect(pay.body.data).toMatchObject({
+      subscription: { plan: { key: 'free' } },
+      checkout: { checkoutUrl: expect.any(String) },
+    });
     // a smuggled amount is rejected, never interpreted
     expect((await o.call('POST', '/subscription/change-plan', { planPriceId: starter, amountMinor: 0 })).status).toBe(
       400,

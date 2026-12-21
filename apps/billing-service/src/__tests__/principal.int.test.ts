@@ -45,6 +45,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { AppModule } from '../app.module.js';
 import { loadBillingServiceConfig } from '../config/billing-service.config.js';
 import { PrismaService } from '../database/prisma.service.js';
+import { BILLING_DB } from '../domain/tokens.js';
 
 function makeKey() {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
@@ -171,7 +172,7 @@ describe('billing-service PrincipalGuard (AUTHORIZATION §10)', () => {
     listeners = await startServiceListeners(app, { host: '127.0.0.1', port: 0, internalPort: 0 });
     base = `http://127.0.0.1:${listeners.publicPort}`;
     redis = app.get<Redis>(REDIS_CLIENT);
-    prisma = app.get(PrismaService);
+    prisma = app.get<PrismaService>(BILLING_DB);
   });
 
   afterAll(async () => {

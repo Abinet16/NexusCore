@@ -22,7 +22,8 @@ import {
 
 import { AppModule } from '../app.module.js';
 import { loadBillingServiceConfig } from '../config/billing-service.config.js';
-import { PrismaService } from '../database/prisma.service.js';
+import { type PrismaService } from '../database/prisma.service.js';
+import { BILLING_DB } from '../domain/tokens.js';
 import { AccountProvisioningService } from '../modules/accounts/application/account-provisioning.service.js';
 import { InvoicesService } from '../modules/invoices/application/invoices.service.js';
 
@@ -47,7 +48,10 @@ describe('billing invoices (P6-1)', () => {
   let stub: Server;
   let invoices: InvoicesService;
   let provisioning: AccountProvisioningService;
-  const sessions = new Map<string, { orgId: string; perms: PermissionKey[]; platformRole?: 'user' | 'platform_admin' }>();
+  const sessions = new Map<
+    string,
+    { orgId: string; perms: PermissionKey[]; platformRole?: 'user' | 'platform_admin' }
+  >();
   const orgIds: string[] = [];
   const YEAR = 2099;
   const when = new Date(Date.UTC(YEAR, 5, 1));
@@ -69,7 +73,13 @@ describe('billing invoices (P6-1)', () => {
           ? { authenticated: false }
           : {
               authenticated: true,
-              user: { id: randomUUID(), email: 'u@example.test', name: 'U', emailVerified: true, platformRole: s.platformRole ?? 'user' },
+              user: {
+                id: randomUUID(),
+                email: 'u@example.test',
+                name: 'U',
+                emailVerified: true,
+                platformRole: s.platformRole ?? 'user',
+              },
               sessionTokenHash: hashSessionToken(token),
               userVersion: 0,
               ...(body.organizationId === undefined
@@ -80,7 +90,13 @@ describe('billing invoices (P6-1)', () => {
                       status: 'active',
                       authzVersion: 1,
                       membership: { id: randomUUID(), status: 'active', roleKeys: ['member'], isOwner: false },
-                      permissions: { orgGrants: s.perms, orgDenies: [], scopedGrants: [], scopedDenies: [], nextExpiry: null },
+                      permissions: {
+                        orgGrants: s.perms,
+                        orgDenies: [],
+                        scopedGrants: [],
+                        scopedDenies: [],
+                        nextExpiry: null,
+                      },
                     },
                   }),
             };
@@ -102,7 +118,7 @@ describe('billing invoices (P6-1)', () => {
     configureServiceApp(app, { config: { NODE_ENV: 'test', SWAGGER_ENABLED: 'false' }, logger: silent });
     listeners = await startServiceListeners(app, { host: '127.0.0.1', port: 0, internalPort: 0 });
     base = `http://127.0.0.1:${listeners.publicPort}/api/v1`;
-    prisma = app.get(PrismaService);
+    prisma = app.get<PrismaService>(BILLING_DB);
     invoices = app.get(InvoicesService);
     await cleanup();
     provisioning = app.get(AccountProvisioningService);
@@ -141,7 +157,8 @@ describe('billing invoices (P6-1)', () => {
 
   const system = { type: 'system' } as const;
   const priceId = async () =>
-    (await prisma.planPrice.findFirstOrThrow({ where: { plan: { key: 'starter' }, currency: 'USD', isActive: true } })).id;
+    (await prisma.planPrice.findFirstOrThrow({ where: { plan: { key: 'starter' }, currency: 'USD', isActive: true } }))
+      .id;
 
   it('draft → finalise: number, totals, outbox + audit; immutable afterwards', async () => {
     const { orgId, get } = await org();
@@ -152,7 +169,11 @@ describe('billing invoices (P6-1)', () => {
     expect(draft.totalMinor).toBe(draft.items[0]!.amountMinor);
 
     const open = await invoices.finalize(orgId, draft.id, system, when);
-    expect(open).toMatchObject({ status: 'open', number: expect.stringMatching(/^INV-2099-\d{6}$/), amountDueMinor: draft.totalMinor });
+    expect(open).toMatchObject({
+      status: 'open',
+      number: expect.stringMatching(/^INV-2099-\d{6}$/),
+      amountDueMinor: draft.totalMinor,
+    });
     expect(open.issuedAt).toBe(when.toISOString());
     expect(open.billingDetails).not.toBeNull();
 
@@ -160,7 +181,9 @@ describe('billing invoices (P6-1)', () => {
     expect(events.map((e) => e.type)).toEqual(expect.arrayContaining(['invoice.finalized', 'audit.record_requested']));
 
     // immutable: re-finalise is a conflict, number and amounts unchanged
-    await expect(invoices.finalize(orgId, draft.id, system, when)).rejects.toMatchObject({ code: 'INVALID_STATE_TRANSITION' });
+    await expect(invoices.finalize(orgId, draft.id, system, when)).rejects.toMatchObject({
+      code: 'INVALID_STATE_TRANSITION',
+    });
     const again = await get(`/${draft.id}`);
     expect(again.status).toBe(200);
     expect(again.body.data).toMatchObject({ number: open.number, totalMinor: open.totalMinor, status: 'open' });
@@ -182,7 +205,9 @@ describe('billing invoices (P6-1)', () => {
     await invoices.finalize(orgId, failing.id, system, when);
     const before = (await prisma.invoiceNumberSequence.findUniqueOrThrow({ where: { id: `INV-${YEAR}` } })).lastValue;
     await expect(invoices.finalize(orgId, failing.id, system, when)).rejects.toBeDefined();
-    expect((await prisma.invoiceNumberSequence.findUniqueOrThrow({ where: { id: `INV-${YEAR}` } })).lastValue).toBe(before);
+    expect((await prisma.invoiceNumberSequence.findUniqueOrThrow({ where: { id: `INV-${YEAR}` } })).lastValue).toBe(
+      before,
+    );
   });
 
   it('void: only open, unpaid; audited', async () => {
@@ -192,7 +217,9 @@ describe('billing invoices (P6-1)', () => {
     await invoices.finalize(orgId, draft.id, system, when);
     expect(await invoices.void(orgId, draft.id, system)).toMatchObject({ status: 'void' });
     await expect(invoices.void(orgId, draft.id, system)).rejects.toMatchObject({ code: 'INVALID_STATE_TRANSITION' });
-    const audits = await prisma.outboxEvent.findMany({ where: { organizationId: orgId, type: 'audit.record_requested' } });
+    const audits = await prisma.outboxEvent.findMany({
+      where: { organizationId: orgId, type: 'audit.record_requested' },
+    });
     expect(JSON.stringify(audits.map((a) => a.payload))).toContain('invoice.voided');
   });
 
@@ -232,7 +259,9 @@ describe('billing invoices (P6-1)', () => {
     expect(again.status).toBe(409);
     expect(again.body.error?.code).toBe('INVALID_STATE_TRANSITION');
     expect((await owner.get(`/${inv.id}`)).body.data).toMatchObject({ status: 'void' });
-    const audits = await prisma.outboxEvent.findMany({ where: { organizationId: owner.orgId, type: 'audit.record_requested' } });
+    const audits = await prisma.outboxEvent.findMany({
+      where: { organizationId: owner.orgId, type: 'audit.record_requested' },
+    });
     expect(JSON.stringify(audits.map((a) => a.payload))).toContain('issued in error');
   });
 });

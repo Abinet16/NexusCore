@@ -25,7 +25,8 @@ import {
 
 import { AppModule } from '../app.module.js';
 import { loadBillingServiceConfig } from '../config/billing-service.config.js';
-import { PrismaService } from '../database/prisma.service.js';
+import { type PrismaService } from '../database/prisma.service.js';
+import { BILLING_DB } from '../domain/tokens.js';
 import { AccountProvisioningService } from '../modules/accounts/application/account-provisioning.service.js';
 import { UsageFlushService } from '../modules/usage/application/usage-flush.service.js';
 import { UsageService } from '../modules/usage/application/usage.service.js';
@@ -82,7 +83,13 @@ describe('billing usage (P5-5)', () => {
                       status: 'active',
                       authzVersion: 1,
                       membership: { id: randomUUID(), status: 'active', roleKeys: ['member'], isOwner: false },
-                      permissions: { orgGrants: s.perms, orgDenies: [], scopedGrants: [], scopedDenies: [], nextExpiry: null },
+                      permissions: {
+                        orgGrants: s.perms,
+                        orgDenies: [],
+                        scopedGrants: [],
+                        scopedDenies: [],
+                        nextExpiry: null,
+                      },
                     },
                   }),
             };
@@ -107,7 +114,7 @@ describe('billing usage (P5-5)', () => {
     internal = `http://127.0.0.1:${listeners.internalPort}/internal/v1`;
     coreSigner = new ServiceTokenSigner('core-api', createPrivateKey(coreKey.privatePem));
     redis = app.get<Redis>(REDIS_CLIENT);
-    prisma = app.get(PrismaService);
+    prisma = app.get<PrismaService>(BILLING_DB);
     usage = app.get(UsageService);
     flush = app.get(UsageFlushService);
     provisioning = app.get(AccountProvisioningService);
@@ -183,7 +190,11 @@ describe('billing usage (P5-5)', () => {
   describe('internal POST /internal/v1/usage/consume', () => {
     const meter = 'meter.api_requests';
     const consume = (body: unknown, headers: Record<string, string>, url = `${internal}/usage/consume`) =>
-      fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+      fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+      });
     const auth = (scope: ('usage:write' | 'entitlements:read')[]) => ({
       authorization: `Service ${coreSigner.sign({ aud: 'billing-service', scope })}`,
     });
@@ -193,14 +204,21 @@ describe('billing usage (P5-5)', () => {
       const body = { organizationId: orgId, meterKey: meter, quantity: 4, idempotencyKey: `i-${orgId}` };
       const ok = await consume(body, auth(['usage:write']));
       expect(ok.status).toBe(200);
-      expect(((await ok.json()) as { data: unknown }).data).toEqual({ used: 4, limit: 10_000, remaining: 9_996, applied: true });
+      expect(((await ok.json()) as { data: unknown }).data).toEqual({
+        used: 4,
+        limit: 10_000,
+        remaining: 9_996,
+        applied: true,
+      });
       const again = await consume(body, auth(['usage:write']));
       expect(((await again.json()) as { data: unknown }).data).toMatchObject({ used: 4, applied: false });
 
       expect((await consume(body, auth(['entitlements:read']))).status).toBe(401);
       expect((await consume(body, { cookie: 'better-auth.session_token=abc.sig' })).status).toBe(401);
       expect((await consume(body, {})).status).toBe(401);
-      expect((await consume(body, auth(['usage:write']), `${base.replace('/api/v1', '')}/internal/v1/usage/consume`)).status).toBe(404);
+      expect(
+        (await consume(body, auth(['usage:write']), `${base.replace('/api/v1', '')}/internal/v1/usage/consume`)).status,
+      ).toBe(404);
       expect((await consume({ ...body, quantity: 0 }, auth(['usage:write']))).status).toBe(400);
     });
 
@@ -208,14 +226,19 @@ describe('billing usage (P5-5)', () => {
       const { orgId } = await org();
       const free = await prisma.plan.findUniqueOrThrow({ where: { key: 'free' } });
       const prev = free.metadata as Record<string, unknown> | null;
-      await prisma.plan.update({ where: { id: free.id }, data: { metadata: { ...(prev ?? {}), hardMeters: [meter] } } });
+      await prisma.plan.update({
+        where: { id: free.id },
+        data: { metadata: { ...(prev ?? {}), hardMeters: [meter] } },
+      });
       try {
         const res = await consume({ organizationId: orgId, meterKey: meter, quantity: 10_001 }, auth(['usage:write']));
         expect(res.status).toBe(403);
         expect(((await res.json()) as Body).error?.code).toBe('LIMIT_EXCEEDED');
         const fit = await consume({ organizationId: orgId, meterKey: meter, quantity: 10_000 }, auth(['usage:write']));
         expect(((await fit.json()) as { data: unknown }).data).toMatchObject({ used: 10_000, remaining: 0 });
-        expect((await consume({ organizationId: orgId, meterKey: meter, quantity: 1 }, auth(['usage:write']))).status).toBe(403);
+        expect(
+          (await consume({ organizationId: orgId, meterKey: meter, quantity: 1 }, auth(['usage:write']))).status,
+        ).toBe(403);
       } finally {
         await prisma.plan.update({
           where: { id: free.id },
