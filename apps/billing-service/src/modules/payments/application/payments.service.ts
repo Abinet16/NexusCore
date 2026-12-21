@@ -33,6 +33,22 @@ import { PAYMENT_PROVIDER_REGISTRY } from '../payments.tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CHECKOUT_TTL_MS = 60 * 60 * 1000;
+/**
+ * Open-redirect prevention (SECURITY §3.4): checkout return URLs are client-supplied, so only URLs on the web
+ * app's own origin are honoured; anything else falls back to the default page.
+ */
+export function onAppOrigin(url: string | undefined, appUrl: string): string | undefined {
+  if (!url) return undefined;
+  try {
+    const candidate = new URL(url);
+    return candidate.origin === new URL(appUrl).origin && /^https?:$/.test(candidate.protocol)
+      ? candidate.toString()
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const lower = (s: string): PaymentProviderKey => s.toLowerCase() as PaymentProviderKey;
 
 export interface PayContext {
@@ -147,8 +163,8 @@ export class PaymentsService {
         amount: { amountMinor: Number(payment.amountMinor), currency: payment.currency },
         description: `Invoice ${invoice.number ?? invoice.id}`,
         customer: { email: prepared.email, ...(prepared.name ? { name: prepared.name } : {}) },
-        successUrl: req.successUrl ?? `${appUrl}/settings/billing?payment=${payment.id}`,
-        cancelUrl: req.cancelUrl ?? `${appUrl}/settings/billing`,
+        successUrl: onAppOrigin(req.successUrl, appUrl) ?? `${appUrl}/settings/billing?payment=${payment.id}`,
+        cancelUrl: onAppOrigin(req.cancelUrl, appUrl) ?? `${appUrl}/settings/billing`,
         webhookUrl: `${appUrl}/api/v1/webhooks/${chosen.key}`,
         savePaymentMethod: false,
         expiresAt: prepared.expiresAt,
