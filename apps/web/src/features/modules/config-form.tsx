@@ -29,9 +29,11 @@ function control(field: ConfigField, disabled: boolean) {
     case 'select':
       return <Select disabled={disabled} options={field.options ?? []} allowClear={!field.required} />;
     case 'tags':
-      return <Select mode="tags" disabled={disabled} tokenSeparators={[',']} open={false} suffixIcon={null} />;
+      return <Select mode="tags" disabled={disabled} tokenSeparators={[',']} open={false} suffix={null} />;
     case 'textarea':
-      return <Input.TextArea disabled={disabled} rows={4} {...(field.maxLength ? { maxLength: field.maxLength } : {})} />;
+      return (
+        <Input.TextArea disabled={disabled} rows={4} {...(field.maxLength ? { maxLength: field.maxLength } : {})} />
+      );
     case 'json':
       return <Input.TextArea disabled={disabled} rows={5} className="!font-mono" spellCheck={false} />;
     default:
@@ -42,7 +44,11 @@ function control(field: ConfigField, disabled: boolean) {
 function rulesOf(field: ConfigField) {
   const rules: NonNullable<React.ComponentProps<typeof Form.Item>['rules']> = [];
   if (field.required && field.kind !== 'switch')
-    rules.push({ required: true, message: `${field.label} is required.`, ...(field.kind === 'text' ? { whitespace: true } : {}) });
+    rules.push({
+      required: true,
+      message: `${field.label} is required.`,
+      ...(field.kind === 'text' ? { whitespace: true } : {}),
+    });
   if (field.kind === 'text' || field.kind === 'textarea') {
     if (field.minLength !== undefined)
       rules.push({ min: field.minLength, message: `${field.label} must be at least ${field.minLength} characters.` });
@@ -109,8 +115,7 @@ export function ModuleConfigForm({
   const fields = useMemo(() => fieldsFromSchema(schema), [schema]);
   const initial = useMemo(() => toFormValues(fields, values), [fields, values]);
 
-  if (fields.length === 0)
-    return <Alert type="info" showIcon title="This module has no configurable settings." />;
+  if (fields.length === 0) return <Alert type="info" showIcon title="This module has no configurable settings." />;
 
   const submit = (formValues: FormValues) => {
     setFormError(null);
