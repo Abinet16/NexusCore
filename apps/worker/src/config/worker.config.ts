@@ -6,6 +6,7 @@
  * internal APIs (P5).
  */
 import { baseServiceEnv, loadConfig } from '@nexuscore/service-kit';
+import { applyFakeProviderRules, fakeProviderEnv } from '@nexuscore/billing-service/domain';
 import { z } from 'zod';
 
 const port = z.coerce.number().int().min(0).max(65_535);
@@ -69,11 +70,19 @@ export const workerEnv = baseServiceEnv
     CHAPA_WEBHOOK_SECRET: z.string().optional(),
     ARIFPAY_API_KEY: z.string().optional(),
     ARIFPAY_WEBHOOK_SECRET: z.string().optional(),
-    ARIFPAY_BENEFICIARY_ACCOUNT: z.string().optional().transform((v) => v || undefined),
-    ARIFPAY_BENEFICIARY_BANK: z.string().optional().transform((v) => v || undefined),
-    FAKE_PROVIDER_WEBHOOK_SECRET: z.string().min(8).default('dev-fake-webhook-secret'),
+    ARIFPAY_BENEFICIARY_ACCOUNT: z
+      .string()
+      .optional()
+      .transform((v) => v || undefined),
+    ARIFPAY_BENEFICIARY_BANK: z
+      .string()
+      .optional()
+      .transform((v) => v || undefined),
+    // FakePaymentProvider: opt-in, never in production (same rules as billing-service)
+    ...fakeProviderEnv,
     BILLING_PROVISIONING_SCAN_INTERVAL_MS: z.coerce.number().int().min(1000).max(86_400_000).default(3_600_000),
-  });
+  })
+  .transform((config, ctx) => applyFakeProviderRules(config, ctx));
 
 export type WorkerConfig = z.infer<typeof workerEnv>;
 

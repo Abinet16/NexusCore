@@ -44,4 +44,20 @@ describe('worker config', () => {
     });
     expect(() => loadWorkerConfig({ ...valid, SMTP_URL: 'http://mail' })).toThrow(/SMTP_URL/);
   });
+
+  it('fake payment provider is opt-in, never in production, and needs a secret outside tests (R-5)', () => {
+    expect(loadWorkerConfig(valid)).toMatchObject({ FAKE_PAYMENT_PROVIDER_ENABLED: false });
+    const dev = { ...valid, NODE_ENV: 'development', FAKE_PAYMENT_PROVIDER_ENABLED: 'true' };
+    expect(() => loadWorkerConfig(dev)).toThrow(/FAKE_PROVIDER_WEBHOOK_SECRET/);
+    expect(loadWorkerConfig({ ...dev, FAKE_PROVIDER_WEBHOOK_SECRET: 'a-long-enough-secret' })).toMatchObject({
+      FAKE_PAYMENT_PROVIDER_ENABLED: true,
+    });
+    expect(
+      loadWorkerConfig({ ...valid, NODE_ENV: 'test', FAKE_PAYMENT_PROVIDER_ENABLED: 'true' })
+        .FAKE_PROVIDER_WEBHOOK_SECRET,
+    ).toBe('dev-fake-webhook-secret');
+    expect(() =>
+      loadWorkerConfig({ ...dev, NODE_ENV: 'production', FAKE_PROVIDER_WEBHOOK_SECRET: 'a-long-enough-secret' }),
+    ).toThrow(/FAKE_PAYMENT_PROVIDER_ENABLED/);
+  });
 });

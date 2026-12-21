@@ -11,3 +11,5 @@ for (const file of ['.env.local', '.env']) {
   }
 }
 process.env.NODE_ENV = 'test';
+// Integration suites exercise payments through the (opt-in) FakePaymentProvider (SECURITY-REVIEW-P11 R-5).
+process.env.FAKE_PAYMENT_PROVIDER_ENABLED ??= 'true';
