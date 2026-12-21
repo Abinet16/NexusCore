@@ -6,6 +6,9 @@
  */
 import { Injectable } from '@nestjs/common';
 import {
+  type AdminInvoiceSummaryView,
+  type AdminInvoiceView,
+  type AdminListInvoicesQuery,
   EVENT_TYPES,
   type InvoiceEvent,
   type InvoiceSummaryView,
@@ -253,9 +256,13 @@ export class InvoicesService {
     return this.tx.run(async (tx) => {
       const invoice = await this.lockedInvoice(tx, organizationId, invoiceId);
       if (!canFinalize(invoice.status)) {
-        throw new AppException('INVALID_STATE_TRANSITION', `Invoice is ${invoice.status.toLowerCase()} and cannot be finalized.`, {
-          meta: { from: invoice.status.toLowerCase(), to: 'open' },
-        });
+        throw new AppException(
+          'INVALID_STATE_TRANSITION',
+          `Invoice is ${invoice.status.toLowerCase()} and cannot be finalized.`,
+          {
+            meta: { from: invoice.status.toLowerCase(), to: 'open' },
+          },
+        );
       }
       if (invoice.items.length === 0) throw new AppException('BUSINESS_RULE_VIOLATION', 'Invoice has no items.');
       const account = await this.repo.account(tx, organizationId);
@@ -318,13 +325,23 @@ export class InvoicesService {
   }
 
   /** OPEN (nothing paid) → VOID. */
-  void(organizationId: string, invoiceId: string, actor: BillingActor, now = new Date(), reason?: string): Promise<InvoiceView> {
+  void(
+    organizationId: string,
+    invoiceId: string,
+    actor: BillingActor,
+    now = new Date(),
+    reason?: string,
+  ): Promise<InvoiceView> {
     return this.tx.run(async (tx) => {
       const invoice = await this.lockedInvoice(tx, organizationId, invoiceId);
       if (!canVoid(invoice.status, Number(invoice.amountPaidMinor))) {
-        throw new AppException('INVALID_STATE_TRANSITION', `Invoice is ${invoice.status.toLowerCase()} and cannot be voided.`, {
-          meta: { from: invoice.status.toLowerCase(), to: 'void' },
-        });
+        throw new AppException(
+          'INVALID_STATE_TRANSITION',
+          `Invoice is ${invoice.status.toLowerCase()} and cannot be voided.`,
+          {
+            meta: { from: invoice.status.toLowerCase(), to: 'void' },
+          },
+        );
       }
       await this.repo.update(tx, organizationId, invoiceId, { status: 'VOID', voidedAt: now });
       await requestAudit(tx, {
@@ -337,6 +354,34 @@ export class InvoicesService {
       });
       return toInvoiceView((await this.repo.find(organizationId, invoiceId, tx))!);
     });
+  }
+
+  /** Platform-admin: invoices across all organizations. */
+  async adminList(q: AdminListInvoicesQuery): Promise<PaginatedResult<AdminInvoiceSummaryView>> {
+    const { rows, total } = await this.repo.adminList({
+      page: q.page,
+      pageSize: q.pageSize,
+      ...(q.status ? { status: q.status.toUpperCase() as InvoiceRow['status'] } : {}),
+      ...(q.organizationId ? { organizationId: q.organizationId } : {}),
+      ...(q.from ? { from: new Date(q.from) } : {}),
+      ...(q.to ? { to: new Date(q.to) } : {}),
+    });
+    return paginated(
+      rows.map((i) => ({ ...toInvoiceSummary(i), organizationId: i.organizationId })),
+      {
+        type: 'page',
+        page: q.page,
+        pageSize: q.pageSize,
+        totalItems: total,
+        totalPages: Math.ceil(total / q.pageSize),
+      },
+    );
+  }
+
+  async adminGet(invoiceId: string): Promise<AdminInvoiceView> {
+    const organizationId = UUID.test(invoiceId) ? await this.repo.organizationIdOf(invoiceId) : null;
+    if (!organizationId) throw notFound();
+    return { ...(await this.get(organizationId, invoiceId)), organizationId };
   }
 
   /** Platform-admin void: resolves the owning organisation from the invoice id (404 when unknown). */

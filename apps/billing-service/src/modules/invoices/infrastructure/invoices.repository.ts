@@ -51,9 +51,37 @@ export class InvoicesRepository {
     return { rows, total };
   }
 
+  /** Cross-tenant list for platform-admin routes only (platform role enforced by the PrincipalGuard). */
+  async adminList(q: {
+    page: number;
+    pageSize: number;
+    status?: InvoiceRow['status'];
+    organizationId?: string;
+    from?: Date;
+    to?: Date;
+  }): Promise<{ rows: InvoiceRow[]; total: number }> {
+    const where: Prisma.InvoiceWhereInput = {
+      ...(q.status ? { status: q.status } : {}),
+      ...(q.organizationId ? { organizationId: q.organizationId } : {}),
+      ...(q.from || q.to ? { createdAt: { ...(q.from ? { gte: q.from } : {}), ...(q.to ? { lte: q.to } : {}) } } : {}),
+    };
+    const [rows, total] = await Promise.all([
+      this.db.invoice.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (q.page - 1) * q.pageSize,
+        take: q.pageSize,
+      }),
+      this.db.invoice.count({ where }),
+    ]);
+    return { rows, total };
+  }
+
   /** Cross-tenant lookup for platform-admin routes only. */
   async organizationIdOf(id: string): Promise<string | null> {
-    return (await this.db.invoice.findUnique({ where: { id }, select: { organizationId: true } }))?.organizationId ?? null;
+    return (
+      (await this.db.invoice.findUnique({ where: { id }, select: { organizationId: true } }))?.organizationId ?? null
+    );
   }
 
   find(organizationId: string, id: string, tx?: BillingDbTransaction): Promise<InvoiceRecord | null> {
@@ -117,7 +145,10 @@ export class InvoicesRepository {
   }
 
   priceWithPlan(tx: BillingDbTransaction, planPriceId: string): Promise<PriceWithPlan | null> {
-    return tx.planPrice.findUnique({ where: { id: planPriceId }, include: { plan: { select: { key: true, name: true } } } });
+    return tx.planPrice.findUnique({
+      where: { id: planPriceId },
+      include: { plan: { select: { key: true, name: true } } },
+    });
   }
 
   account(tx: BillingDbTransaction, organizationId: string): Promise<BillingAccount | null> {
