@@ -27,6 +27,7 @@
     "@nestjs/swagger": "^11.4.8",
     "@nexuscore/contracts": "workspace:*",
     "@nexuscore/db-billing": "workspace:*",
+    "@nexuscore/module-project-management": "workspace:*",
     "@nexuscore/observability": "workspace:*",
     "@nexuscore/service-kit": "workspace:*",
     "reflect-metadata": "^0.2.2",

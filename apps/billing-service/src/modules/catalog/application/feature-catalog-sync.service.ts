@@ -1,8 +1,9 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, Optional } from '@nestjs/common';
-import { BUNDLED_MODULE_MANIFESTS, type ModuleManifest } from '@nexuscore/contracts';
+import type { ModuleManifest } from '@nexuscore/contracts';
 import { InjectConfig } from '@nexuscore/service-kit';
 
 import type { BillingServiceConfig } from '../../../config/billing-service.config.js';
+import { BUNDLED_MODULE_MANIFESTS } from '../../../modules.generated.js';
 import { FeatureCatalogSyncRepository } from '../infrastructure/feature-catalog-sync.repository.js';
 import { type FeatureSyncPlan, planFeatureSync } from '../domain/feature-catalog-plan.js';
 
@@ -19,7 +20,9 @@ export class FeatureCatalogSyncService implements OnApplicationBootstrap {
   constructor(
     private readonly repo: FeatureCatalogSyncRepository,
     @InjectConfig() private readonly config: BillingServiceConfig,
-    @Optional() @Inject(FEATURE_CATALOG_MANIFESTS) private readonly manifests: readonly ModuleManifest[] = BUNDLED_MODULE_MANIFESTS,
+    @Optional()
+    @Inject(FEATURE_CATALOG_MANIFESTS)
+    private readonly manifests: readonly ModuleManifest[] = BUNDLED_MODULE_MANIFESTS,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -39,7 +42,9 @@ export class FeatureCatalogSyncService implements OnApplicationBootstrap {
     for (const f of plan.create) await this.repo.create(f);
     for (const f of plan.update) await this.repo.update(f);
     for (const c of plan.conflicts) this.logger.warn(`FeatureCatalogSync skipped ${c.key}: ${c.reason}`);
-    this.logger.log(`FeatureCatalogSync: ${plan.create.length} created, ${plan.update.length} updated, ${plan.unchanged.length} unchanged`);
+    this.logger.log(
+      `FeatureCatalogSync: ${plan.create.length} created, ${plan.update.length} updated, ${plan.unchanged.length} unchanged`,
+    );
     return plan;
   }
 }
