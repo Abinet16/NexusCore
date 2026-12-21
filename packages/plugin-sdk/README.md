@@ -25,3 +25,8 @@ export default defineWebModule({ key: 'notes', routes: [{ path: '/notes', compon
 `validateManifest(input, { coreVersion })` returns `{ ok, manifest | errors: [{ path, message }] }`;
 `defineManifest` throws `ManifestValidationError`. Lifecycle flags in the manifest must match the hooks given to
 `defineServerModule`. Service tokens are interfaces only; core-api provides the implementations.
+
+Route handlers of a module controller get the request's `ModuleContext` with the `@CurrentModuleContext()` parameter decorator
+(`@nexuscore/plugin-sdk/server`, requires `@nestjs/common`); declare every route with `RequirePermissions` from
+`@nexuscore/service-kit`. Web pages receive `ModulePageProps` (`permissions` = the caller's effective org permissions, UX only) and
+dashboard widgets `WidgetProps` (`orgId`, `orgSlug`, `moduleKey`). A complete example: `plugins/project-management`.

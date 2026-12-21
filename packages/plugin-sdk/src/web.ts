@@ -10,6 +10,8 @@ export interface ModulePageProps {
   /** Remaining path segments below `/o/[orgSlug]/m/<moduleKey>`. */
   path: string[];
   params: Record<string, string>;
+  /** The caller's effective org permission keys (UX gating only; the module API enforces). */
+  permissions?: readonly string[];
 }
 
 export interface ModuleSettingsProps {
@@ -21,8 +23,7 @@ export interface ModuleSettingsProps {
 export type ComponentRef<P = Record<string, never>> = (props: P) => unknown;
 /** Eager or lazy (`() => import('./pages/x')` with default export) component reference. */
 export type LazyComponentRef<P = Record<string, never>> =
-  | ComponentRef<P>
-  | (() => Promise<{ default: ComponentRef<P> }>);
+  ComponentRef<P> | (() => Promise<{ default: ComponentRef<P> }>);
 
 export interface WebRouteDefinition {
   /** Relative to `/o/[orgSlug]/m/<key>`; supports `:param` segments, e.g. "/projects/:projectId". */
@@ -31,9 +32,16 @@ export interface WebRouteDefinition {
   requiredPermissions?: string[];
 }
 
+/** Props the host hands to a dashboard widget. */
+export interface WidgetProps {
+  orgId: string;
+  orgSlug: string;
+  moduleKey: string;
+}
+
 export interface WebWidgetDefinition {
   key: string;
-  component: LazyComponentRef;
+  component: LazyComponentRef<WidgetProps>;
   requiredPermissions?: string[];
 }
 
@@ -72,7 +80,8 @@ export function defineWebModule(def: WebModuleDefinition): WebModuleDefinition {
     widgets.add(w.key);
   }
   for (const n of def.nav ?? []) {
-    if (!paths.has(n.path)) throw new Error(`defineWebModule(${def.key}): nav item "${n.key}" points to undeclared route "${n.path}"`);
+    if (!paths.has(n.path))
+      throw new Error(`defineWebModule(${def.key}): nav item "${n.key}" points to undeclared route "${n.path}"`);
   }
   return def;
 }
