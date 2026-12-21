@@ -31,6 +31,7 @@ async function main(): Promise<void> {
       version: '0.1.0',
     },
     globalPrefixExclude: [AUTH_ROUTE_PREFIX_EXCLUDE],
+    trustedProxies: config.AUTH_TRUSTED_PROXIES,
     onShutdown: shutdownTelemetry,
   });
 }
