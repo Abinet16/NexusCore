@@ -1,13 +1,13 @@
 # NexusCore — Development Progress
 
-Last updated: 2026-12-21 (P10-2 Reporting & Analytics module, registry re-enable fix)
+Last updated: 2026-12-21 (P11-1 security test matrix, pen-test review, scans)
 
 ## Phase status
 
 | # | Phase | Status | Notes |
 |---|---|---|---|
 | 1 | Product requirements & architecture | **Complete (revision 2, three services)** | User reviewed revision 1 on 2026-12-07 and requested ≤ 3 backend services + Prisma 6; revision 2 applies this |
-| 2 | Monorepo & infrastructure foundation | **Implemented (chunks A–D); M0 verified locally — CI not yet run on GitHub; 2 HIGH dependency findings need a decision** | See “Phase 2 — Week 1 status” below |
+| 2 | Monorepo & infrastructure foundation | **Implemented (chunks A–D); M0 verified locally — CI not yet run on GitHub; the 2 HIGH Prisma-CLI dependency findings are fixed by overrides (P11-1), CI re-run pending** | See “Phase 2 — Week 1 status” below |
 | 3 | Authentication & multi-tenancy | **Implemented (chunks A + B, P3-1…P3-8); M1 verified locally end-to-end through the web UI — CI not yet run on GitHub** | See “Phase 3 — chunk A status” and “Phase 3 — chunk B status” below |
 | 4 | Membership & authorization | **Implemented (chunks A + B, P4-1…P4-10); M2 verified locally end-to-end through the web UI — CI not yet run on GitHub** | See “Phase 4 — chunk A status” and “Phase 4 — chunk B status” below |
 | 5 | Subscription & entitlement engine | **Implemented (P5-1…P5-8)**; some branches awaiting merge | See “Phase 5 — chunk B status” below |
@@ -16,7 +16,7 @@ Last updated: 2026-12-21 (P10-2 Reporting & Analytics module, registry re-enable
 | 8 | Plugin & module infrastructure | **In progress (P8-1…P8-6 done)**, committed on main | See “Phase 8 — status” below |
 | 9 | Frontend dashboard & administration | **Done (P9-1, P9-2a, P9-2b, P9-3, P9-4)** | See “Phase 9 — status” below |
 | 10 | Example business modules | **Done (P10-1, P10-2)** | See “Phase 10 — status” below |
-| 11 | Security & quality assurance | Not started | |
+| 11 | Security & quality assurance | **In progress (P11-1 done)** | See “Phase 11 — status” below |
 | 12 | Deployment & documentation | Not started | |
 
 ## Phase 1 deliverables
@@ -418,16 +418,45 @@ Deviations: no Idempotency-Key enforcement (P6-2); hard meters not enforced (P5-
 
 **Known gaps (P10-2):** `weekStartsOn` is stored but unused; the activity aggregate counts all audit actions of the org (any holder of `dashboards.read` sees action names and counts, not actors or details); saved reports store a definition only (no scheduling, sharing or custom layouts); CSV export is synchronous (small by construction); audit rows are written in their own transaction; no `purge` handler; no browser run of the new page; modules disabled before `disabled_reason` existed (NULL reason) need one admin re-enable; parallel suites against the shared DB can still race on sync (int tests run `--runInBand`).
 
+## Phase 11 — status (2026-12-21)
+
+| Item | State |
+|---|---|
+| P11-1 SECURITY §4 test matrix, pen-test style review, scans | **Done.** All 11 rows Covered: [`SECURITY-TEST-MATRIX.md`](./SECURITY-TEST-MATRIX.md) maps every row to tests with file:line. Review and findings (7 fixed, 9 recommendations, 3 accepted): [`SECURITY-REVIEW-P11.md`](./SECURITY-REVIEW-P11.md) |
+| P11-2 RLS, mTLS | Not started |
+| P11-3 load test | Not started |
+| P11-4 platform 2FA, breached-password check | Not started |
+
+**New tests (P11-1):** core-api `security-matrix.int.test.ts` (12: tampered `ui.last_organization_id`, response/error exposure, cookie flags, CSRF, case-variant internal/admin paths, preview rate limit per client); billing-service `security-matrix.int.test.ts` (16: router-generated route matrix, org A × org B invoice ids, spoofed success returns, return-URL validation, response exposure, CSRF, internal casing); service-kit `http-pipeline.test.ts` (+4: case-insensitive gate, `originGuard`) and `access-log.test.ts` (1); web `security-headers.test.ts` (2).
+
+**Vulnerabilities fixed (most severe first):** F-1 internal routes reachable on the public port with a case-variant path (`/Internal/v1/*`; needs a valid service token) · F-2 no `Origin` check on cookie-authenticated mutations (new `originGuard` in service-kit, both services) · F-3 web app sent no CSP/HSTS/frame/nosniff headers (`apps/web/src/lib/security-headers.ts`) · F-4 client-supplied checkout `successUrl`/`cancelUrl` forwarded to providers (now same-origin only) · F-5 `trust proxy` never configured (preview rate limit was one global bucket; honours `AUTH_TRUSTED_PROXIES` now) · F-6 case-sensitive admin default-deny regex · F-7 Prisma CLI CVEs (below).
+
+**Operational notes:** the browser origin must equal `APP_URL` for mutations (already required by Better Auth `trustedOrigins`); set `AUTH_TRUSTED_PROXIES` in deployments (R-2). Open recommendations R-1…R-9 (nonce CSP, webhook/public rate limits, per-email sign-in throttle, opt-in fake payment provider, session-token exposure in `list-sessions`, …) are in the review document.
+
+### Verification actually performed (P11-1, 2026-12-21, macOS arm64, Node 22, Compose infra: postgres, redis, mailpit)
+
+| Check | Command | Result |
+|---|---|---|
+| Lint | `pnpm lint` | 26/26 tasks successful |
+| Typecheck | `pnpm typecheck` | 25/25 tasks successful |
+| Unit tests | `pnpm test` | 23/23 tasks; ui 2, observability 8, plugin-sdk 32, service-kit 83, project-management 23, reporting 25, core-api 86, billing-service 107, worker 17, web 281 (46 suites) = 664 tests |
+| core-api integration | `pnpm --filter @nexuscore/core-api test:int` | 172 passed, 1 failed of 173 (21 suites). The failure is `audit-logs.int.test.ts` “notification.requested stores in-app rows for billing contacts only” — **pre-existing flake**: it also fails 2/6 runs on the unmodified tree (git stash) and passes when re-run alone; cause is the developer's own `apps/worker` dev process consuming outbox rows of the shared dev database. Not related to P11-1 |
+| billing-service integration | `pnpm --filter @nexuscore/billing-service test:int` | 114 passed / 114 (14 suites) |
+| Dependency audit | `pnpm audit --prod --audit-level high` | **No known vulnerabilities** (was 2 high, see below). Full `pnpm audit`: 6 findings (5 moderate `minimatch`/`glob`, 1 low `esbuild`), dev tooling only |
+| Prisma CLI with the overrides | `pnpm db:generate`, `pnpm db:migrate:core`, `pnpm db:migrate:billing` against the dev DB, `db:migrate:status`, `db:migrate:drift` | generate OK (Prisma 6.19.3, both clients); deploy “No pending migrations”; status “up to date”; drift “No difference detected” |
+| Trivy / gitleaks | `aquasec/trivy:0.58.1`, `zricethezav/gitleaks:v8.21.2` images are present locally, `trivy` binary is not | **Not completed:** the Trivy vulnerability-DB download (mirror.gcr.io) stalled twice, so the existing `nexuscore/*:local` images (built before the overrides) were not re-scanned. Last known baseline (Phase 2): app images 0 HIGH/CRITICAL, migrate images 2 HIGH = the Prisma findings now fixed. CI runs Trivy, gitleaks and osv-scanner on every PR |
+
 ## Database changes
 
 * Revision 2: single `packages/database` schema **removed** and split into `db-core` (28 models) and `db-billing` (22 models). New: `billing_accounts` (replaces `billing_profiles`; holds authoritative `entitlements_version`, org mirrors, `trial_used_at`), `billing_settings`, `inbox_events` (both), `outbox_events.traceparent` (both); `features.module_id` → `features.module_key`; `core.organizations.entitlements_version` is now a mirror. No migrations exist yet.
 
 ## Open items for the orchestrator/user
 
-1. **Decide on the two HIGH findings in the Prisma 6 CLI dependency tree** (deepmerge-ts < 8, effect ≤ 3.22.0):
-   accept with documented `auditConfig.ignoreGhsas` + `.trivyignore`, force `pnpm.overrides` (risk: breaks
-   `@prisma/config`), or wait for an upstream Prisma 6 patch. Until then CI's security job and the Trivy step for
-   `migrate-*` images fail (app images are clean).
+1. ~~Decide on the two HIGH findings in the Prisma 6 CLI dependency tree~~ **Resolved (P11-1, F-7):** `pnpm.overrides`
+   in `pnpm-workspace.yaml` pin `deepmerge-ts` 8.0.3 and `effect` 3.22.6 (patched). Verified with `pnpm db:generate`, `db:migrate:core/billing`
+   (no pending), `migrate status` and `migrate diff` against the dev DB; `pnpm audit --prod` is clean, so CI's security job should now pass and the
+   `migrate-*` images should scan clean — **re-run the Trivy step in CI to confirm** (local Trivy DB download stalled). Drop the overrides when
+   Prisma ships patched ranges; if a future Prisma upgrade breaks `@prisma/config`, remove them and use `auditConfig.ignoreGhsas` + `.trivyignore`.
 2. Push and run CI on GitHub; record the first green run here.
 3. MinIO image unavailable (storage stub behind the `storage` profile) — Architect decision before P7/P8.
 4. Jaeger end-to-end trace check (Day 5 review) still to be done with `NEXUS_CONTAINER_OTLP_ENDPOINT=http://otel-collector:4318`.
