@@ -1,6 +1,12 @@
 /** Org payment read model (API-CONTRACTS §6.10): list + detail, tenant scoped. */
 import { Injectable } from '@nestjs/common';
-import type { ListPaymentsQuery, PaymentProviderKey, PaymentView } from '@nexuscore/contracts';
+import type {
+  AdminListPaymentsQuery,
+  AdminPaymentView,
+  ListPaymentsQuery,
+  PaymentProviderKey,
+  PaymentView,
+} from '@nexuscore/contracts';
 import { AppException, paginated, type PaginatedResult } from '@nexuscore/service-kit';
 
 import { type PaymentRow, PaymentsRepository } from '../infrastructure/payments.repository.js';
@@ -49,5 +55,33 @@ export class PaymentsQueryService {
     const payment = UUID.test(id) ? await this.repo.find(organizationId, id) : null;
     if (!payment) throw new AppException('NOT_FOUND', 'Payment not found.');
     return toPaymentView(payment);
+  }
+
+  /** Platform-admin: payments across all organizations. */
+  async adminList(q: AdminListPaymentsQuery): Promise<PaginatedResult<AdminPaymentView>> {
+    const { rows, total } = await this.repo.adminList({
+      page: q.page,
+      pageSize: q.pageSize,
+      ...(q.status ? { status: q.status.toUpperCase() as PaymentRow['status'] } : {}),
+      ...(q.organizationId ? { organizationId: q.organizationId } : {}),
+      ...(q.invoiceId ? { invoiceId: q.invoiceId } : {}),
+      ...(q.provider ? { provider: q.provider.toUpperCase() as PaymentRow['provider'] } : {}),
+    });
+    return paginated(
+      rows.map((p) => ({ ...toPaymentView(p), organizationId: p.organizationId })),
+      {
+        type: 'page',
+        page: q.page,
+        pageSize: q.pageSize,
+        totalItems: total,
+        totalPages: Math.ceil(total / q.pageSize),
+      },
+    );
+  }
+
+  async adminGet(id: string): Promise<AdminPaymentView> {
+    const payment = UUID.test(id) ? await this.repo.adminFind(id) : null;
+    if (!payment) throw new AppException('NOT_FOUND', 'Payment not found.');
+    return { ...toPaymentView(payment), organizationId: payment.organizationId };
   }
 }
