@@ -34,6 +34,7 @@ const forbidden = [
   ['worker', 'worker-imports-db-core.ts'],
   ['worker', 'worker-imports-core-api-internals.ts'],
   ['worker', 'worker-imports-web.ts'],
+  ['plugin', 'plugin-imports-core-internals.ts'],
 ];
 
 for (const [boundary, fixture] of forbidden) {
@@ -51,6 +52,10 @@ test('core-api: contracts + db-core is allowed', async () => {
 
 test('billing-service: contracts + db-billing is allowed', async () => {
   assert.deepEqual(await lintAs('billing-service', 'billing-service-allowed.ts'), []);
+});
+
+test('plugin: SDK (server + web entries), service-kit and contracts are allowed', async () => {
+  assert.deepEqual(await lintAs('plugin', 'plugin-allowed.ts'), []);
 });
 
 test('worker: domain libraries + contracts + service-kit are allowed', async () => {

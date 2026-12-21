@@ -10,6 +10,7 @@
  *   db-core         ⟂ db-billing (and vice versa), apps
  *   ui              ⟂ db-*, apps, server kits (browser-safe React only)
  *   contracts       ⟂ every other workspace package
+ *   plugin          ⟂ db-*, core-api, billing-service, worker, observability, apps/**, @prisma/client (first-party modules: SDK only)
  *
  * Tenant data access (docs/MULTI-TENANCY.md §4.2, P3-6) — `dataAccess: true` (core-api, billing-service):
  *   the Prisma client (`PrismaService`, `PrismaClient`) may only be imported by repositories/adapters
@@ -47,12 +48,17 @@ export const BOUNDARY_RULES = Object.freeze({
   'service-kit': [...DB, ...APPS],
   observability: [...DB, ...APPS],
   'plugin-sdk': [...DB, ...APPS, 'service-kit', 'observability', 'ui'],
+  // First-party module packages (plugins/*): only SDK + contracts + the shared service-kit helpers (RequirePermissions,
+  // AppException, Zod DTOs). The `web` app is not listed (the glob `**/web` would also match `@nexuscore/plugin-sdk/web`);
+  // `**/apps/**` (EXTRA_FORBIDDEN) covers relative reaches into apps.
+  plugin: [...DB, 'core-api', 'billing-service', 'worker', 'observability'],
   ui: [...DB, ...APPS, 'service-kit', 'observability'],
   contracts: [...DB, ...APPS, 'service-kit', 'observability', 'ui', 'plugin-sdk'],
 });
 
 /** Extra modules forbidden per boundary (gitignore-style groups; `!` re-allows). */
 const EXTRA_FORBIDDEN = Object.freeze({
+  plugin: ['**/apps/**', '@prisma/client', '@prisma/client/*'],
   web: ['@prisma/client', '@prisma/client/*'],
   contracts: ['@prisma/client', '@prisma/client/*'],
   worker: ['@prisma/client', '@prisma/client/*', '**/apps/core-api/**', '**/apps/billing-service/**'],
