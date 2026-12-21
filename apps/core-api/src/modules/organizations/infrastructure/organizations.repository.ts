@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { MembershipStatus, OrganizationStatus } from '@nexuscore/db-core';
 
 import { PrismaService } from '../../../database/prisma.service.js';
+import { createTenantClient } from '../../../database/tenant-client.js';
 import type { CoreTx } from '../../../database/transaction-host.js';
 
 export const ORGANIZATION_SELECT = {
@@ -61,7 +62,8 @@ export class OrganizationsRepository {
 
   /** Org status/versions + the caller's membership in one round trip (TenantContextGuard, per request). */
   async findTenantAccess(organizationId: string, userId: string): Promise<TenantAccessRow | null> {
-    const row = await this.prisma.organization.findUnique({
+    // Runs in the organization's RLS context: the nested `memberships` read is a tenant-owned table.
+    const row = await createTenantClient(this.prisma, organizationId).organization.findUnique({
       where: { id: organizationId },
       select: {
         id: true,

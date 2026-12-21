@@ -25,6 +25,7 @@ import { APIError, createAuthMiddleware } from 'better-auth/api';
 
 import type { CoreApiConfig } from '../../../config/core-api.config.js';
 import { PrismaService } from '../../../database/prisma.service.js';
+import { createCoreSystemClient } from '../../../database/tenant-client.js';
 import { enqueueEmail } from '../../notifications/application/email-requests.js';
 import { SessionRevocationService } from '../application/session-revocation.service.js';
 
@@ -73,9 +74,11 @@ async function assertSignupAllowed(prisma: PrismaService, body: unknown): Promis
     select: { value: true },
   });
   if (setting?.value !== false) return;
-  const email = typeof (body as { email?: unknown } | null)?.email === 'string' ? (body as { email: string }).email : '';
+  const email =
+    typeof (body as { email?: unknown } | null)?.email === 'string' ? (body as { email: string }).email : '';
   if (email) {
-    const invited = await prisma.invitation.findFirst({
+    // pre-auth lookup across all organizations: RLS bypass (MULTI-TENANCY §8.3)
+    const invited = await createCoreSystemClient(prisma).invitation.findFirst({
       where: { email: email.trim().toLowerCase(), status: 'PENDING', expiresAt: { gt: new Date() } },
       select: { id: true },
     });

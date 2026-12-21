@@ -3,6 +3,7 @@ import type { AdminListUsersQuery } from '@nexuscore/contracts';
 import type { MembershipStatus, PlatformRole, Prisma } from '@nexuscore/db-core';
 
 import { PrismaService } from '../../../database/prisma.service.js';
+import { createCoreSystemClient } from '../../../database/tenant-client.js';
 import type { CoreTx } from '../../../database/transaction-host.js';
 
 export interface UserRow {
@@ -86,7 +87,8 @@ export class UsersRepository {
   }
 
   adminFind(userId: string): Promise<AdminUserDetailRow | null> {
-    return this.prisma.user.findUnique({
+    // platform admin view across organizations: reads memberships of every org -> RLS bypass (MULTI-TENANCY §8.3)
+    return createCoreSystemClient(this.prisma).user.findUnique({
       where: { id: userId },
       select: {
         ...ADMIN_USER_SELECT,
