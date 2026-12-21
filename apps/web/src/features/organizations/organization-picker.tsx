@@ -1,7 +1,8 @@
 'use client';
 
 import type { MyOrganization } from '@nexuscore/contracts';
-import { Alert, Button, Card, Empty, Listy, Skeleton, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Empty, Listy, Tag, Typography } from 'antd';
+import { LoadingSkeleton } from '@/components/query-state';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
@@ -68,14 +69,14 @@ export function OrganizationPicker() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <Typography.Title level={2} className="!mb-1">
+        <Typography.Title level={1} className="!mb-1 !text-2xl">
           Organizations
         </Typography.Title>
         <Typography.Text type="secondary">Choose a workspace or create a new organization.</Typography.Text>
       </div>
 
       <Card title="Your organizations">
-        {organizations.isPending || redirecting ? <Skeleton active avatar paragraph={{ rows: 2 }} /> : null}
+        {organizations.isPending || redirecting ? <LoadingSkeleton avatar paragraph={{ rows: 2 }} /> : null}
         {organizations.isError && !redirecting ? (
           <Alert
             type="error"

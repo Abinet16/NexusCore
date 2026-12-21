@@ -1,7 +1,8 @@
 'use client';
 
 import { CORE_PERMISSIONS } from '@nexuscore/contracts';
-import { Alert, Button, Card, Descriptions, type DescriptionsProps, Skeleton, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Descriptions, type DescriptionsProps, Tag, Typography } from 'antd';
+import { LoadingSkeleton } from '@/components/query-state';
 
 import { errorMessage } from '@/lib/error-messages';
 
@@ -74,7 +75,7 @@ export function OrganizationOverview() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <Typography.Title level={2} className="!mb-1">
+        <Typography.Title level={1} className="!mb-1 !text-2xl">
           {membership.name}
         </Typography.Title>
         <Typography.Text type="secondary">Overview</Typography.Text>
@@ -84,7 +85,7 @@ export function OrganizationOverview() {
       <DashboardWidgets />
 
       <Card title="Organization">
-        {canRead && organization.isPending ? <Skeleton active paragraph={{ rows: 4 }} /> : null}
+        {canRead && organization.isPending ? <LoadingSkeleton paragraph={{ rows: 4 }} /> : null}
         {organization.isError ? (
           <Alert
             type="error"
