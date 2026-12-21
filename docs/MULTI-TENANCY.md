@@ -8,7 +8,7 @@ Status: **Revision 2 — three services (2026-12-07)** · Owner: System Architec
 
 * **Tenant = Organization.** Every tenant-owned row carries NOT NULL `organization_id`.
 * **Users are global**; they join tenants through `memberships` (unique per org+user). One user ↔ many orgs.
-* **Shared database instance, schema per service, shared tables per tenant** (pool model): core data in Postgres schema `core`, billing data in `billing` (ADR-0013). Within each schema, tenant isolation is enforced by the owning service on every query, backed by constraints and tests; Postgres RLS is added in Phase 11 (ADR-0011).
+* **Shared database instance, schema per service, shared tables per tenant** (pool model): core data in Postgres schema `core`, billing data in `billing` (ADR-0013). Within each schema, tenant isolation is enforced by the owning service on every query, backed by constraints and tests; Postgres RLS backs this up since Phase 11 (§8, ADR-0011).
 * **Both HTTP services enforce tenancy independently.** core-api resolves membership from its own DB; billing-service obtains it from core-api's internal `authz/resolve` endpoint (§9) and then scopes every billing query by `organization_id`.
 * **No ambient "active organization" on the server.** The org is explicit in every tenant request path (`/api/v1/orgs/:orgId/...`). The UI's "current org" is just the `o/[orgSlug]` route segment.
 
@@ -31,7 +31,7 @@ flowchart TB
   PG -- allow --> SVC[Service]
   SVC --> REPO["Tenant-aware repository<br/>requires TenantContext"]
   REPO --> TP["tenantPrisma(orgId)<br/>Prisma extension injects<br/>WHERE organization_id = orgId<br/>and sets it on create"]
-  TP --> DB[("PostgreSQL<br/>(Phase 11: RLS policy<br/>organization_id = current_setting('app.org_id'))")]
+  TP --> DB[("PostgreSQL<br/>(RLS policy<br/>organization_id = app.current_organization_id,<br/>explicit bypass for system paths)")]
   subgraph "Other tenant's rows"
     X[(rows with organization_id ≠ orgId)]
   end
@@ -136,12 +136,88 @@ Mandatory test suites (owned by QA, executed in CI, release blockers):
 
 Subscription status (BILLING.md) is orthogonal: it changes **entitlements**, not tenant access.
 
-## 8. Phase 11 hardening: Row-Level Security (planned)
+## 8. Row-Level Security (P11-2, as built)
 
-* Enable RLS on tenant tables with policy `organization_id = current_setting('app.org_id')::uuid`.
-* `createTenantClient` runs each operation inside a transaction that first executes `SELECT set_config('app.org_id', $1, true)`.
-* Platform/system jobs use a separate DB role with `BYPASSRLS`, restricted to the worker.
-* Gate: enabling RLS must not change any API test outcome.
+RLS is the database-side safety net behind the tenant-scoped client (§4.1): even a query that slips past the
+repository contract (a raw SQL statement, a forgotten `where`, a bug in the Prisma rewrite) cannot read or write
+another tenant's rows.
+
+### 8.1 Policies
+* **Which tables.** Every tenant-owned table, i.e. every model with a required `organization_id` (exactly `TENANT_MODELS`; a
+  catalog test per schema fails if a tenant table lacks RLS):
+  * `core` (11): `memberships`, `invitations`, `membership_roles`, `membership_permission_overrides`, `audit_exports`,
+    `organization_settings`, `module_installations`, `module_configurations`, `pm_projects`, `pm_tasks`, `ra_saved_reports`;
+  * `billing` (12): `billing_accounts`, `organization_entitlement_overrides`, `subscriptions`, `subscription_events`,
+    `billing_customers`, `payment_methods`, `invoices`, `invoice_items`, `payments`, `refunds`, `usage_records`, `usage_counters`.
+* **Policy** `tenant_isolation` (`USING` and `WITH CHECK`): `current_setting('app.bypass_rls', true) = 'on' OR organization_id =
+  NULLIF(current_setting('app.current_organization_id', true), '')::uuid`. The settings are wrapped in `(SELECT ...)` so they are
+  evaluated once per statement (indexes stay usable). No setting at all means no visible rows and rejected writes (**fail closed**).
+* **Roles.** Runtime roles `nexus_core` / `nexus_billing` are not table owners, not superusers and have no `BYPASSRLS`, so
+  policies apply. The tables are also `FORCE ROW LEVEL SECURITY` (owner = migrator role, which never serves requests; a future data
+  migration that must cross tenants runs `SELECT set_config('app.bypass_rls','on',true)` first). Migrations:
+  `packages/db-core|db-billing/prisma/migrations/20261221130000_row_level_security`; `prisma migrate diff` stays clean (Prisma does
+  not model policies).
+* Not covered by RLS, by design: global tables, and the **hybrid** tables whose `organization_id` is nullable (platform rows):
+  `roles`, `audit_logs`, `notifications`, `outbox_events`, `webhook_events`; child tables without their own org column
+  (`invitation_roles`, `role_permissions`) are reached only through RLS-protected parents. See §8.5.
+
+### 8.2 How the context reaches the connection (`packages/service-kit/src/tenancy/rls.ts`)
+Settings are always set with `set_config(name, value, true)` (transaction-local), both at once (`app.current_organization_id`
+and `app.bypass_rls`), so a pooled connection never carries a context into its next use and a tenant context never inherits an
+earlier bypass on the same transaction.
+* **Tenant client** `createTenantClient(db, organizationId)` = `createTenantScopedClient(..., { rls: true })`: every operation on
+  any model (global ones too, because a relation select such as `organization { memberships }` reads RLS tables) and every
+  `$queryRaw`/`$executeRaw` runs in the organization's context.
+  * on the **root client** the operation becomes a batch `$transaction([set_config, op])`;
+  * on an **interactive transaction client** (`TransactionHost.run`, `BillingTransactionHost.run`, worker `consumeOnce`) one
+    `set_config` is issued per context change (tracked per transaction object) and operations on a transaction are serialised, so
+    concurrent `Promise.all` operations under different contexts cannot interleave.
+* **System client** `createCoreSystemClient` / `createBillingSystemClient` = `createSystemClient(db)`: the same wrapping with
+  `app.bypass_rls = 'on'` for every model delegate and raw query; `$transaction(fn)` hands `fn` a system transaction client (the
+  array form is rejected). `createTenantClient` always unwraps a system client first, so a tenant call is never silently a bypass.
+* A plain `PrismaService` (core-api) has **no** context: reading or writing a tenant table through it returns nothing / is rejected.
+
+### 8.3 Bypass paths (the complete list)
+Only the system client sets the bypass. Every use is one of:
+1. **core-api `TenantRepository.unscoped()`** (global/hybrid models and platform paths): platform-admin organization lists and
+   counts, admin user detail (`UsersRepository.adminFind` memberships), the memberships-of-a-user lookup across organizations,
+   invitation lookup by token hash (before the tenant is known), module-installation scans (registry sync, entitlement loss),
+   module registry/permission catalog and `AuthorizationRepository.loadCatalog` (global tables filtered by installation of one org).
+2. **core-api sign-up gate** (`better-auth.adapter.ts`): "is there a pending invitation for this e-mail" across organizations.
+3. **`CORE_DB`** (the core domain's own client, used by the worker): outbox relay, `consumeOnce` inbox consumers (audit ingest,
+   notification ingest, entitlements mirror, authz-version sync, module-entitlement-loss, deliver-email), `invitation.expire-scan`,
+   audit export processing, audit retention purge (`audit.retention-scan`).
+4. **billing-service `BILLING_DB`** (the system-wrapped `PrismaService`; also the worker's billing client): every repository's
+   un-scoped reads — admin lists (payments, invoices, subscriptions, subscription events, overrides), webhook correlation by
+   provider reference (the organization is not known yet), renewal / trial-expiry / collect / reconcile scans, usage-counter flush,
+   billing-profile reads, the outbox relay and billing event handlers. Tenant-bound work inside the same repositories uses
+   `createTenantClient` (RLS context).
+5. **Test fixtures**: `startCoreApi().prisma`, billing integration tests' `prisma` and `tenant-isolation.int.test.ts` act as the
+   platform (system client). Policy behaviour itself is tested with the raw runtime role (§8.4).
+
+Request-scoped code (controllers → services → repositories using `this.db(ctx)` / `createTenantClient`, PLUGIN_DB, PLUGIN_INSIGHTS
+including its raw aggregate SQL, the tenant-context guard's membership read) runs under the organization context, never bypass.
+
+### 8.4 Tests
+* `packages/db-core|db-billing/src/__tests__/rls.int.test.ts` (runtime role, hand-written SQL): every `TENANT_MODELS` table has RLS
+  enabled + forced + a policy and the role is neither owner nor superuser nor `BYPASSRLS`; no context → 0 rows and writes rejected;
+  org A without any `WHERE` cannot select, update, delete or insert/move rows of org B; bypass sees everything; the context does not
+  leak across pooled connections nor from an earlier bypass.
+* `apps/core-api/src/__tests__/rls.int.test.ts`: plain runtime client sees nothing; tenant client raw SQL and relation selects are
+  confined to the organization; system client crosses tenants (root and transaction); tenant -> system -> tenant inside one
+  transaction (also concurrent); a worker job (`expirePendingInvitations`) works across tenants.
+* `packages/service-kit/src/__tests__/rls.test.ts`: context wrapping logic with fake clients. Gate: all existing suites pass unchanged
+  apart from fixtures switching to the system client.
+
+### 8.5 Gaps / follow-ups
+* Hybrid tables (`audit_logs`, `notifications`, `roles`, `outbox_events`, `webhook_events`) are not under RLS yet: a policy
+  `organization_id IS NULL OR <tenant> OR bypass` is possible but needs their (many) system readers/writers moved to the system client.
+* Billing repositories still use the system `BILLING_DB` for some single-organization reads that carry an explicit `organization_id`
+  predicate (e.g. billing profile); they are protected by the repository filter, not by RLS. Move them to `createTenantClient`.
+* Overhead (local Postgres, 1 connection hop): about +1.0 ms for a root-level operation (batch BEGIN/SET/op/COMMIT, 0.5 ms -> 1.5 ms),
+  about +0.3-0.5 ms per transaction. If a hot path needs it, open one transaction per request and set the context once.
+* Pooling through PgBouncer in *session* mode or direct connections is fine; transaction-mode pooling is fine too (settings are
+  transaction-local).
 
 ## 9. Tenant isolation across services
 

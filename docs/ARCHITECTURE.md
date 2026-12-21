@@ -331,6 +331,10 @@ Two Docker networks: `edge` (web, core-api:4000, billing-service:4300) and `inte
 
 Container images per deployable; migrations run as separate one-off jobs per schema before rolling out the owning service (and the worker). Services scale horizontally and independently; billing secrets are mounted only into billing-service and worker. Postgres with PITR; Redis with AOF.
 
+**Internal mTLS (staging, planned for Phase 12 deployment).** Internal REST is authenticated by signed service tokens today (ADR-0014) over HTTP on private ports. For staging/production, transport mTLS is added at deployment time: either a mesh/sidecar terminating mutual TLS in front of the internal listeners (no application change) or native TLS on the internal listener behind `INTERNAL_TLS_*` (currently rejected at boot until implemented). Certificates come from a private CA with automatic rotation; the service-token check stays on regardless. Details and acceptance checks: SECURITY §3.10a.
+
+**Row-Level Security.** Tenant tables in both schemas are protected by Postgres RLS (MULTI-TENANCY §8); services connect with non-owner roles and set the tenant context per transaction. Worker and platform-admin paths use an explicit bypass.
+
 ## 15. Decision index
 
 | ADR | Decision |
