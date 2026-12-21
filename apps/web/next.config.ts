@@ -18,7 +18,7 @@ const standalone = process.env.NEXT_OUTPUT === 'standalone';
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  transpilePackages: ['@nexuscore/ui'],
+  transpilePackages: ['@nexuscore/ui', '@nexuscore/module-project-management'],
   ...(standalone ? { output: 'standalone', outputFileTracingRoot: join(__dirname, '../..') } : {}),
   async rewrites() {
     return { beforeFiles: edgeRewrites(edgeTargetsFromEnv()), afterFiles: [], fallback: [] };
