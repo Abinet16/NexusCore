@@ -107,6 +107,8 @@ On core-api boot (and `POST /admin/modules/sync`), `ModuleRegistryService.sync()
 4. If any permission/grant changed → bump `authz_version` for orgs that have the module installed (or all, if system grants changed).
 5. Audit `modules.registry_synced` (platform-level).
 
+Platform status vs. sync (as built, P10): an ACTIVE module whose manifest is no longer bundled is set `DISABLED` with `modules.disabled_reason = 'registry_sync'`; when the manifest is bundled again the next sync sets it back to `ACTIVE` (`reenabled` in the sync result and audit metadata). A platform admin's status change (`PATCH /admin/modules/:key`) clears `disabled_reason` (NULL = admin-owned), so sync never re-enables, or otherwise touches, a module an admin disabled. Rows disabled before the column existed have a NULL reason and need one admin re-enable. Consequence for tests/dev: a process booted with a different manifest list (core-api int suites default to `[]`) disables bundled modules, and the next boot with the full bundle heals them — no manual step.
+
 Seeding plan entitlements for new features is a platform-admin action in billing admin (`/admin/billing/plans/:planId/entitlements`; default: disabled on all plans until configured).
 
 ## 4. Installation lifecycle (tenant level)
@@ -206,6 +208,7 @@ Injectable SDK services (provided by core, the only API surface modules may use)
 | `PLUGIN_DB` | `tenantClient(ctx)` — tenant-scoped Prisma client restricted to the module's own models |
 | `PLUGIN_EVENTS` | `emit('<moduleKey>.<event>', payload)` (through outbox) |
 | `PLUGIN_MEMBERS` | read-only `getMembers(ctx, ids)` (id, name, avatar) |
+| `PLUGIN_INSIGHTS` | (added in P10-2) read-only, aggregated, tenant-scoped analytics over core data: `getActivity(ctx, {from,to})` → audit event counts by UTC day and top-20 actions; `getMemberStats(ctx, {from,to})` → member totals by status and joins by UTC day. Always the calling org (`ctx.organizationId`), window capped at 366 days, aggregates only (no rows, actors, resource ids or metadata) |
 
 ## 7. Web extension points (`@nexuscore/plugin-sdk/web`)
 
@@ -265,6 +268,8 @@ Implementation notes (P10-1, as built):
 
 ### 11.2 Reporting & Analytics (`reporting-analytics`)
 
+*Design (as originally planned):*
+
 | Aspect | Definition |
 |---|---|
 | Purpose | Org dashboards over platform data (members, billing usage, audit activity) and, when present, project metrics |
@@ -279,3 +284,11 @@ Implementation notes (P10-1, as built):
 | demonstrates | feature flags within a module, plan-gated install (not in `free`), event subscription (`project-management.task_completed` if PM is active — soft integration, not a hard dependency) |
 
 Dependency validation is covered by test fixture manifests (e.g. a fixture module depending on `project-management@^1`), since the two demo modules are intentionally independent.
+
+Implementation notes (P10-2, as built):
+* Package `@nexuscore/module-reporting-analytics` in `plugins/reporting/` (same layout as project-management; key `reporting-analytics`, table prefix `ra_`). Independent of project-management: no import of the PM package, no `pm_` tables, `dependencies: []`; the "soft" event integration from the sketch was not built.
+* Features: `module.reporting-analytics` (install gate) and `flag.advanced_reporting` are core catalog features seeded by billing (flag: Business plan only), so the manifest declares no `features`. Basic (module entitlement only): overview with windows up to 30 days. Gated by `flag.advanced_reporting` through `PLUGIN_ENTITLEMENTS.assertFeature` (standard `403 ENTITLEMENT_REQUIRED`, `meta.feature = flag.advanced_reporting`; `SUBSCRIPTION_INACTIVE` for read-only subscriptions): windows over 30 days (overview, saved reports) and every CSV export. A configured `defaultDateRangeDays` above 30 is clamped to 30 on plans without the flag. The overview returns `advanced` so the UI can show an upgrade hint and disable the gated controls.
+* Permissions (3 segments): `dashboards.read` (overview, list saved reports), `dashboards.manage` (create/delete saved reports), `exports.create` (CSV). Grants: admin all, member `dashboards.read` (members can view but not save/export). Nav "Reports" `/dashboards`; web routes `/` and `/dashboards`; dashboard widget `overview` (7-day members/activity). The manifest has no `resourceTypes`/scopable permissions.
+* HTTP (`/orgs/:orgId/m/reporting-analytics`): `GET overview?days=` (1–365), `GET|POST reports`, `DELETE reports/:id`, `GET export?kind=activity|members|usage&days=` and `GET reports/:id/export` (`text/csv`, `@RawResponse`, `Cache-Control: no-store`). Export is synchronous and capped (5 000 rows / 1 MB, otherwise `BUSINESS_RULE_VIOLATION`); cells starting with `= + - @` are neutralised against spreadsheet formula injection. Each export, save and delete is audited (`module.reporting-analytics.report_exported|report_created|report_deleted`). Max 50 saved reports per organization.
+* Data: only SDK services — `PLUGIN_INSIGHTS` (new, additive: SDK interface `PluginInsights`, core adapter `PluginInsightsAdapter` running org-predicated aggregate queries over `audit_logs`/`memberships` in `ModuleHostRepository`), `PLUGIN_ENTITLEMENTS.getSnapshot` (usage vs limits), `PLUGIN_SETTINGS`, `PLUGIN_AUDIT`, and its own table through `PLUGIN_DB`. Table (migration `20261221120000_ra_reporting_analytics`): `ra_saved_reports (id, organization_id → organizations cascade, name, kind 'activity'|'members'|'usage', range_days, created_by_id soft ref, timestamps)` — named `ra_saved_reports` rather than the sketch's `ra_dashboards` since it stores report definitions, not layouts.
+* Config schema: `defaultDateRangeDays` (integer 7–365, default 30) and `weekStartsOn` (`monday|sunday`; stored and validated, not yet used by the charts, which are per UTC day).
