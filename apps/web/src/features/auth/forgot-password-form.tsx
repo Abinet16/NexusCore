@@ -33,7 +33,7 @@ export function ForgotPasswordForm() {
   return (
     <div className="flex flex-col gap-4">
       <div>
-        <Typography.Title level={3} className="!mb-1">
+        <Typography.Title level={1} className="!mb-1 !text-2xl">
           Reset your password
         </Typography.Title>
         <Typography.Text type="secondary">Enter your email and we&apos;ll send you a reset link.</Typography.Text>

@@ -34,7 +34,7 @@ export function RegisterForm({ next }: { next?: string | null } = {}) {
   return (
     <div className="flex flex-col gap-4">
       <div>
-        <Typography.Title level={3} className="!mb-1">
+        <Typography.Title level={1} className="!mb-1 !text-2xl">
           Create your account
         </Typography.Title>
         <Typography.Text type="secondary">Start with a free workspace for your team.</Typography.Text>

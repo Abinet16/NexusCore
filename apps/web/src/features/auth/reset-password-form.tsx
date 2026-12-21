@@ -61,7 +61,7 @@ export function ResetPasswordForm({ token, error }: { token?: string | null; err
   return (
     <div className="flex flex-col gap-4">
       <div>
-        <Typography.Title level={3} className="!mb-1">
+        <Typography.Title level={1} className="!mb-1 !text-2xl">
           Choose a new password
         </Typography.Title>
         <Typography.Text type="secondary">At least {PASSWORD_MIN_LENGTH} characters.</Typography.Text>

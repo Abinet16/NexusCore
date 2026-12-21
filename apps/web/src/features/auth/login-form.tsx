@@ -46,7 +46,7 @@ export function LoginForm({ next, notice }: { next?: string | null; notice?: str
   return (
     <div className="flex flex-col gap-4">
       <div>
-        <Typography.Title level={3} className="!mb-1">
+        <Typography.Title level={1} className="!mb-1 !text-2xl">
           Sign in
         </Typography.Title>
         <Typography.Text type="secondary">Welcome back. Sign in to your workspace.</Typography.Text>
