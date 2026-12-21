@@ -1,4 +1,7 @@
+import projectManagement from '@nexuscore/module-project-management/web';
 import type { ComponentType } from 'react';
+
+import { widgetsFromWebModule } from './web-module-adapter';
 
 /** Props handed to a module's dashboard widget. */
 export interface DashboardWidgetProps {
@@ -18,6 +21,8 @@ export interface DashboardWidgetDefinition {
 /**
  * Extension point for overview dashboard widgets (Phase 10): module key → the widgets it contributes.
  * The overview renders them only for modules that are `active` in the workspace `/context`; modules
- * without an entry contribute nothing. Empty until real module UIs land.
+ * without an entry contribute nothing. Bundled first-party modules (plugins/*) are registered here.
  */
-export const MODULE_WIDGETS: Record<string, DashboardWidgetDefinition[]> = {};
+export const MODULE_WIDGETS: Record<string, DashboardWidgetDefinition[]> = {
+  [projectManagement.key]: widgetsFromWebModule(projectManagement),
+};

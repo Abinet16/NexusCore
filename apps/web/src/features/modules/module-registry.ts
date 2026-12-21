@@ -1,4 +1,7 @@
+import projectManagement from '@nexuscore/module-project-management/web';
 import type { ComponentType } from 'react';
+
+import { viewFromWebModule } from './web-module-adapter';
 
 /** Props handed to a module's web UI by the module route host. */
 export interface ModuleViewProps {
@@ -10,8 +13,10 @@ export interface ModuleViewProps {
 }
 
 /**
- * Extension point for module web UIs (Phase 10, `defineWebModule`): map a module key to the component that
- * renders its pages. The host renders it inside the host shell once the module is installed, active and
- * entitled. Empty until real module UIs land; modules without an entry get the placeholder.
+ * Extension point for module web UIs (`defineWebModule`): map a module key to the component that renders its pages.
+ * The host renders it inside the host shell once the module is installed, active and entitled. Modules without an
+ * entry get the placeholder. Bundled first-party modules (plugins/*) are registered here.
  */
-export const MODULE_VIEWS: Record<string, ComponentType<ModuleViewProps>> = {};
+export const MODULE_VIEWS: Record<string, ComponentType<ModuleViewProps>> = {
+  [projectManagement.key]: viewFromWebModule(projectManagement),
+};
