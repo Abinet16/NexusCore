@@ -30,20 +30,33 @@ export class ModulesRegistryRepository extends TenantRepository {
     const out = new Map<string, StoredModuleState>();
     for (const r of rows) {
       if (!r.versions.length) continue;
-      const latest = r.versions.map((v) => v.version).sort(compareSemver).at(-1)!;
-      out.set(r.key, { latestVersion: latest, checksums: new Map(r.versions.map((v) => [v.version, v.manifestChecksum])) });
+      const latest = r.versions
+        .map((v) => v.version)
+        .sort(compareSemver)
+        .at(-1)!;
+      out.set(r.key, {
+        latestVersion: latest,
+        checksums: new Map(r.versions.map((v) => [v.version, v.manifestChecksum])),
+      });
     }
     return out;
   }
 
   async permissionOwners(tx?: CoreTx): Promise<Map<string, string | null>> {
-    const rows = await this.unscoped(tx).permission.findMany({ select: { key: true, module: { select: { key: true } } } });
+    const rows = await this.unscoped(tx).permission.findMany({
+      select: { key: true, module: { select: { key: true } } },
+    });
     return new Map(rows.map((r) => [r.key, r.module?.key ?? null]));
   }
 
   /** Upserts one module, its (immutable) version, dependencies, permissions and system-role grants. */
   async syncModule(tx: CoreTx, m: ModuleManifest, checksum: string): Promise<SyncOutcome> {
-    const outcome: SyncOutcome = { permissionsChanged: false, grantsChanged: false, versionRegistered: false, moduleCreated: false };
+    const outcome: SyncOutcome = {
+      permissionsChanged: false,
+      grantsChanged: false,
+      versionRegistered: false,
+      moduleCreated: false,
+    };
 
     const existing = await tx.module.findUnique({ where: { key: m.id }, select: { id: true } });
     const data = { name: m.name, description: m.description, category: m.category };
@@ -52,7 +65,9 @@ export class ModulesRegistryRepository extends TenantRepository {
       : await tx.module.create({ data: { key: m.id, ...data, isFirstParty: true } });
     outcome.moduleCreated = !existing;
 
-    const version = await tx.moduleVersion.findUnique({ where: { moduleId_version: { moduleId: mod.id, version: m.version } } });
+    const version = await tx.moduleVersion.findUnique({
+      where: { moduleId_version: { moduleId: mod.id, version: m.version } },
+    });
     if (!version) {
       const created = await tx.moduleVersion.create({
         data: {
@@ -82,7 +97,9 @@ export class ModulesRegistryRepository extends TenantRepository {
       const scopable = p.scopableResourceTypes ?? [];
       const old = currentByKey.get(p.key);
       if (!old) {
-        await tx.permission.create({ data: { key: p.key, description: p.description, moduleId: mod.id, scopableResourceTypes: scopable } });
+        await tx.permission.create({
+          data: { key: p.key, description: p.description, moduleId: mod.id, scopableResourceTypes: scopable },
+        });
         outcome.permissionsChanged = true;
       } else if (
         old.description !== p.description ||
@@ -106,13 +123,24 @@ export class ModulesRegistryRepository extends TenantRepository {
 
     // defaultRoleGrants → system role_permissions (owner is computed at resolution time)
     const permissionIds = new Map(
-      (await tx.permission.findMany({ where: { moduleId: mod.id, isDeprecated: false }, select: { id: true, key: true } })).map((p) => [p.key, p.id]),
+      (
+        await tx.permission.findMany({
+          where: { moduleId: mod.id, isDeprecated: false },
+          select: { id: true, key: true },
+        })
+      ).map((p) => [p.key, p.id]),
     );
     const coreIds = new Map(
-      (await tx.permission.findMany({ where: { moduleId: null }, select: { id: true, key: true } })).map((p) => [p.key, p.id]),
+      (await tx.permission.findMany({ where: { moduleId: null }, select: { id: true, key: true } })).map((p) => [
+        p.key,
+        p.id,
+      ]),
     );
     for (const roleKey of ['admin', 'member'] as const) {
-      const role = await tx.role.findFirst({ where: { organizationId: null, key: roleKey, isSystem: true }, select: { id: true } });
+      const role = await tx.role.findFirst({
+        where: { organizationId: null, key: roleKey, isSystem: true },
+        select: { id: true },
+      });
       if (!role) continue;
       const wanted = (m.defaultRoleGrants?.[roleKey] ?? [])
         .map((k) => permissionIds.get(k) ?? coreIds.get(k))
@@ -137,8 +165,17 @@ export class ModulesRegistryRepository extends TenantRepository {
       where: { status: 'ACTIVE', key: { notIn: bundledKeys } },
       select: { id: true, key: true },
     });
-    if (gone.length) await tx.module.updateMany({ where: { id: { in: gone.map((g) => g.id) } }, data: { status: 'DISABLED' } });
+    if (gone.length)
+      await tx.module.updateMany({ where: { id: { in: gone.map((g) => g.id) } }, data: { status: 'DISABLED' } });
     return gone.map((g) => g.key);
+  }
+
+  /** Platform-wide status switch; returns the previous status (null when the module does not exist). */
+  async setStatus(tx: CoreTx, key: string, status: ModuleStatus): Promise<ModuleStatus | null> {
+    const existing = await tx.module.findUnique({ where: { key }, select: { id: true, status: true } });
+    if (!existing) return null;
+    if (existing.status !== status) await tx.module.update({ where: { id: existing.id }, data: { status } });
+    return existing.status;
   }
 
   /** Bumps `authz_version` of the given orgs (all when `moduleKeys` is null); returns the new versions. */
@@ -148,8 +185,14 @@ export class ModulesRegistryRepository extends TenantRepository {
       : undefined;
     const orgs = await tx.organization.findMany({ ...(where ? { where } : {}), select: { id: true } });
     if (!orgs.length) return [];
-    await tx.organization.updateMany({ where: { id: { in: orgs.map((o) => o.id) } }, data: { authzVersion: { increment: 1 } } });
-    return tx.organization.findMany({ where: { id: { in: orgs.map((o) => o.id) } }, select: { id: true, authzVersion: true } });
+    await tx.organization.updateMany({
+      where: { id: { in: orgs.map((o) => o.id) } },
+      data: { authzVersion: { increment: 1 } },
+    });
+    return tx.organization.findMany({
+      where: { id: { in: orgs.map((o) => o.id) } },
+      select: { id: true, authzVersion: true },
+    });
   }
 
   // ---- reads ----------------------------------------------------------------------------------
@@ -159,8 +202,17 @@ export class ModulesRegistryRepository extends TenantRepository {
       ...(status ? { where: { status } } : {}),
       orderBy: { key: 'asc' },
       select: {
-        key: true, name: true, description: true, category: true, status: true, isFirstParty: true, updatedAt: true,
-        versions: { orderBy: { createdAt: 'desc' }, select: { version: true, manifest: true, manifestChecksum: true, isPublished: true, releasedAt: true } },
+        key: true,
+        name: true,
+        description: true,
+        category: true,
+        status: true,
+        isFirstParty: true,
+        updatedAt: true,
+        versions: {
+          orderBy: { createdAt: 'desc' },
+          select: { version: true, manifest: true, manifestChecksum: true, isPublished: true, releasedAt: true },
+        },
         _count: { select: { installations: true, permissions: true } },
       },
     });

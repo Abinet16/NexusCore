@@ -5,7 +5,12 @@
  * `authz_version` is bumped (once) only when permissions/grants actually changed.
  */
 import { Inject, Injectable, type OnApplicationBootstrap, Optional } from '@nestjs/common';
-import { BUNDLED_MODULE_MANIFESTS, type EntitlementSnapshot, type ModuleManifest } from '@nexuscore/contracts';
+import {
+  type AdminUpdateModuleRequest,
+  BUNDLED_MODULE_MANIFESTS,
+  type EntitlementSnapshot,
+  type ModuleManifest,
+} from '@nexuscore/contracts';
 import type { Logger } from '@nexuscore/observability';
 import { compareSemver as cmp } from '@nexuscore/plugin-sdk';
 import { AppException, InjectConfig, LOGGER } from '@nexuscore/service-kit';
@@ -47,7 +52,13 @@ export interface AdminModuleDetail {
   status: string;
   isFirstParty: boolean;
   installationCount: number;
-  versions: { version: string; manifestChecksum: string; isPublished: boolean; releasedAt: Date | null; manifest: unknown }[];
+  versions: {
+    version: string;
+    manifestChecksum: string;
+    isPublished: boolean;
+    releasedAt: Date | null;
+    manifest: unknown;
+  }[];
   permissions: { key: string; description: string; scopableResourceTypes: string[]; isDeprecated: boolean }[];
 }
 
@@ -106,7 +117,8 @@ export class ModulesRegistryService implements OnApplicationBootstrap {
             `Module registry sync rejected:\n${issues.map((i) => `  - [${i.moduleId}] ${i.code}: ${i.message}`).join('\n')}`,
           );
         }
-        for (const i of issues) this.logger.error({ moduleId: i.moduleId, code: i.code }, `manifest skipped: ${i.message}`);
+        for (const i of issues)
+          this.logger.error({ moduleId: i.moduleId, code: i.code }, `manifest skipped: ${i.message}`);
 
         const registered: string[] = [];
         const changedModules: string[] = [];
@@ -119,7 +131,9 @@ export class ModulesRegistryService implements OnApplicationBootstrap {
           grantsChanged ||= outcome.grantsChanged;
           permissionsChanged ||= outcome.permissionsChanged;
         }
-        const bundledIds = this.manifests.map((m) => (m as { id?: unknown } | null)?.id).filter((x): x is string => typeof x === 'string');
+        const bundledIds = this.manifests
+          .map((m) => (m as { id?: unknown } | null)?.id)
+          .filter((x): x is string => typeof x === 'string');
         const disabled = await this.repo.disableRemoved(tx, bundledIds);
 
         let bumped: { id: string; authzVersion: number }[] = [];
@@ -129,7 +143,12 @@ export class ModulesRegistryService implements OnApplicationBootstrap {
             organizationId: null,
             actor: actor ? { type: 'PLATFORM_ADMIN', userId: actor.userId } : { type: 'SYSTEM' },
             action: 'modules.registry_synced',
-            metadata: { registered, disabled, permissionsChanged, skipped: issues.map((i) => `${i.moduleId}:${i.code}`) },
+            metadata: {
+              registered,
+              disabled,
+              permissionsChanged,
+              skipped: issues.map((i) => `${i.moduleId}:${i.code}`),
+            },
           });
         }
         toPublish = bumped;
@@ -150,6 +169,8 @@ export class ModulesRegistryService implements OnApplicationBootstrap {
       description: m.description,
       category: m.category,
       status: m.status,
+      /** Only ACTIVE modules are offered in org catalogs and installable. */
+      platformEnabled: m.status === 'ACTIVE',
       isFirstParty: m.isFirstParty,
       latestVersion: latestOf(m.versions)?.version ?? null,
       versions: m.versions.map((v) => v.version),
@@ -181,6 +202,31 @@ export class ModulesRegistryService implements OnApplicationBootstrap {
     };
   }
 
+  /**
+   * PATCH /admin/modules/:moduleKey (PLATFORM_ADMIN): platform-wide enable/disable/deprecate. Non-active modules drop out
+   * of the org catalog and cannot be installed; existing installations are untouched. Idempotent; audited on change.
+   */
+  async adminSetStatus(
+    actor: { userId: string },
+    key: string,
+    input: AdminUpdateModuleRequest,
+  ): Promise<AdminModuleDetail> {
+    const to = input.status.toUpperCase() as 'ACTIVE' | 'DEPRECATED' | 'DISABLED';
+    await this.transactions.run(async (tx) => {
+      const from = await this.repo.setStatus(tx, key, to);
+      if (from === null) throw new AppException('NOT_FOUND', 'Module not found.');
+      if (from === to) return;
+      await this.audit.record(tx, {
+        organizationId: null,
+        actor: { type: 'PLATFORM_ADMIN', userId: actor.userId },
+        action: 'platform.module_status_changed',
+        resource: { type: 'module', id: key },
+        metadata: { from: from.toLowerCase(), to: to.toLowerCase() },
+      });
+    });
+    return this.adminDetail(key);
+  }
+
   // ---- org marketplace --------------------------------------------------------------------------
 
   async catalog(tenant: RequestTenant): Promise<CatalogModule[]> {
@@ -196,7 +242,10 @@ export class ModulesRegistryService implements OnApplicationBootstrap {
       const latest = latestOf(m.versions);
       if (!latest?.isPublished) return [];
       const manifest = latest.manifest as unknown as ModuleManifest;
-      const features = manifest.requiredFeatures.map((key) => ({ key, enabled: snapshot ? (snapshot.features[key]?.enabled ?? false) : null }));
+      const features = manifest.requiredFeatures.map((key) => ({
+        key,
+        enabled: snapshot ? (snapshot.features[key]?.enabled ?? false) : null,
+      }));
       const blocked: BlockedReason[] = [];
       if (!snapshot) blocked.push({ code: 'ENTITLEMENTS_UNAVAILABLE' });
       else for (const f of features) if (!f.enabled) blocked.push({ code: 'FEATURE_MISSING', feature: f.key });

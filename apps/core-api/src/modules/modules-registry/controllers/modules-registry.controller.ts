@@ -1,10 +1,19 @@
-import { Controller, Get, HttpCode, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Patch, Post } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { adminUpdateModuleRequestSchema } from '@nexuscore/contracts';
+import { createZodDto } from '@nexuscore/service-kit';
 
 import type { AuthPrincipal, RequestTenant } from '../../auth/auth.types.js';
 import { CurrentPrincipal, CurrentTenant, PlatformRoles } from '../../auth/decorators.js';
 import { RequirePermissions } from '../../authorization/decorators.js';
-import { type AdminModuleDetail, type CatalogModule, ModulesRegistryService, type SyncResult } from '../application/modules-registry.service.js';
+import {
+  type AdminModuleDetail,
+  type CatalogModule,
+  ModulesRegistryService,
+  type SyncResult,
+} from '../application/modules-registry.service.js';
+
+class AdminUpdateModuleDto extends createZodDto(adminUpdateModuleRequestSchema) {}
 
 /** API-CONTRACTS §6.15: org marketplace listing. */
 @ApiTags('modules')
@@ -41,6 +50,19 @@ export class AdminModulesController {
   @ApiOperation({ summary: 'Re-sync the registry from the bundled manifests' })
   sync(@CurrentPrincipal() principal: AuthPrincipal): Promise<SyncResult> {
     return this.registry.sync({ userId: principal.userId });
+  }
+
+  @Patch(':moduleKey')
+  @PlatformRoles('PLATFORM_ADMIN')
+  @ApiOperation({
+    summary: 'Platform-wide module status { status: active | deprecated | disabled } (blocks new installs)',
+  })
+  setStatus(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param('moduleKey') moduleKey: string,
+    @Body() body: AdminUpdateModuleDto,
+  ): Promise<AdminModuleDetail> {
+    return this.registry.adminSetStatus({ userId: principal.userId }, moduleKey, body);
   }
 
   @Get(':moduleKey')
