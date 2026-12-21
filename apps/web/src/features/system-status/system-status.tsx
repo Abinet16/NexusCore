@@ -1,7 +1,8 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { Alert, Card, Descriptions, Skeleton, Tag } from 'antd';
+import { Alert, Card, Descriptions, Tag } from 'antd';
+import { LoadingSkeleton } from '@/components/query-state';
 
 import { queryKeys } from '@/lib/query-keys';
 
@@ -32,8 +33,8 @@ function ServiceCard({ target, label }: { target: HealthTarget; label: string })
         ) : null
       }
     >
-      {query.isPending ? <Skeleton active paragraph={{ rows: 2 }} /> : null}
-      {query.isError ? <Alert type="error" showIcon title={query.error.message} /> : null}
+      {query.isPending ? <LoadingSkeleton paragraph={{ rows: 2 }} /> : null}
+      {query.isError ? <Alert type="error" showIcon title={query.error.message} role="alert" /> : null}
       {query.data ? (
         <Descriptions
           size="small"

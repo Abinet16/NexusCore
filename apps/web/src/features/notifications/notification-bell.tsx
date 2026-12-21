@@ -1,11 +1,11 @@
 'use client';
 
 import type { NotificationView } from '@nexuscore/contracts';
-import { Alert, Badge, Button, Empty, Popover, Skeleton, Typography } from 'antd';
+import { Badge, Button, Empty, Popover, Typography } from 'antd';
+import { LoadingSkeleton, QueryError } from '@/components/query-state';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
-import { errorMessage } from '@/lib/error-messages';
 import { safeNextPath } from '@/lib/safe-redirect';
 
 import { formatDateTime } from '../authorization/format';
@@ -19,8 +19,8 @@ function NotificationList({ onNavigate }: { onNavigate: () => void }) {
   const recent = useRecentNotifications(true);
   const markRead = useMarkRead();
 
-  if (recent.isPending) return <Skeleton active />;
-  if (recent.isError) return <Alert type="error" showIcon role="alert" title={errorMessage(recent.error)} />;
+  if (recent.isPending) return <LoadingSkeleton />;
+  if (recent.isError) return <QueryError error={recent.error} retry={() => void recent.refetch()} />;
   if (recent.data.length === 0) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No notifications" />;
 
   const open = (n: NotificationView) => {
@@ -42,7 +42,12 @@ function NotificationList({ onNavigate }: { onNavigate: () => void }) {
             className="flex w-full cursor-pointer flex-col items-start gap-0.5 rounded border-0 bg-transparent p-2 text-start hover:bg-black/5"
           >
             <span className={n.readAt ? '' : 'font-semibold'}>
-              {!n.readAt ? <Badge status="processing" className="me-2" /> : null}
+              {!n.readAt ? (
+                <>
+                  <Badge status="processing" className="me-2" />
+                  <span className="sr-only">Unread: </span>
+                </>
+              ) : null}
               {n.title}
             </span>
             <span className="text-xs text-[var(--color-text-muted)]">{n.body}</span>
