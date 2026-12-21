@@ -1,7 +1,7 @@
 import type { TenantContext } from '@nexuscore/contracts';
 
 import type { PrismaService } from './prisma.service.js';
-import { createTenantClient } from './tenant-client.js';
+import { createCoreSystemClient, createTenantClient } from './tenant-client.js';
 import type { CoreTx } from './transaction-host.js';
 
 /**
@@ -17,8 +17,12 @@ export abstract class TenantRepository {
     return createTenantClient(tx ?? this.prisma, ctx.organizationId);
   }
 
-  /** Unscoped access for global/hybrid models (users, organizations, roles) — callers filter explicitly. */
+  /**
+   * Unscoped access for global/hybrid models (users, organizations, roles) and for the platform paths that
+   * legitimately cross tenants (admin lists, invitation-token lookup, registry/installation scans) — callers
+   * filter explicitly. Tenant-owned tables are reached with the RLS bypass set (MULTI-TENANCY §8.3).
+   */
   protected unscoped(tx?: CoreTx): CoreTx {
-    return tx ?? this.prisma;
+    return createCoreSystemClient(tx ?? this.prisma);
   }
 }

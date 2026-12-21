@@ -20,6 +20,7 @@ import {
 import { PrismaClient } from '@nexuscore/db-core';
 import { type HealthIndicator, REDIS_CLIENT, type Redis } from '@nexuscore/service-kit';
 
+import { createCoreSystemClient } from '../database/tenant-client.js';
 import { createDeliverEmailHandler } from '../modules/notifications/events/deliver-email.handler.js';
 import type { Mailer } from '../modules/notifications/domain/mailer.js';
 import { SmtpMailer } from '../modules/notifications/infrastructure/smtp-mailer.adapter.js';
@@ -117,12 +118,18 @@ export class CoreDomainModule {
       providers: [
         {
           provide: CORE_DB,
-          useFactory: () => new PrismaClient({ datasourceUrl: options.databaseUrl, log: ['warn', 'error'] }),
+          // SYSTEM client: the domain client serves the worker (outbox relay, scans, event handlers, jobs), which
+          // cross tenants by design — RLS bypass for tenant-owned tables (MULTI-TENANCY §8.3).
+          useFactory: () =>
+            createCoreSystemClient(new PrismaClient({ datasourceUrl: options.databaseUrl, log: ['warn', 'error'] })),
         },
         {
           provide: CORE_EVENT_HANDLERS,
           inject: [{ token: REDIS_CLIENT, optional: true }],
-          useFactory: (redis?: Redis) => [...coreEventHandlers(redis ?? null, options.appUrl), ...(options.extraEventHandlers ?? [])],
+          useFactory: (redis?: Redis) => [
+            ...coreEventHandlers(redis ?? null, options.appUrl),
+            ...(options.extraEventHandlers ?? []),
+          ],
         },
         {
           provide: CORE_MAILER,
