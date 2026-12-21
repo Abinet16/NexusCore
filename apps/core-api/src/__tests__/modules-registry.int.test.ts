@@ -142,6 +142,42 @@ describe('modules registry (P8-2)', () => {
     expect(ok.body.data.find((m) => m.key === idA)).toMatchObject({ entitlementStatus: 'entitled', installable: true, blockedReasons: [] });
   });
 
+  it('a sync-disabled module is re-enabled when its manifest is bundled again; an admin-disabled one is never touched', async () => {
+    // idB was DISABLED by the removal test (reason registry_sync) and its manifest is bundled again
+    expect(await api.prisma.module.findUniqueOrThrow({ where: { key: idB } })).toMatchObject({
+      status: 'DISABLED',
+      disabledReason: 'registry_sync',
+    });
+    const back = await registry.sync();
+    expect(back.reenabled).toEqual([idB]);
+    expect(await api.prisma.module.findUniqueOrThrow({ where: { key: idB } })).toMatchObject({
+      status: 'ACTIVE',
+      disabledReason: null,
+    });
+    expect((await registry.sync()).reenabled).toEqual([]); // idempotent
+
+    // a platform admin's DISABLED survives syncs (reason NULL)
+    const admin = await createVerifiedUser(api, 'reg-admin2', { platformRole: 'PLATFORM_ADMIN' });
+    const off = await admin.client.patch(`/api/v1/admin/modules/${idB}`, { status: 'disabled' });
+    expect(off.status).toBe(200);
+    expect((await registry.sync()).reenabled).toEqual([]);
+    expect(await api.prisma.module.findUniqueOrThrow({ where: { key: idB } })).toMatchObject({
+      status: 'DISABLED',
+      disabledReason: null,
+    });
+
+    // an admin decision over a sync-disabled module takes ownership: later syncs leave it alone
+    await admin.client.patch(`/api/v1/admin/modules/${idB}`, { status: 'active' });
+    const saved = manifests.splice(1, 1);
+    await registry.sync(); // disabled by sync again
+    expect((await api.prisma.module.findUniqueOrThrow({ where: { key: idB } })).disabledReason).toBe('registry_sync');
+    await admin.client.patch(`/api/v1/admin/modules/${idB}`, { status: 'disabled' }); // admin takes over
+    manifests.push(...saved);
+    expect((await registry.sync()).reenabled).toEqual([]);
+    expect((await api.prisma.module.findUniqueOrThrow({ where: { key: idB } })).status).toBe('DISABLED');
+    await admin.client.patch(`/api/v1/admin/modules/${idB}`, { status: 'active' });
+  });
+
   it('admin endpoints: support reads, admin syncs, regular users get 403', async () => {
     const user = await createVerifiedUser(api, 'reg-user');
     const support = await createVerifiedUser(api, 'reg-support', { platformRole: 'PLATFORM_SUPPORT' });
