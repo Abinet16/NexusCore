@@ -11,7 +11,8 @@ import { AppException } from '@nexuscore/service-kit';
 import type { AppRequest } from '../../auth/auth.types.js';
 import { PLATFORM_ROLES_KEY } from '../../auth/decorators.js';
 
-const ADMIN_PATH = /^\/api\/v1\/admin(\/|$)/;
+// case-insensitive: Express matches routes case-insensitively, so `/API/V1/Admin/...` is still an admin route
+const ADMIN_PATH = /^\/api\/v1\/admin(\/|$)/i;
 
 @Injectable()
 export class PlatformRoleGuard implements CanActivate {
