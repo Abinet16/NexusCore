@@ -1,7 +1,8 @@
 'use client';
 
 import { CORE_PERMISSIONS, type BillingProfileInput, type BillingProfileView } from '@nexuscore/contracts';
-import { Alert, App, Button, Card, Form, Input, Skeleton } from 'antd';
+import { App, Button, Card, Form, Input } from 'antd';
+import { LoadingSkeleton, QueryError } from '@/components/query-state';
 
 import { errorMessage } from '@/lib/error-messages';
 
@@ -44,8 +45,8 @@ export function BillingProfileForm() {
 
   return (
     <Card title="Billing profile">
-      {profile.isPending ? <Skeleton active /> : null}
-      {profile.isError ? <Alert type="error" showIcon title={errorMessage(profile.error)} /> : null}
+      {profile.isPending ? <LoadingSkeleton /> : null}
+      {profile.isError ? <QueryError error={profile.error} retry={() => void profile.refetch()} /> : null}
       {profile.data ? (
         <Form
           form={form}

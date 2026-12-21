@@ -1,10 +1,9 @@
 'use client';
 
 import type { PaymentStatus, PaymentView } from '@nexuscore/contracts';
-import { Alert, Card, Table, Tag } from 'antd';
+import { Card, Table, Tag } from 'antd';
+import { QueryError } from '@/components/query-state';
 import { useState } from 'react';
-
-import { errorMessage } from '@/lib/error-messages';
 
 import { formatDateTime } from '../authorization/format';
 import { useWorkspace } from '../workspace/workspace-context';
@@ -27,8 +26,11 @@ export function PaymentsHistory() {
   const payments = usePayments(organization.id, page);
   return (
     <Card title="Payment history">
-      {payments.isError ? <Alert type="error" showIcon title={errorMessage(payments.error)} /> : null}
+      {payments.isError ? <QueryError error={payments.error} retry={() => void payments.refetch()} /> : null}
       <Table<PaymentView>
+        aria-label="Payments"
+        locale={{ emptyText: 'No payments yet.' }}
+        scroll={{ x: 'max-content' }}
         rowKey="id"
         size="small"
         loading={payments.isPending}

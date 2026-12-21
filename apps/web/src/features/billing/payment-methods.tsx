@@ -1,7 +1,8 @@
 'use client';
 
 import { CORE_PERMISSIONS, type PaymentMethodView } from '@nexuscore/contracts';
-import { Alert, App, Button, Card, Popconfirm, Table, Tag } from 'antd';
+import { App, Button, Card, Popconfirm, Table, Tag } from 'antd';
+import { QueryError } from '@/components/query-state';
 
 import { errorMessage } from '@/lib/error-messages';
 
@@ -49,8 +50,10 @@ export function PaymentMethodsSection() {
         </PermissionGate>
       }
     >
-      {methods.isError ? <Alert type="error" showIcon title={errorMessage(methods.error)} /> : null}
+      {methods.isError ? <QueryError error={methods.error} retry={() => void methods.refetch()} /> : null}
       <Table<PaymentMethodView>
+        aria-label="Payment methods"
+        scroll={{ x: 'max-content' }}
         rowKey="id"
         size="small"
         pagination={false}

@@ -1,7 +1,8 @@
 'use client';
 
 import { CORE_PERMISSIONS, type SubscriptionStatus } from '@nexuscore/contracts';
-import { Alert, App, Button, Card, Descriptions, Popconfirm, Skeleton, Tabs, Tag } from 'antd';
+import { App, Button, Card, Descriptions, Popconfirm, Tabs, Tag } from 'antd';
+import { LoadingSkeleton, QueryError } from '@/components/query-state';
 
 import { errorMessage } from '@/lib/error-messages';
 
@@ -40,8 +41,10 @@ export function BillingPage() {
   const overview = (
     <div className="flex flex-col gap-6">
       <Card title="Subscription">
-        {subscription.isPending ? <Skeleton active paragraph={{ rows: 3 }} /> : null}
-        {subscription.isError ? <Alert type="error" showIcon title={errorMessage(subscription.error)} /> : null}
+        {subscription.isPending ? <LoadingSkeleton paragraph={{ rows: 3 }} /> : null}
+        {subscription.isError ? (
+          <QueryError error={subscription.error} retry={() => void subscription.refetch()} />
+        ) : null}
         {subscription.isSuccess && !sub ? <p>This organization has no subscription yet.</p> : null}
         {sub ? (
           <Descriptions
@@ -86,8 +89,8 @@ export function BillingPage() {
 
       <div className="flex flex-col gap-3">
         <h2 className="text-lg font-semibold">Plans</h2>
-        {plans.isPending ? <Skeleton active /> : null}
-        {plans.isError ? <Alert type="error" showIcon title={errorMessage(plans.error)} /> : null}
+        {plans.isPending ? <LoadingSkeleton /> : null}
+        {plans.isError ? <QueryError error={plans.error} retry={() => void plans.refetch()} /> : null}
         {plans.data ? (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {[...plans.data]

@@ -1,10 +1,9 @@
 'use client';
 
 import type { UsageRecordView, UsageSummary as UsageSummaryView } from '@nexuscore/contracts';
-import { Alert, Button, Card, Progress, Skeleton, Table } from 'antd';
+import { Button, Card, Progress, Table } from 'antd';
+import { LoadingSkeleton, QueryError } from '@/components/query-state';
 import { useState } from 'react';
-
-import { errorMessage } from '@/lib/error-messages';
 
 import { formatDate } from '../authorization/format';
 import { useUsage, useUsageRecords } from './api';
@@ -43,8 +42,8 @@ export function UsageSummary({ orgId }: { orgId: string }) {
   const usage = useUsage(orgId);
   return (
     <Card title="Usage">
-      {usage.isPending ? <Skeleton active /> : null}
-      {usage.isError ? <Alert type="error" showIcon title={errorMessage(usage.error)} /> : null}
+      {usage.isPending ? <LoadingSkeleton /> : null}
+      {usage.isError ? <QueryError error={usage.error} retry={() => void usage.refetch()} /> : null}
       {usage.data?.length === 0 ? <p>No usage to show.</p> : null}
       <div className="flex flex-col gap-4">
         {usage.data
@@ -65,8 +64,11 @@ export function UsageRecordsTable({ orgId }: { orgId: string }) {
   const next = records.data?.nextCursor ?? null;
   return (
     <Card title="Usage records">
-      {records.isError ? <Alert type="error" showIcon title={errorMessage(records.error)} /> : null}
+      {records.isError ? <QueryError error={records.error} retry={() => void records.refetch()} /> : null}
       <Table<UsageRecordView>
+        aria-label="Usage records"
+        locale={{ emptyText: 'No usage recorded in this period.' }}
+        scroll={{ x: 'max-content' }}
         rowKey="id"
         size="small"
         loading={records.isPending}

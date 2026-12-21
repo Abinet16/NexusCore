@@ -1,7 +1,8 @@
 'use client';
 
 import { CORE_PERMISSIONS, type InvoiceStatus, type InvoiceSummaryView } from '@nexuscore/contracts';
-import { Alert, App, Button, Card, Descriptions, Skeleton, Table, Tag } from 'antd';
+import { App, Button, Card, Descriptions, Table, Tag } from 'antd';
+import { LoadingSkeleton, QueryError } from '@/components/query-state';
 import Link from 'next/link';
 import { useState } from 'react';
 
@@ -62,8 +63,11 @@ export function InvoicesSection() {
   const base = `${workspacePath(organization.slug)}/billing`;
   return (
     <Card title="Invoices">
-      {invoices.isError ? <Alert type="error" showIcon title={errorMessage(invoices.error)} /> : null}
+      {invoices.isError ? <QueryError error={invoices.error} retry={() => void invoices.refetch()} /> : null}
       <Table<InvoiceSummaryView>
+        aria-label="Invoices"
+        locale={{ emptyText: 'No invoices yet. Invoices appear here after your first billing cycle.' }}
+        scroll={{ x: 'max-content' }}
         rowKey="id"
         size="small"
         loading={invoices.isPending}
@@ -119,8 +123,8 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
     <section className="flex flex-col gap-4">
       <Link href={`${workspacePath(organization.slug)}/billing`}>&larr; Back to billing</Link>
       <h1 className="text-2xl font-semibold">Invoice {inv?.number ?? ''}</h1>
-      {invoice.isPending ? <Skeleton active /> : null}
-      {invoice.isError ? <Alert type="error" showIcon title={errorMessage(invoice.error)} /> : null}
+      {invoice.isPending ? <LoadingSkeleton /> : null}
+      {invoice.isError ? <QueryError error={invoice.error} retry={() => void invoice.refetch()} /> : null}
       {inv ? (
         <>
           <Card
@@ -154,6 +158,8 @@ export function InvoiceDetail({ invoiceId }: { invoiceId: string }) {
           </Card>
           <Card title="Items">
             <Table
+              aria-label="Invoice items"
+              scroll={{ x: 'max-content' }}
               rowKey="id"
               size="small"
               pagination={false}

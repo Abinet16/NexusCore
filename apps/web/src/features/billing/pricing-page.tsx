@@ -1,8 +1,7 @@
 'use client';
 
-import { Alert, Empty, Skeleton } from 'antd';
-
-import { errorMessage } from '@/lib/error-messages';
+import { Empty } from 'antd';
+import { LoadingSkeleton, QueryError } from '@/components/query-state';
 
 import { usePublicPlans } from './api';
 import { PlanCard } from './plan-card';
@@ -16,8 +15,8 @@ export function PricingPage() {
         <h1 className="text-2xl font-semibold">Pricing</h1>
         <p className="text-[var(--color-text-muted)]">Simple plans that grow with your organization.</p>
       </div>
-      {plans.isPending ? <Skeleton active /> : null}
-      {plans.isError ? <Alert type="error" showIcon title={errorMessage(plans.error)} /> : null}
+      {plans.isPending ? <LoadingSkeleton /> : null}
+      {plans.isError ? <QueryError error={plans.error} retry={() => void plans.refetch()} /> : null}
       {plans.data && plans.data.length === 0 ? <Empty description="No plans are available yet." /> : null}
       {plans.data ? (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
