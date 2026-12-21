@@ -16,11 +16,12 @@ export async function purgeExpiredAuditLogs(
   const cutoff = new Date(now.getTime() - retentionDays * 86_400_000);
   let deleted = 0;
   for (let i = 0; i < maxBatches; i++) {
-    const [, count] = await db.$transaction([
-      db.$queryRaw`SELECT set_config('nexuscore.audit_purge', 'on', true)`,
-      db.$executeRaw`DELETE FROM audit_logs WHERE id IN (
-        SELECT id FROM audit_logs WHERE created_at < ${cutoff} ORDER BY created_at LIMIT ${batchSize})`,
-    ]);
+    // interactive transaction (the system client does not take the array form): the purge flag is local to it
+    const count = await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT set_config('nexuscore.audit_purge', 'on', true)`;
+      return tx.$executeRaw`DELETE FROM audit_logs WHERE id IN (
+        SELECT id FROM audit_logs WHERE created_at < ${cutoff} ORDER BY created_at LIMIT ${batchSize})`;
+    });
     deleted += count;
     if (count < batchSize) break;
   }
