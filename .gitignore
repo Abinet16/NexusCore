@@ -45,3 +45,6 @@ var/
 
 # load-test fixture (session cookies, admin TOTP secret) and results
 load/.data/
+
+# production Compose settings (non-secret, but deployment specific)
+infra/compose/prod.env

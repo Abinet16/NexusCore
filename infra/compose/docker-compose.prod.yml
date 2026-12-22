@@ -1,0 +1,441 @@
+# =============================================================================
+# NexusCore — production Compose REFERENCE (docs/ARCHITECTURE.md §13/§14, docs/DEPLOYMENT.md)
+#
+# STANDALONE file, not an override of docker-compose.yml. Why: an override can only add to the dev file's
+# `ports`, `env_file` (SWAGGER_ENABLED=true, mailpit SMTP), 127.0.0.1 DB/Redis publishes, minio/jaeger stubs and
+# `.env.local` bind-mounts — and a list can't be un-set without `!reset`, so dev defaults would leak into
+# production by omission. A separate file is explicit, reviewable on its own, and `docker compose config` on it
+# shows the whole truth. It shares image names (nexuscore/<app>) and the service topology with the dev file.
+# Distinct project name (`nexuscore-prod`) so it never collides with the dev stack's networks/volumes.
+#
+# Usage (repo root):
+#   node scripts/generate-prod-secrets.mjs                       # -> infra/compose/secrets/ (git-ignored, 0600)
+#   cp infra/compose/prod.env.example infra/compose/prod.env     # non-secret settings: domain, image tag, ...
+#   docker compose -f infra/compose/docker-compose.prod.yml --env-file infra/compose/prod.env up -d --build --wait
+# Images: `build:` is kept for a self-contained reference; in real deployments push images to your registry (CI
+# `docker` job builds them) and set NEXUS_IMAGE_PREFIX / NEXUS_IMAGE_TAG (pin a tag or digest, never `local`).
+# The web image bakes NEXT_PUBLIC_APP_URL and the rewrite targets at BUILD time: rebuild when the domain changes.
+#
+# Topology
+#   edge      proxy (80/443, the ONLY published ports), web, core-api :4000, billing-service :4300
+#   internal  postgres, redis, migrate jobs, worker, and the internal listeners core-api :4100 / billing-service :4200
+#             (bound to the `<svc>.internal` alias, so unreachable from `edge`); no port is ever published
+# `internal` is not `internal: true` because worker/core-api/billing-service need outbound access (SMTP, payment
+# providers, HIBP range API): restrict egress at the host/firewall (docs/DEPLOYMENT.md §5).
+# =============================================================================
+name: nexuscore-prod
+
+x-app-hardening: &app-hardening
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  logging: &logging
+    driver: json-file
+    options:
+      max-size: '10m'
+      max-file: '5'
+      compress: 'true'
+
+x-app-env: &app-env
+  NODE_ENV: production
+  HOST: 0.0.0.0
+  LOG_LEVEL: ${NEXUS_LOG_LEVEL:-info}
+  SWAGGER_ENABLED: 'false'
+  INTERNAL_TLS_ENABLED: 'false' # mTLS is not implemented in the app (rejected at boot): see DEPLOYMENT.md §8
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${NEXUS_OTLP_ENDPOINT:-}
+
+services:
+  # ---------------------------------------------------------------------------
+  # Edge: TLS + routing (infra/compose/caddy/Caddyfile)
+  # ---------------------------------------------------------------------------
+  proxy:
+    image: caddy:2.10.2-alpine # pin a digest in your fork: caddy@sha256:...
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE] # runs as root only to bind :80/:443; every other capability is dropped
+    environment:
+      NEXUS_SITE_ADDRESS: ${NEXUS_SITE_ADDRESS:?set NEXUS_SITE_ADDRESS (public host name) in prod.env}
+      NEXUS_ACME_EMAIL: ${NEXUS_ACME_EMAIL:?set NEXUS_ACME_EMAIL in prod.env}
+    ports:
+      - '${NEXUS_HTTP_PORT:-80}:80'
+      - '${NEXUS_HTTPS_PORT:-443}:443'
+      - '${NEXUS_HTTPS_PORT:-443}:443/udp'
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data # certificates + ACME account: back this up / keep it across redeploys
+      - caddy-config:/config
+    networks:
+      edge: {}
+    depends_on:
+      web:
+        condition: service_healthy
+      core-api:
+        condition: service_healthy
+      billing-service:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:2019/config/']
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+    deploy:
+      resources:
+        limits: { cpus: '0.50', memory: 128M, pids: 256 }
+    logging: *logging
+
+  # ---------------------------------------------------------------------------
+  # Data stores (use managed Postgres/Redis in real deployments and drop these two: docs/DEPLOYMENT.md §5)
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    # The init script (infra/postgres-init/01-schemas.sql) reads role passwords from env: load them from the secret files.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        export NEXUS_MIGRATOR_CORE_DB_PASSWORD="$$(cat /run/secrets/db_migrator_core_password)" \
+               NEXUS_MIGRATOR_BILLING_DB_PASSWORD="$$(cat /run/secrets/db_migrator_billing_password)" \
+               NEXUS_CORE_DB_PASSWORD="$$(cat /run/secrets/db_core_password)" \
+               NEXUS_BILLING_DB_PASSWORD="$$(cat /run/secrets/db_billing_password)"
+        exec docker-entrypoint.sh postgres
+    environment:
+      POSTGRES_DB: nexuscore
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_superuser_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets:
+      - postgres_superuser_password
+      - db_migrator_core_password
+      - db_migrator_billing_password
+      - db_core_password
+      - db_billing_password
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ../postgres-init:/docker-entrypoint-initdb.d:ro
+    networks: [internal] # no `ports:` — reachable only from the internal network
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID] # what the official entrypoint needs (initdb + gosu)
+    shm_size: 256m
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d nexuscore -h 127.0.0.1']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 15s
+    deploy:
+      resources:
+        limits: { cpus: '2.00', memory: 1G }
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    entrypoint:
+      - sh
+      - -c
+      - exec redis-server --appendonly yes --save "" --requirepass "$$(cat /run/secrets/redis_password)"
+    secrets:
+      - source: redis_password
+        uid: '999' # image's `redis` user
+        gid: '999'
+        mode: 0400
+    volumes:
+      - redis-data:/data
+    networks: [internal]
+    read_only: true
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+    user: '999:999'
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli -a "$$(cat /run/secrets/redis_password)" --no-auth-warning ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    deploy:
+      resources:
+        limits: { cpus: '0.50', memory: 256M }
+    logging: *logging
+
+  # ---------------------------------------------------------------------------
+  # One-shot jobs. Apps start only after the migrations completed successfully.
+  # ---------------------------------------------------------------------------
+  migrate-core:
+    image: ${NEXUS_IMAGE_PREFIX:-nexuscore}/migrate-core:${NEXUS_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: infra/docker/migrate.Dockerfile
+      args:
+        DB_PACKAGE: db-core
+    restart: 'no'
+    # DDL as nexus_migrator_core (RLS migrations need it), then the idempotent seed as the runtime role.
+    # Credentials come from the secret file (sourced), never from the environment block.
+    command:
+      - sh
+      - -c
+      - set -a; . /run/secrets/migrate_core_env; set +a; node scripts/prisma-as-migrator.mjs migrate deploy && node --import tsx prisma/seed.ts
+    secrets:
+      - source: migrate_core_env
+        uid: '1000'
+        gid: '1000'
+        mode: 0400
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [internal]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+    deploy:
+      resources:
+        limits: { cpus: '1.00', memory: 512M, pids: 512 }
+    logging: *logging
+
+  migrate-billing:
+    image: ${NEXUS_IMAGE_PREFIX:-nexuscore}/migrate-billing:${NEXUS_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: infra/docker/migrate.Dockerfile
+      args:
+        DB_PACKAGE: db-billing
+    restart: 'no'
+    command:
+      - sh
+      - -c
+      - set -a; . /run/secrets/migrate_billing_env; set +a; node scripts/prisma-as-migrator.mjs migrate deploy && node --import tsx prisma/seed.ts
+    secrets:
+      - source: migrate_billing_env
+        uid: '1000'
+        gid: '1000'
+        mode: 0400
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [internal]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+    deploy:
+      resources:
+        limits: { cpus: '1.00', memory: 512M, pids: 512 }
+    logging: *logging
+
+  # Named volumes are created root-owned; the apps run as `node` (1000) on a read-only root fs.
+  volume-init:
+    image: ${NEXUS_IMAGE_PREFIX:-nexuscore}/worker:${NEXUS_IMAGE_TAG:-local}
+    restart: 'no'
+    user: '0:0'
+    command: ['sh', '-c', 'chown 1000:1000 /data/invoices /data/audit-exports']
+    volumes:
+      - invoices:/data/invoices
+      - audit-exports:/data/audit-exports
+    read_only: true
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    network_mode: none
+    logging: *logging
+
+  # ---------------------------------------------------------------------------
+  # Applications
+  # ---------------------------------------------------------------------------
+  core-api:
+    <<: *app-hardening
+    image: ${NEXUS_IMAGE_PREFIX:-nexuscore}/core-api:${NEXUS_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: infra/docker/core-api.Dockerfile
+    environment:
+      <<: *app-env
+      SERVICE_NAME: core-api
+      PORT: '4000'
+      INTERNAL_HOST: core-api.internal # binds :4100 to the `internal` network address only
+      INTERNAL_PORT: '4100'
+      APP_URL: https://${NEXUS_SITE_ADDRESS:?set NEXUS_SITE_ADDRESS}${NEXUS_PUBLIC_PORT_SUFFIX:-}
+      BILLING_INTERNAL_URL: http://billing-service.internal:4200
+      # SECURITY-REVIEW-P11 R-2: the proxies in front of core-api = the edge subnet (proxy overwrites X-Forwarded-For)
+      AUTH_TRUSTED_PROXIES: ${NEXUS_EDGE_SUBNET:-172.29.240.0/24}
+      AUDIT_EXPORT_DIR: /data/audit-exports
+      # AUTH_BREACHED_PASSWORD_CHECK defaults to `on` (HIBP range API, fail-open): needs egress to api.pwnedpasswords.com
+    secrets:
+      - source: core_api_env
+        target: /app/.env.local
+        uid: '1000'
+        gid: '1000'
+        mode: 0400
+    volumes:
+      - audit-exports:/data/audit-exports
+    networks:
+      edge: {}
+      internal:
+        aliases: [core-api.internal]
+    depends_on:
+      migrate-core:
+        condition: service_completed_successfully
+      volume-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits: { cpus: '1.00', memory: 512M, pids: 512 }
+
+  billing-service:
+    <<: *app-hardening
+    image: ${NEXUS_IMAGE_PREFIX:-nexuscore}/billing-service:${NEXUS_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: infra/docker/billing-service.Dockerfile
+    environment:
+      <<: *app-env
+      SERVICE_NAME: billing-service
+      PORT: '4300'
+      INTERNAL_HOST: billing-service.internal
+      INTERNAL_PORT: '4200'
+      APP_URL: https://${NEXUS_SITE_ADDRESS:?set NEXUS_SITE_ADDRESS}${NEXUS_PUBLIC_PORT_SUFFIX:-}
+      CORE_INTERNAL_URL: http://core-api.internal:4100
+      INVOICE_PDF_DIR: /data/invoices
+    secrets:
+      - source: billing_service_env
+        target: /app/.env.local
+        uid: '1000'
+        gid: '1000'
+        mode: 0400
+    volumes:
+      - invoices:/data/invoices
+    networks:
+      edge: {}
+      internal:
+        aliases: [billing-service.internal]
+    depends_on:
+      migrate-billing:
+        condition: service_completed_successfully
+      volume-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits: { cpus: '1.00', memory: 512M, pids: 512 }
+
+  worker:
+    <<: *app-hardening
+    image: ${NEXUS_IMAGE_PREFIX:-nexuscore}/worker:${NEXUS_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: infra/docker/worker.Dockerfile
+    environment:
+      <<: *app-env
+      SERVICE_NAME: worker
+      HEALTH_PORT: '4400'
+      APP_URL: https://${NEXUS_SITE_ADDRESS:?set NEXUS_SITE_ADDRESS}${NEXUS_PUBLIC_PORT_SUFFIX:-}
+      CORE_INTERNAL_URL: http://core-api.internal:4100
+      BILLING_INTERNAL_URL: http://billing-service.internal:4200
+      MAIL_FROM: ${NEXUS_MAIL_FROM:-NexusCore <no-reply@example.com>}
+      QUEUE_PREFIX: bull
+      INVOICE_PDF_DIR: /data/invoices
+      AUDIT_EXPORT_DIR: /data/audit-exports
+    secrets:
+      - source: worker_env
+        target: /app/.env.local
+        uid: '1000'
+        gid: '1000'
+        mode: 0400
+    volumes:
+      - invoices:/data/invoices
+      - audit-exports:/data/audit-exports
+    networks: [internal] # health :4400 only, not published
+    depends_on:
+      migrate-core:
+        condition: service_completed_successfully
+      migrate-billing:
+        condition: service_completed_successfully
+      volume-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits: { cpus: '1.00', memory: 512M, pids: 512 }
+
+  web:
+    <<: *app-hardening
+    image: ${NEXUS_IMAGE_PREFIX:-nexuscore}/web:${NEXUS_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: infra/docker/web.Dockerfile
+      args:
+        # resolved by Next.js at build time (edge network service names) — see header
+        CORE_API_URL: http://core-api:4000
+        BILLING_API_URL: http://billing-service:4300
+        NEXT_PUBLIC_APP_URL: https://${NEXUS_SITE_ADDRESS:?set NEXUS_SITE_ADDRESS}${NEXUS_PUBLIC_PORT_SUFFIX:-}
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: '3000'
+    tmpfs:
+      - /tmp
+      - /app/apps/web/.next/cache
+    networks: [edge] # no database / redis / internal-port access; holds no secrets
+    depends_on:
+      core-api:
+        condition: service_healthy
+      billing-service:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits: { cpus: '1.00', memory: 512M, pids: 512 }
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: ${NEXUS_EDGE_SUBNET:-172.29.240.0/24} # = AUTH_TRUSTED_PROXIES; change both together (single variable)
+  internal: {}
+
+# Files created by `node scripts/generate-prod-secrets.mjs` (or your secret manager's file sync). Never committed.
+secrets:
+  postgres_superuser_password:
+    file: ${NEXUS_SECRETS_DIR:-./secrets}/postgres_superuser_password
+  db_migrator_core_password:
+    file: ${NEXUS_SECRETS_DIR:-./secrets}/db_migrator_core_password
+  db_migrator_billing_password:
+    file: ${NEXUS_SECRETS_DIR:-./secrets}/db_migrator_billing_password
+  db_core_password:
+    file: ${NEXUS_SECRETS_DIR:-./secrets}/db_core_password
+  db_billing_password:
+    file: ${NEXUS_SECRETS_DIR:-./secrets}/db_billing_password
+  redis_password:
+    file: ${NEXUS_SECRETS_DIR:-./secrets}/redis_password
+  core_api_env:
+    file: ${NEXUS_SECRETS_DIR:-./secrets}/core-api.env
+  billing_service_env:
+    file: ${NEXUS_SECRETS_DIR:-./secrets}/billing-service.env
+  worker_env:
+    file: ${NEXUS_SECRETS_DIR:-./secrets}/worker.env
+  migrate_core_env:
+    file: ${NEXUS_SECRETS_DIR:-./secrets}/migrate-core.env
+  migrate_billing_env:
+    file: ${NEXUS_SECRETS_DIR:-./secrets}/migrate-billing.env
+
+volumes:
+  postgres-data:
+  redis-data:
+  caddy-data:
+  caddy-config:
+  invoices: # shared by worker (renders) and billing-service (serves): use S3/RWX storage when scaling out
+  audit-exports: # shared by worker (renders) and core-api (serves)
