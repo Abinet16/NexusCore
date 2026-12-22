@@ -3,7 +3,7 @@ import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { SettingsMap } from '@nexuscore/contracts';
 
 import type { AuthPrincipal, RequestTenant } from '../../auth/auth.types.js';
-import { CurrentPrincipal, CurrentTenant, PlatformRoles } from '../../auth/decorators.js';
+import { AllowWithoutTwoFactor, CurrentPrincipal, CurrentTenant, PlatformRoles } from '../../auth/decorators.js';
 import { RequirePermissions } from '../../authorization/decorators.js';
 import { SettingsService } from '../application/settings.service.js';
 import { UpdateSettingsDto } from '../dto/settings.dto.js';
@@ -16,6 +16,7 @@ export class OrgSettingsController {
   constructor(private readonly settings: SettingsService) {}
 
   @Get()
+  @AllowWithoutTwoFactor()
   @RequirePermissions('settings.read')
   @ApiOperation({ summary: 'Effective organization settings (registry defaults merged)' })
   get(@CurrentTenant() tenant: RequestTenant): Promise<SettingsMap> {
@@ -23,6 +24,7 @@ export class OrgSettingsController {
   }
 
   @Patch()
+  @AllowWithoutTwoFactor()
   @RequirePermissions('settings.manage')
   @ApiOperation({ summary: 'Update organization settings (keys validated by the registry; null resets)' })
   update(@CurrentTenant() tenant: RequestTenant, @Body() body: UpdateSettingsDto): Promise<SettingsMap> {

@@ -17,6 +17,7 @@ import { AppException } from '@nexuscore/service-kit';
 import { TransactionHost } from '../../../database/transaction-host.js';
 import { AuthorizationService } from '../../authorization/application/authorization.service.js';
 import { AuditService } from '../../audit-logs/application/audit.service.js';
+import { TwoFactorPolicyService } from '../../auth/application/two-factor-policy.service.js';
 import type { AuthPrincipal, RequestTenant } from '../../auth/auth.types.js';
 import { SettingsRepository } from '../infrastructure/settings.repository.js';
 
@@ -29,6 +30,7 @@ export class SettingsService {
     private readonly repository: SettingsRepository,
     private readonly audit: AuditService,
     private readonly authz: AuthorizationService,
+    private readonly twoFactor: TwoFactorPolicyService,
   ) {}
 
   /** Org settings; sensitive keys only for holders of `settings.manage`. */
@@ -41,6 +43,13 @@ export class SettingsService {
 
   async updateOrg(tenant: RequestTenant, body: Record<string, unknown>): Promise<SettingsMap> {
     const patch = this.validate('organization', body);
+    // lock-out guard (P11-4): an owner must hold 2FA before requiring it for everyone
+    if (patch.set['security.require_2fa'] === true && !(await this.twoFactor.hasTwoFactor(tenant.userId)))
+      throw new AppException(
+        'BUSINESS_RULE_VIOLATION',
+        'Enable two-factor authentication on your own account before requiring it for the organization.',
+        { meta: { rule: 'TWO_FACTOR_REQUIRED_FOR_ACTOR' } },
+      );
     await this.transactions.run(async (tx) => {
       const before = await this.repository.orgValues(tenant.organizationId, tx);
       await this.repository.applyOrg(tx, tenant.organizationId, tenant.userId, patch);
