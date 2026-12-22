@@ -62,6 +62,23 @@ describe('WorkspaceShell', () => {
     expect(window.localStorage.getItem('nexuscore.lastOrganizationSlug')).toBe('acme');
   });
 
+  it('shows the 2FA enrollment prompt when the organization requires 2FA (403 TWO_FACTOR_REQUIRED)', async () => {
+    mockFetch({
+      ...routes,
+      'GET /api/v1/orgs/o1/context': () => jsonResponse(403, apiError('TWO_FACTOR_REQUIRED')),
+      'GET /api/v1/me': () => jsonResponse(200, { data: { ...me, twoFactorEnabled: false } }),
+    });
+    renderWithProviders(
+      <WorkspaceShell orgSlug="acme">
+        <OrganizationOverview />
+      </WorkspaceShell>,
+    );
+    expect(await screen.findByText('Two-factor authentication required')).toBeInTheDocument();
+    expect(screen.getByText(/This organization requires two-factor authentication/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Set up authenticator app' })).toBeInTheDocument();
+    expect(screen.queryByTestId('current-organization')).not.toBeInTheDocument();
+  });
+
   it('bootstraps from /context and gates the sider navigation by effective permissions', async () => {
     mockFetch(routes);
     renderWithProviders(

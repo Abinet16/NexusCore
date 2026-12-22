@@ -9,12 +9,13 @@ import { RequirePlatformRole, usePlatformAccess } from '../access';
 jest.mock('@/lib/auth-client', () => jest.requireActual('@/test/auth-client-mock').authClientModule);
 jest.mock('next/navigation', () => jest.requireActual('@/test/next-navigation').navigationModule);
 
-const me = (platformRole: string) =>
+const me = (platformRole: string, twoFactorEnabled = true) =>
   jsonResponse(200, {
     data: {
       user: { id: 'u1', name: 'Pat', email: 'pat@example.test', image: null },
       platformRole,
       emailVerified: true,
+      twoFactorEnabled,
     },
   });
 
@@ -53,6 +54,18 @@ describe('RequirePlatformRole', () => {
       </RequirePlatformRole>,
     );
     expect(await screen.findByText('secret admin content (platform_admin, manage=true)')).toBeInTheDocument();
+  });
+
+  it('shows the 2FA enrollment prompt instead of the admin pages until platform staff have 2FA', async () => {
+    mockFetch({ 'GET /api/v1/me': () => me('platform_admin', false) });
+    renderWithProviders(
+      <RequirePlatformRole>
+        <Probe />
+      </RequirePlatformRole>,
+    );
+    expect(await screen.findByText('Two-factor authentication required')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Set up authenticator app' })).toBeInTheDocument();
+    expect(screen.queryByText(/secret admin content/)).not.toBeInTheDocument();
   });
 
   it('shows an error with retry when /me fails', async () => {
