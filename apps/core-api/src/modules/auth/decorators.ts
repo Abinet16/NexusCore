@@ -28,3 +28,12 @@ export const CurrentTenant = createParamDecorator((_data: unknown, ctx: Executio
   if (!tenant) throw new AppException('INTERNAL_ERROR', 'Tenant context missing.');
   return tenant;
 });
+
+export const ALLOW_WITHOUT_TWO_FACTOR_KEY = 'nexuscore:allow-without-two-factor';
+
+/**
+ * Tenant route that stays reachable for a member WITHOUT 2FA when the organization requires it
+ * (`security.require_2fa`), so an owner can always reach the settings to recover from a lock-out.
+ */
+export const AllowWithoutTwoFactor = (): MethodDecorator & ClassDecorator =>
+  SetMetadata(ALLOW_WITHOUT_TWO_FACTOR_KEY, true);
