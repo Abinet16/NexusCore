@@ -1,0 +1,102 @@
+# promtool test rules alerts.test.yml   (CI: docker run --entrypoint promtool prom/prometheus:v3.5.0 ...)
+rule_files:
+  - alerts.yml
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    name: high 5xx ratio fires, healthy service does not
+    input_series:
+      - series: 'nexuscore_http_server_request_duration_seconds_count{service_name="nexuscore-core-api", status_class="5xx", http_route="/api/v1/x"}'
+        values: '0+6x20'
+      - series: 'nexuscore_http_server_request_duration_seconds_count{service_name="nexuscore-core-api", status_class="2xx", http_route="/api/v1/x"}'
+        values: '0+60x20'
+      - series: 'nexuscore_http_server_request_duration_seconds_count{service_name="nexuscore-billing-service", status_class="2xx", http_route="/api/v1/y"}'
+        values: '0+60x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: High5xxRate
+        exp_alerts:
+          - exp_labels: { severity: critical, service_name: nexuscore-core-api }
+            exp_annotations:
+              summary: 'nexuscore-core-api: more than 5% of requests fail with 5xx'
+              description: 5xx ratio 9.091% over 5 minutes.
+
+  - interval: 1m
+    name: p95 above 300 ms
+    input_series:
+      - series: 'nexuscore_http_server_request_duration_seconds_bucket{service_name="nexuscore-core-api", http_route="/api/v1/x", le="0.3"}'
+        values: '0+10x30'
+      - series: 'nexuscore_http_server_request_duration_seconds_bucket{service_name="nexuscore-core-api", http_route="/api/v1/x", le="1"}'
+        values: '0+100x30'
+      - series: 'nexuscore_http_server_request_duration_seconds_bucket{service_name="nexuscore-core-api", http_route="/api/v1/x", le="+Inf"}'
+        values: '0+100x30'
+      - series: 'nexuscore_http_server_request_duration_seconds_count{service_name="nexuscore-core-api", http_route="/api/v1/x", status_class="2xx"}'
+        values: '0+100x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: HighLatencyP95
+        exp_alerts:
+          - exp_labels: { severity: warning, service_name: nexuscore-core-api }
+            exp_annotations:
+              summary: 'nexuscore-core-api: p95 latency above 300 ms (PRD target)'
+              description: p95 is 961.1ms over 5 minutes.
+
+  - interval: 1m
+    name: outbox age, readiness, failed webhooks
+    input_series:
+      - series: 'nexuscore_outbox_oldest_pending_age_seconds{domain="core", service_name="nexuscore-worker"}'
+        values: '0 0 0 400+0x20'
+      - series: 'nexuscore_http_server_request_duration_seconds_count{service_name="nexuscore-billing-service", http_route="/health/ready", status_class="5xx"}'
+        values: '0+1x20'
+      - series: 'nexuscore_billing_webhook_events_total{provider="chapa", outcome="failed"}'
+        values: '0 0 0 0 0 5 5 5 5 5 5 5 5 5 5 5 5'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OutboxBacklogAge
+        exp_alerts:
+          - exp_labels: { severity: warning, domain: core, service_name: nexuscore-worker }
+            exp_annotations:
+              summary: 'Oldest core outbox event has been pending for over 5 minutes'
+              description: Age 6m 40s. The relay is stalled or Redis/BullMQ is unreachable; cross-service effects are delayed.
+      - eval_time: 15m
+        alertname: ReadinessFailing
+        exp_alerts:
+          - exp_labels: { severity: critical, service_name: nexuscore-billing-service }
+            exp_annotations:
+              summary: 'nexuscore-billing-service /health/ready is answering 503'
+              description: A critical dependency (database or Redis) is failing the readiness probe.
+      - eval_time: 8m
+        alertname: WebhookFailureSpike
+        exp_alerts:
+          - exp_labels: { severity: critical, provider: chapa }
+            exp_annotations:
+              summary: 'chapa payment webhooks are failing'
+              description: '5 webhook deliveries failed in 10 minutes. Failed events can be replayed by a platform admin.'
+
+  - interval: 1m
+    name: service stops reporting; renewal item failures
+    input_series:
+      - series: 'nexuscore_process_uptime_seconds{service_name="nexuscore-core-api"}'
+        values: '0+60x4 _x20'
+      - series: 'nexuscore_process_uptime_seconds{service_name="nexuscore-billing-service"}'
+        values: '0+60x30'
+      - series: 'nexuscore_process_uptime_seconds{service_name="nexuscore-worker"}'
+        values: '0+60x30'
+      - series: 'nexuscore_queue_job_item_failures_total{queue="billing.lifecycle", job_name="subscription.renewal-scan"}'
+        values: '0 0 0 0 0 0 0 0 0 0 2+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ServiceNotReporting
+        exp_alerts:
+          - exp_labels: { severity: critical, service: core-api, service_name: nexuscore-core-api }
+            exp_annotations:
+              summary: core-api is not reporting metrics
+              description: No `nexuscore_process_uptime_seconds` from nexuscore-core-api for 5 minutes (process down, or its OTLP export / the collector is broken).
+      - eval_time: 20m
+        alertname: RenewalJobFailing
+        exp_alerts:
+          - exp_labels: { severity: critical, job_name: subscription.renewal-scan }
+            exp_annotations:
+              summary: 'Billing job subscription.renewal-scan is failing'
+              description: Items or whole runs failed in the last 30 minutes; renewals/collection may not be happening.
