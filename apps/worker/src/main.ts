@@ -5,7 +5,7 @@ import 'reflect-metadata';
 
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { shutdownTelemetry } from '@nexuscore/observability';
+import { httpMetricsMiddleware, shutdownTelemetry } from '@nexuscore/observability';
 import { ConfigValidationError, createServiceLogger, PinoNestLogger } from '@nexuscore/service-kit';
 
 import { loadWorkerConfig, type WorkerConfig } from './config/worker.config.js';
@@ -32,6 +32,7 @@ async function main(): Promise<void> {
     abortOnError: false,
   });
   app.disable('x-powered-by');
+  app.use(httpMetricsMiddleware());
   await app.listen(config.HEALTH_PORT, config.HOST);
   logger.info({ healthPort: config.HEALTH_PORT }, 'worker health listener up');
 
