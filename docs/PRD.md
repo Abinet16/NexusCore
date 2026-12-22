@@ -143,7 +143,7 @@ Public pages (landing, pricing, login, register, password recovery, invitation a
 | Area | Requirement |
 |---|---|
 | Security | OWASP ASVS L2 targets; see [SECURITY.md](./SECURITY.md). Zero known cross-tenant paths. |
-| Performance | p95 < 300 ms for authenticated read endpoints at 50 rps on a single API instance; authorization check < 5 ms when cached. |
+| Performance | p95 < 300 ms for authenticated read endpoints at 50 rps on a single API instance; authorization check < 5 ms when cached. Verified in Phase 11: see [PERFORMANCE.md](./PERFORMANCE.md). |
 | Availability | Stateless API and worker, horizontally scalable; target 99.9% for the hosted reference deployment. |
 | Data | PostgreSQL 16, daily backups + PITR; reproducible Prisma migrations. |
 | Money | Integer minor units + ISO-4217 currency everywhere; no floats. |
