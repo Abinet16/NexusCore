@@ -1,0 +1,66 @@
+# Non-secret configuration (docs/DEPLOYMENT.md §2 lists every variable). Secrets are NOT here: they come from the
+# Secret objects nexuscore-<service> (see infra/k8s/examples/secrets.example.yaml), mounted as /app/.env.local.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: core-api-config
+data:
+  NODE_ENV: production
+  SERVICE_NAME: core-api
+  HOST: 0.0.0.0
+  PORT: '4000'
+  INTERNAL_PORT: '4100' # NetworkPolicy: only billing-service and worker may reach it
+  APP_URL: https://app.example.com # public origin (= web image NEXT_PUBLIC_APP_URL)
+  BILLING_INTERNAL_URL: http://billing-service-internal:4200
+  INTERNAL_TLS_ENABLED: 'false' # mTLS: mesh/sidecar (docs/DEPLOYMENT.md §8); native TLS is rejected at boot
+  SWAGGER_ENABLED: 'false'
+  LOG_LEVEL: info
+  AUDIT_EXPORT_DIR: /data/audit-exports
+  # SECURITY-REVIEW-P11 R-2: CIDRs of the hops in front of core-api = web pods + ingress controller. Replace with
+  # your pod CIDR / ingress controller range; the ingress must overwrite X-Forwarded-For (ingress-nginx default).
+  AUTH_TRUSTED_PROXIES: 10.0.0.0/8
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: billing-service-config
+data:
+  NODE_ENV: production
+  SERVICE_NAME: billing-service
+  HOST: 0.0.0.0
+  PORT: '4300'
+  INTERNAL_PORT: '4200'
+  APP_URL: https://app.example.com
+  CORE_INTERNAL_URL: http://core-api-internal:4100
+  INTERNAL_TLS_ENABLED: 'false'
+  SWAGGER_ENABLED: 'false'
+  LOG_LEVEL: info
+  INVOICE_PDF_DIR: /data/invoices
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: worker-config
+data:
+  NODE_ENV: production
+  SERVICE_NAME: worker
+  HOST: 0.0.0.0
+  HEALTH_PORT: '4400'
+  APP_URL: https://app.example.com
+  CORE_INTERNAL_URL: http://core-api-internal:4100
+  BILLING_INTERNAL_URL: http://billing-service-internal:4200
+  INTERNAL_TLS_ENABLED: 'false'
+  MAIL_FROM: NexusCore <no-reply@app.example.com>
+  QUEUE_PREFIX: bull
+  LOG_LEVEL: info
+  INVOICE_PDF_DIR: /data/invoices
+  AUDIT_EXPORT_DIR: /data/audit-exports
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: web-config
+data:
+  NODE_ENV: production
+  HOSTNAME: 0.0.0.0
+  PORT: '3000'

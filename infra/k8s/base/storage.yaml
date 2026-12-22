@@ -1,0 +1,22 @@
+# Shared file volumes: the worker renders invoice PDFs / audit CSV exports, billing-service and core-api serve them.
+# They are written by one pod and read by another, so they need ReadWriteMany storage (NFS/EFS/Filestore/CephFS) until
+# object storage (S3) replaces them. Set storageClassName in your overlay.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: invoices
+spec:
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: audit-exports
+spec:
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 5Gi
