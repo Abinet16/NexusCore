@@ -11,6 +11,7 @@ This guide accompanies two **reference** deployments. They are starting points t
 | Edge proxy (Caddy) | `infra/compose/caddy/Caddyfile` |
 | Secret generator | `scripts/generate-prod-secrets.mjs` |
 | Kubernetes (kustomize, no Helm) | `infra/k8s/base` (apps, ingress, NetworkPolicies, HPA), `infra/k8s/jobs` (migrations), `infra/k8s/examples/secrets.example.yaml` |
+| Backup/restore runbook, restore drill, monitoring stack and alert runbook (P12-2) | [`OPERATIONS.md`](./OPERATIONS.md): `scripts/backup/**`, `infra/monitoring/**`, Compose profiles `backup` (prod file) and `monitoring` (dev file) |
 | CI validation | `.github/workflows/ci.yml` job `deploy-config` |
 
 ## 1. Topology and edge rules
@@ -214,10 +215,10 @@ Rotate at the provider (most support two active webhook secrets for an overlap w
 - [ ] Payment provider keys **and** webhook secrets set per provider you enable, identical in billing-service and worker; webhook URLs registered at the providers.
 - [ ] Persistent volumes for `INVOICE_PDF_DIR` (`/data/invoices`) and `AUDIT_EXPORT_DIR` (`/data/audit-exports`), writable by uid 1000, included in backups (Compose: named volumes `invoices`, `audit-exports` + the `volume-init` job; Kubernetes: ReadWriteMany PVCs). Multiple replicas need shared RWX storage (or S3 once implemented).
 - [ ] Egress to `api.pwnedpasswords.com:443` for the breached-password check (it fails open, so blocking it silently disables it) and to the payment providers / SMTP; block everything else at the firewall.
-- [ ] Postgres: backups with PITR, TLS to the database if it is off-host, and `nexus_*` runtime roles non-superuser, non-owner (RLS depends on it); Redis with AOF + password.
+- [ ] Postgres: backups with PITR (runbook and drill: [OPERATIONS §2-§5](./OPERATIONS.md)), TLS to the database if it is off-host, and `nexus_*` runtime roles non-superuser, non-owner (RLS depends on it); Redis with AOF + password.
 - [ ] Platform administrator created via the CLI and 2FA enrolled; `BETTER_AUTH_SECRET` backed up (§4.2).
 - [ ] Images pinned by tag/digest from your registry (CI builds and Trivy-scans them), `NEXUS_IMAGE_TAG` is never `local`; `caddy` image pinned.
-- [ ] Log shipping and rotation (Compose: `json-file` 10 MB x 5 per container; Kubernetes: node-level), alerts on `/api/health/*` (monitoring and backup drills are P12-2).
+- [ ] Log shipping and rotation (Compose: `json-file` 10 MB x 5 per container; Kubernetes: node-level), alerts on `/api/health/*`; backups, restore drill, monitoring and alerts: [OPERATIONS.md](./OPERATIONS.md).
 - [ ] Open recommendations still apply: webhook/public rate limits at the edge (R-3), per-email sign-in throttle (R-4), see `SECURITY-REVIEW-P11.md`.
 
 ## 6. Running it
