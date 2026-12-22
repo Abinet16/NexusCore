@@ -1,4 +1,6 @@
-# OpenTelemetry Collector (local dev): OTLP in -> Jaeger (OTLP) out.
+# OpenTelemetry Collector (local dev): OTLP in -> traces to Jaeger (OTLP), metrics to a Prometheus scrape endpoint.
+# The metrics endpoint (:8889) is only scraped when the `monitoring` Compose profile runs Prometheus; it is never
+# published to the host. Metric names/labels: docs/OPERATIONS.md §6.
 receivers:
   otlp:
     protocols:
@@ -15,6 +17,13 @@ exporters:
     endpoint: jaeger:4317
     tls:
       insecure: true
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    # service.name -> `service_name` label (e.g. nexuscore-core-api); also deployment_environment_name.
+    resource_to_telemetry_conversion:
+      enabled: true
+    # Apps export every 15 s: a stopped service disappears after 2 min (ServiceNotReporting alert relies on it).
+    metric_expiration: 2m
 
 extensions:
   health_check:
@@ -27,3 +36,7 @@ service:
       receivers: [otlp]
       processors: [batch]
       exporters: [otlp/jaeger]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [prometheus]
