@@ -11,18 +11,61 @@ import { LOGGER, permissionSetTtlSeconds, REDIS_CLIENT, type Redis } from '@nexu
 /** Cached catalog: `[permissionKey, scopableResourceTypes][]`. */
 export type CachedCatalog = [string, string[]][];
 
+export type AuthzCacheKind = 'set' | 'catalog';
+
+export interface AuthzCacheCounters {
+  hits: number;
+  misses: number;
+  /** Redis read errors (they also count as misses: the caller falls back to the database). */
+  errors: number;
+}
+
+export interface AuthzCacheStats {
+  since: string;
+  set: AuthzCacheCounters & { hitRatio: number | null };
+  catalog: AuthzCacheCounters & { hitRatio: number | null };
+}
+
+const ratio = ({ hits, misses }: AuthzCacheCounters): number | null =>
+  hits + misses === 0 ? null : hits / (hits + misses);
+
 @Injectable()
 export class PermissionSetCache {
+  /** In-process lookup counters (Redis lookups only; the per-request memo is not counted). Reset on restart. */
+  private readonly counters: Record<AuthzCacheKind, AuthzCacheCounters> = {
+    set: { hits: 0, misses: 0, errors: 0 },
+    catalog: { hits: 0, misses: 0, errors: 0 },
+  };
+  private readonly since = new Date().toISOString();
+
   constructor(
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     @Inject(LOGGER) private readonly logger: Logger,
   ) {}
 
-  private async read<T>(key: string): Promise<T | null> {
+  /** Hit ratio of the Redis lookups since process start (AUTHORIZATION §7; read through the internal stats route). */
+  stats(): AuthzCacheStats {
+    const { set, catalog } = this.counters;
+    return {
+      since: this.since,
+      set: { ...set, hitRatio: ratio(set) },
+      catalog: { ...catalog, hitRatio: ratio(catalog) },
+    };
+  }
+
+  private async read<T>(kind: AuthzCacheKind, key: string): Promise<T | null> {
+    const counter = this.counters[kind];
     try {
       const raw = await this.redis.get(key);
-      return raw ? (JSON.parse(raw) as T) : null;
+      if (raw) {
+        counter.hits++;
+        return JSON.parse(raw) as T;
+      }
+      counter.misses++;
+      return null;
     } catch (error) {
+      counter.misses++;
+      counter.errors++;
       this.logger.warn({ err: error, key }, 'authz cache read failed');
       return null;
     }
@@ -37,7 +80,7 @@ export class PermissionSetCache {
   }
 
   getSet(orgId: string, membershipId: string, authzVersion: number): Promise<CompiledPermissionSet | null> {
-    return this.read(REDIS_KEYS.authzSet(orgId, membershipId, authzVersion));
+    return this.read('set', REDIS_KEYS.authzSet(orgId, membershipId, authzVersion));
   }
 
   async putSet(orgId: string, membershipId: string, authzVersion: number, set: CompiledPermissionSet): Promise<void> {
@@ -50,7 +93,7 @@ export class PermissionSetCache {
   }
 
   getCatalog(orgId: string, authzVersion: number): Promise<CachedCatalog | null> {
-    return this.read(REDIS_KEYS.authzCatalog(orgId, authzVersion));
+    return this.read('catalog', REDIS_KEYS.authzCatalog(orgId, authzVersion));
   }
 
   putCatalog(orgId: string, authzVersion: number, catalog: CachedCatalog): Promise<void> {

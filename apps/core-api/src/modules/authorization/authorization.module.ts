@@ -36,6 +36,7 @@ import {
   ],
   exports: [
     AuthorizationService,
+    PermissionSetCache,
     AuthzVersionPublisher,
     AuthzChangeService,
     AccessPolicy,
