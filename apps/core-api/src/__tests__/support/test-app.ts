@@ -25,10 +25,12 @@ import { type CoreApiConfig, loadCoreApiConfig } from '../../config/core-api.con
 import { PrismaService } from '../../database/prisma.service.js';
 import { createCoreSystemClient } from '../../database/tenant-client.js';
 import { MODULE_MANIFESTS } from '../../modules/modules-registry/application/modules-registry.service.js';
+import { BREACHED_PASSWORD_FETCH } from '../../modules/auth/auth.module.js';
 import { AUTH_ROUTE_PREFIX_EXCLUDE } from '../../modules/auth/controllers/auth.controller.js';
 import { createDeliverEmailHandler } from '../../modules/notifications/events/deliver-email.handler.js';
 import { SmtpMailer } from '../../modules/notifications/infrastructure/smtp-mailer.adapter.js';
 import { BillingStub } from './billing-stub.js';
+import { secretFromUri, totp } from './totp.js';
 
 export const silentLogger: Logger = createLogger({
   service: 'core-api',
@@ -60,7 +62,12 @@ export interface TestCoreApi {
 
 export async function startCoreApi(
   env: Record<string, string> = {},
-  options: { manifests?: readonly unknown[]; serverModules?: readonly unknown[] } = {},
+  options: {
+    manifests?: readonly unknown[];
+    serverModules?: readonly unknown[];
+    /** Replaces the `fetch` of the breached-password check (tests never reach the network). */
+    breachedFetch?: typeof fetch;
+  } = {},
 ): Promise<TestCoreApi> {
   const coreKey = makeServiceKey();
   const billing = await BillingStub.start(coreKey.publicPem, coreKey.kid);
@@ -81,6 +88,9 @@ export async function startCoreApi(
   });
   // tests start with an empty registry (the production bundle has the real modules) unless they bring their own manifests
   builder.overrideProvider(MODULE_MANIFESTS).useValue(options.manifests ?? []);
+  builder
+    .overrideProvider(BREACHED_PASSWORD_FETCH)
+    .useValue(options.breachedFetch ?? (async () => new Response('', { status: 503 })));
   const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>({ logger: false });
   configureServiceApp(app, {
@@ -267,11 +277,30 @@ export const firstUrl = (text: string): string => {
 };
 
 /** Signs up through Better Auth, then marks the email verified directly (for tests not about verification). */
+export async function enrollTotp(
+  client: HttpClient,
+  password = PASSWORD,
+): Promise<{ secret: string; backupCodes: string[] }> {
+  const enable = await client.post<{ totpURI: string; backupCodes: string[] }>('/api/auth/two-factor/enable', {
+    password,
+  });
+  if (enable.status !== 200) throw new Error(`2fa enable failed: ${enable.status} ${JSON.stringify(enable.body)}`);
+  const secret = secretFromUri(enable.body.totpURI);
+  const verify = await client.post('/api/auth/two-factor/verify-totp', { code: totp(secret) });
+  if (verify.status !== 200) throw new Error(`2fa verify failed: ${verify.status} ${JSON.stringify(verify.body)}`);
+  return { secret, backupCodes: enable.body.backupCodes };
+}
+
+/**
+ * Signs up through Better Auth, then marks the email verified directly (for tests not about verification).
+ * Platform-role users are enrolled in TOTP through the real endpoints (platform roles require 2FA, P11-4);
+ * the secret is returned so a test can sign in again.
+ */
 export async function createVerifiedUser(
   api: TestCoreApi,
   label: string,
   extra: { platformRole?: 'USER' | 'PLATFORM_SUPPORT' | 'PLATFORM_ADMIN' } = {},
-): Promise<{ client: HttpClient; email: string; userId: string }> {
+): Promise<{ client: HttpClient; email: string; userId: string; totpSecret?: string }> {
   const email = uniqueEmail(label);
   const client = new HttpClient(api.base, api.config.APP_URL);
   const signUp = await client.post<{ user: { id: string } }>('/api/auth/sign-up/email', {
@@ -291,5 +320,9 @@ export async function createVerifiedUser(
   });
   const signIn = await client.post('/api/auth/sign-in/email', { email, password: PASSWORD });
   if (signIn.status !== 200) throw new Error(`sign-in failed: ${signIn.status} ${JSON.stringify(signIn.body)}`);
+  if (extra.platformRole && extra.platformRole !== 'USER') {
+    const { secret } = await enrollTotp(client);
+    return { client, email: email.toLowerCase(), userId, totpSecret: secret };
+  }
   return { client, email: email.toLowerCase(), userId };
 }
