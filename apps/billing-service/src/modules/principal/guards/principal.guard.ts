@@ -68,6 +68,13 @@ export class PrincipalGuard implements CanActivate {
       // §10 step 6: platform routes never grant tenant access; the role comes from core's answer only
       if (!platformRoles?.length || !platformRoles.includes(resolved.user.platformRole))
         throw new AppException('PLATFORM_ROLE_REQUIRED', 'A platform role is required for this action.');
+      // P11-4: platform roles must have 2FA (core's live answer; user:ver bump invalidates the cached principal)
+      if (resolved.user.twoFactorEnabled !== true)
+        throw new AppException(
+          'TWO_FACTOR_REQUIRED',
+          'Two-factor authentication must be enabled on your account to use platform administration.',
+          { meta: { reason: 'platform_role' } },
+        );
       return true;
     }
     if (orgId === undefined) return true; // user-level route
@@ -80,6 +87,13 @@ export class PrincipalGuard implements CanActivate {
       throw new AppException('ORGANIZATION_SUSPENDED', 'This organization is suspended.');
     if (org.status !== 'active' && org.status !== 'suspended')
       throw new AppException('ORGANIZATION_NOT_FOUND', 'Organization not found.');
+    // P11-4: organizations with `security.require_2fa` (cached with the principal, ≤ 60 s staleness)
+    if (org.requireTwoFactor === true && resolved.user.twoFactorEnabled !== true)
+      throw new AppException(
+        'TWO_FACTOR_REQUIRED',
+        'This organization requires two-factor authentication. Enable it on your account to continue.',
+        { meta: { reason: 'organization' } },
+      );
 
     req.tenant = {
       organizationId: org.id,
