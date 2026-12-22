@@ -1,0 +1,31 @@
+# NexusCore Kubernetes reference (docs/DEPLOYMENT.md §6). Apply order: jobs/ (migrations) first, then base/.
+#   kubectl apply -k infra/k8s/jobs && kubectl -n nexuscore wait --for=condition=complete job/migrate-core job/migrate-billing --timeout=600s
+#   kubectl apply -k infra/k8s/base
+# Customise through your own overlay (images, hosts, CIDRs, storage class); do not edit the placeholders in place.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: nexuscore
+resources:
+  - namespace.yaml
+  - config.yaml
+  - storage.yaml
+  - core-api.yaml
+  - billing-service.yaml
+  - worker.yaml
+  - web.yaml
+  - ingress.yaml
+  - network-policies.yaml
+images:
+  # pin a tag or digest from your registry (the CI `docker` job builds these six images)
+  - name: nexuscore/core-api
+    newName: registry.example.com/nexuscore/core-api
+    newTag: '1.0.0'
+  - name: nexuscore/billing-service
+    newName: registry.example.com/nexuscore/billing-service
+    newTag: '1.0.0'
+  - name: nexuscore/worker
+    newName: registry.example.com/nexuscore/worker
+    newTag: '1.0.0'
+  - name: nexuscore/web
+    newName: registry.example.com/nexuscore/web
+    newTag: '1.0.0'
