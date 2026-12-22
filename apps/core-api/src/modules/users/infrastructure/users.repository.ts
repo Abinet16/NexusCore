@@ -14,6 +14,7 @@ export interface UserRow {
   emailVerified: boolean;
   platformRole: PlatformRole;
   disabledAt: Date | null;
+  twoFactorEnabled: boolean;
 }
 
 const USER_SELECT = {
@@ -24,6 +25,7 @@ const USER_SELECT = {
   emailVerified: true,
   platformRole: true,
   disabledAt: true,
+  twoFactorEnabled: true,
 } as const;
 
 export type AdminUserRow = UserRow & { createdAt: Date };

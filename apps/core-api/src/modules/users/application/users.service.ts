@@ -60,6 +60,7 @@ export class UsersService {
       user: toProfile(user),
       platformRole: toApiPlatformRole(user.platformRole),
       emailVerified: user.emailVerified,
+      twoFactorEnabled: user.twoFactorEnabled,
     };
   }
 
