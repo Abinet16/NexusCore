@@ -37,6 +37,14 @@ export const coreApiEnv = baseServiceEnv
     /** Better Auth rate limiting on Redis (SECURITY §3.1). Default on; integration tests may turn it off. */
     AUTH_RATE_LIMIT_ENABLED: optionalBoolean,
     /**
+     * Breached-password check (P11-4, SECURITY §3.1): k-anonymity range query against Have I Been Pwned on
+     * sign-up, password change and reset. `on` | `off`; default `on` everywhere except NODE_ENV=test. Fails open
+     * (logged, `auth_breached_password_check_unavailable`) when the range API is slow or down.
+     */
+    AUTH_BREACHED_PASSWORD_CHECK: z.enum(['on', 'off']).optional(),
+    /** Timeout of one range lookup in ms (fail-open afterwards). */
+    AUTH_BREACHED_PASSWORD_TIMEOUT_MS: z.coerce.number().int().min(100).max(10_000).default(2000),
+    /**
      * Comma-separated CIDRs of proxies in front of core-api (ingress, web). The client IP used for rate
      * limiting is the right-most `X-Forwarded-For` entry not in this list; without it only a single-entry
      * `X-Forwarded-For` (e.g. set by the web rewrite) is trusted.
@@ -59,6 +67,7 @@ export const coreApiEnv = baseServiceEnv
       BETTER_AUTH_URL: env.BETTER_AUTH_URL ?? env.APP_URL,
       AUTH_SECURE_COOKIES: secureCookies,
       AUTH_RATE_LIMIT_ENABLED: env.AUTH_RATE_LIMIT_ENABLED ?? true,
+      AUTH_BREACHED_PASSWORD_CHECK: env.AUTH_BREACHED_PASSWORD_CHECK ?? (env.NODE_ENV === 'test' ? 'off' : 'on'),
       MODULE_REGISTRY_SYNC_ENABLED: env.MODULE_REGISTRY_SYNC_ENABLED ?? true,
     };
   });
