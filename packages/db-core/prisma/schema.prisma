@@ -155,9 +155,12 @@ model User {
   // NexusCore additional fields (Better Auth `user.additionalFields`, input: false)
   platformRole  PlatformRole @default(USER) @map("platform_role")
   disabledAt    DateTime?    @map("disabled_at")
+  /// Better Auth `twoFactor` plugin flag: true once a TOTP secret has been verified (P11-4).
+  twoFactorEnabled Boolean   @default(false) @map("two_factor_enabled")
   createdAt     DateTime     @default(now()) @map("created_at")
   updatedAt     DateTime     @updatedAt @map("updated_at")
 
+  twoFactor     TwoFactor?
   sessions      Session[]
   accounts      Account[]
   memberships   Membership[]
@@ -166,6 +169,24 @@ model User {
   notificationPreferences NotificationPreference[]
 
   @@map("users")
+}
+
+/// TOTP secret + backup codes of a user (Better Auth `twoFactor` plugin, P11-4). User-level table (like
+/// sessions/accounts): no organization_id, therefore no RLS policy. `secret` and `backup_codes` are encrypted
+/// at rest by the plugin (symmetric AES-GCM keyed from BETTER_AUTH_SECRET).
+model TwoFactor {
+  id                      String    @id @default(uuid(7)) @db.Uuid
+  secret                  String
+  backupCodes             String    @map("backup_codes")
+  userId                  String    @unique @map("user_id") @db.Uuid
+  /// false while enrollment is pending (secret issued, first code not yet verified).
+  verified                Boolean   @default(true)
+  failedVerificationCount Int       @default(0) @map("failed_verification_count")
+  lockedUntil             DateTime? @map("locked_until")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("two_factors")
 }
 
 model Session {
