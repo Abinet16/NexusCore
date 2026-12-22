@@ -6,6 +6,8 @@ import { randomUUID } from 'node:crypto';
 
 import { ServiceTokenSigner, signClaims } from '@nexuscore/service-kit';
 
+import type { AuthzCacheStats } from '../modules/authorization/application/permission-set.cache.js';
+
 import { addMember, cleanupOrgs, createOrg, systemRoleId, type TestOrg } from './support/rbac.js';
 import { makeServiceKey, startCoreApi, type TestCoreApi, uniqueEmail } from './support/test-app.js';
 
@@ -165,5 +167,26 @@ describe('core internal APIs (P4-10)', () => {
     expect(ids).toEqual(expect.arrayContaining([org.owner.userId, bm.userId]));
     // the member from the previous test has billing_manager but a DENY on billing.manage → excluded
     expect(ids).toHaveLength(2);
+  });
+
+  it('stats/authz-cache: service-token only; counts the Redis lookups of permission-set resolution', async () => {
+    const stats = (await call<AuthzCacheStats>('billing-service', [], 'GET', '/stats/authz-cache')).body.data;
+    expect(stats.set).toEqual({
+      hits: expect.any(Number),
+      misses: expect.any(Number),
+      errors: 0,
+      hitRatio: expect.anything(),
+    });
+
+    // two requests of the same member: the first may miss, the second must hit (version-keyed key already written)
+    await org.owner.client.get(`${org.base}/members`);
+    const before = (await call<AuthzCacheStats>('billing-service', [], 'GET', '/stats/authz-cache')).body.data;
+    await org.owner.client.get(`${org.base}/members`);
+    const after = (await call<AuthzCacheStats>('billing-service', [], 'GET', '/stats/authz-cache')).body.data;
+    expect(after.set.hits).toBe(before.set.hits + 1);
+    expect(after.set.misses).toBe(before.set.misses);
+
+    const anonymous = await fetch(`${api.internal}/internal/v1/stats/authz-cache`);
+    expect(anonymous.status).toBe(401);
   });
 });
