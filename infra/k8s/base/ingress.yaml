@@ -1,0 +1,30 @@
+# Same edge rules as docs/ARCHITECTURE.md §6.1, in their simplest standard form: the web app rewrites every API path
+# (billing prefixes -> billing-service, the rest of /api/** -> core-api, /internal/** never routed — apps/web/src/lib/edge-routes.ts)
+# and ONLY the payment webhooks bypass it (the web rewrite excludes /api/v1/webhooks). No controller-specific regex needed.
+# Requires an ingress controller that OVERWRITES X-Forwarded-For (ingress-nginx default with use-forwarded-headers=false) and
+# whose pods/CIDR are inside AUTH_TRUSTED_PROXIES (config.yaml). cert-manager issues the TLS secret.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: nexuscore
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod # your ClusterIssuer
+    nginx.ingress.kubernetes.io/proxy-body-size: 12m
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [app.example.com]
+      secretName: nexuscore-tls
+  rules:
+    - host: app.example.com
+      http:
+        paths:
+          - path: /api/v1/webhooks
+            pathType: Prefix
+            backend:
+              service: { name: billing-service, port: { number: 4300 } }
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: web, port: { number: 3000 } }
