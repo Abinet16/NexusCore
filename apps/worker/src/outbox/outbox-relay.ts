@@ -37,6 +37,13 @@ interface OutboxRow {
   attempts: number;
 }
 
+export interface OutboxBacklog {
+  pending: number;
+  failed: number;
+  /** Age of the oldest PENDING row (0 when none) — includes rows in retry backoff. */
+  oldestPendingAgeSeconds: number;
+}
+
 export interface RelayBatchResult {
   selected: number;
   dispatched: number;
@@ -88,6 +95,20 @@ export class OutboxRelay {
 
   get domain(): DomainName {
     return this.options.domain;
+  }
+
+  /** Cheap monitoring read (index on status, available_at): backlog size and the age of the oldest unrelayed row. */
+  async backlog(): Promise<OutboxBacklog> {
+    const [row] = await this.options.db.$transaction(
+      (tx) =>
+        tx.$queryRaw<{ pending: number; failed: number; oldest: number }[]>`
+        SELECT (count(*) FILTER (WHERE status = 'PENDING'))::int AS pending,
+               (count(*) FILTER (WHERE status = 'FAILED'))::int AS failed,
+               COALESCE(EXTRACT(EPOCH FROM now() - min(created_at) FILTER (WHERE status = 'PENDING')), 0)::float8 AS oldest
+        FROM outbox_events
+        WHERE status IN ('PENDING', 'FAILED')`,
+    );
+    return { pending: row?.pending ?? 0, failed: row?.failed ?? 0, oldestPendingAgeSeconds: row?.oldest ?? 0 };
   }
 
   /** Drains due rows (up to `maxBatchesPerRun` batches). */

@@ -13,6 +13,7 @@ import { type Job, UnrecoverableError, Worker } from 'bullmq';
 
 import type { WorkerConfig } from '../config/worker.config.js';
 import { type EventJobProcessor, InvalidEventJobError } from '../events/domain-event-consumer.js';
+import { recordItemFailures, recordJobOutcome, registerWorkerGauges } from '../metrics/worker-metrics.js';
 import type { OutboxRelay } from '../outbox/outbox-relay.js';
 import { QueueRegistry } from './queue-registry.js';
 import { bullConnection, type DomainName, OUTBOX_QUEUES, type ScheduledJob } from './queues.js';
@@ -55,6 +56,7 @@ export class QueueWorkersService implements OnApplicationBootstrap, OnModuleDest
   }
 
   private async start(): Promise<void> {
+    this.registerMetrics();
     for (const { domain, relay, consumers } of this.runtimes) {
       // Polling itself is untraced (once per second per domain); each relayed event still gets a
       // PRODUCER span continuing its producer's trace (OutboxRelay.dispatch).
@@ -80,6 +82,7 @@ export class QueueWorkersService implements OnApplicationBootstrap, OnModuleDest
           const scheduled = jobs.find((j) => j.name === job.name);
           if (!scheduled) throw new UnrecoverableError(`no processor for ${queue}/${job.name}`);
           const result = await runUntraced(() => scheduled.run());
+          recordItemFailures(queue, job.name, result);
           return result;
         }),
       );
@@ -109,6 +112,27 @@ export class QueueWorkersService implements OnApplicationBootstrap, OnModuleDest
     );
   }
 
+  /** Queue depth + outbox backlog gauges, sampled at OTel export time. */
+  private registerMetrics(): void {
+    const names = [
+      ...new Set([
+        ...Object.values(OUTBOX_QUEUES),
+        ...this.runtimes.flatMap((r) => r.consumers.map((c) => c.queue)),
+        ...this.scheduled.map((s) => s.queue),
+      ]),
+    ];
+    registerWorkerGauges(
+      {
+        names: () => names,
+        counts: async (queue) => {
+          const c = await this.queues.get(queue).getJobCounts('waiting', 'active', 'failed');
+          return { waiting: c.waiting ?? 0, active: c.active ?? 0, failed: c.failed ?? 0 };
+        },
+      },
+      this.runtimes.map((r) => ({ domain: r.domain, backlog: () => r.relay.backlog() })),
+    );
+  }
+
   private createWorker(name: string, concurrency: number, processor: (job: Job) => Promise<unknown>): Worker {
     const worker = new Worker(
       name,
@@ -126,6 +150,10 @@ export class QueueWorkersService implements OnApplicationBootstrap, OnModuleDest
         concurrency,
       },
     );
+    const scheduledNames = new Set(this.scheduled.filter((s) => s.queue === name).map((s) => s.name));
+    const jobLabel = (job: Job | undefined) => (job && scheduledNames.has(job.name) ? job.name : undefined);
+    worker.on('completed', (job) => recordJobOutcome(name, jobLabel(job), 'completed'));
+    worker.on('failed', (job) => recordJobOutcome(name, jobLabel(job), 'failed'));
     worker.on('failed', (job, error) =>
       this.logger.warn(
         { queue: name, jobId: job?.id, jobName: job?.name, attemptsMade: job?.attemptsMade, err: error },
