@@ -126,4 +126,6 @@ export interface MeResponse {
   user: { id: string; name: string; email: string; image: string | null };
   platformRole: PlatformRole;
   emailVerified: boolean;
+  /** True once a TOTP secret has been verified for the account (P11-4). */
+  twoFactorEnabled: boolean;
 }
