@@ -1,7 +1,8 @@
 # =============================================================================
 # NexusCore — local Docker Compose topology (docs/ARCHITECTURE.md §13)
 #
-#   infra:  postgres, redis, mailpit (+ jaeger/otel-collector: profile `observability`, minio: `storage`)
+#   infra:  postgres, redis, mailpit (+ jaeger/otel-collector: profile `observability`, + prometheus/grafana:
+#           profile `monitoring`, minio: `storage`)
 #   jobs:   migrate-core, migrate-billing — one-shot `prisma migrate deploy` (migrator role) + seed
 #           (runtime role); apps start only after they completed successfully
 #   apps:   core-api, billing-service, worker, web (infra/docker/*.Dockerfile)
@@ -126,7 +127,7 @@ services:
       - '127.0.0.1:${NEXUS_JAEGER_UI_PORT:-16686}:16686'
     networks: [internal]
     # Distroless image (no shell/wget): no in-container healthcheck. Verify via the UI on :16686.
-    profiles: ['observability', 'full']
+    profiles: ['observability', 'monitoring', 'full']
 
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.120.0
@@ -141,7 +142,57 @@ services:
       - jaeger
     networks: [internal]
     # Distroless image: no in-container healthcheck possible; health_check extension on :13133.
-    profiles: ['observability', 'full']
+    # Metrics leave as Prometheus format on :8889 (internal network only; scraped by `prometheus`).
+    profiles: ['observability', 'monitoring', 'full']
+
+  # Monitoring (docs/OPERATIONS.md §6-7): `docker compose --profile monitoring up -d` starts jaeger + otel-collector +
+  # prometheus + grafana. Point the apps at the collector (host apps: OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318).
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=${NEXUS_PROMETHEUS_RETENTION:-15d}
+    volumes:
+      - ../monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - '127.0.0.1:${NEXUS_PROMETHEUS_PORT:-9090}:9090'
+    depends_on:
+      - otel-collector
+    networks: [internal]
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:9090/-/ready']
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    profiles: ['monitoring']
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    restart: unless-stopped
+    environment:
+      # Local default only: set a real password if this port is ever exposed (it is bound to 127.0.0.1).
+      GF_SECURITY_ADMIN_PASSWORD: ${NEXUS_GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
+    volumes:
+      - ../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - '127.0.0.1:${NEXUS_GRAFANA_PORT:-3001}:3000'
+    depends_on:
+      - prometheus
+    networks: [internal]
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:3000/api/health']
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    profiles: ['monitoring']
 
   # ---------------------------------------------------------------------------
   # One-shot migration jobs (DDL as nexus_migrator_*, then idempotent seed as the runtime role)
@@ -301,3 +352,5 @@ volumes:
   postgres-data:
   redis-data:
   minio-data:
+  prometheus-data:
+  grafana-data:
