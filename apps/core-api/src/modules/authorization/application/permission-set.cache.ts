@@ -5,7 +5,7 @@
  */
 import { Inject, Injectable } from '@nestjs/common';
 import { CACHE_TTL_SECONDS, type CompiledPermissionSet, REDIS_KEYS } from '@nexuscore/contracts';
-import type { Logger } from '@nexuscore/observability';
+import { createCounter, type Logger } from '@nexuscore/observability';
 import { LOGGER, permissionSetTtlSeconds, REDIS_CLIENT, type Redis } from '@nexuscore/service-kit';
 
 /** Cached catalog: `[permissionKey, scopableResourceTypes][]`. */
@@ -25,6 +25,9 @@ export interface AuthzCacheStats {
   set: AuthzCacheCounters & { hitRatio: number | null };
   catalog: AuthzCacheCounters & { hitRatio: number | null };
 }
+
+/** OTel mirror of the in-process counters (`nexuscore_authz_cache_lookups_total{cache,result}`). */
+const lookups = createCounter('nexuscore.authz.cache.lookups', 'Authz Redis cache lookups', '{lookup}');
 
 const ratio = ({ hits, misses }: AuthzCacheCounters): number | null =>
   hits + misses === 0 ? null : hits / (hits + misses);
@@ -59,13 +62,16 @@ export class PermissionSetCache {
       const raw = await this.redis.get(key);
       if (raw) {
         counter.hits++;
+        lookups.add(1, { cache: kind, result: 'hit' });
         return JSON.parse(raw) as T;
       }
       counter.misses++;
+      lookups.add(1, { cache: kind, result: 'miss' });
       return null;
     } catch (error) {
       counter.misses++;
       counter.errors++;
+      lookups.add(1, { cache: kind, result: 'error' });
       this.logger.warn({ err: error, key }, 'authz cache read failed');
       return null;
     }
