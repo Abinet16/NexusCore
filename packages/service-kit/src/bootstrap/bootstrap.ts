@@ -17,7 +17,7 @@ import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { API_BASE_PATH, HEADERS, INTERNAL_BASE_PATH } from '@nexuscore/contracts';
-import type { Logger } from '@nexuscore/observability';
+import { httpMetricsMiddleware, type Logger } from '@nexuscore/observability';
 import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
 import { cleanupOpenApiDoc } from 'nestjs-zod';
@@ -146,6 +146,7 @@ export function configureServiceApp(app: NestExpressApplication, options: Config
   app.set('query parser', 'simple');
   if (options.trustedProxies?.length) app.set('trust proxy', [...options.trustedProxies]);
 
+  app.use(httpMetricsMiddleware()); // RED metrics (docs/OPERATIONS.md §6); no-op until the OTel MeterProvider exists
   app.use(requestContextMiddleware);
   app.use(listenerGate);
   if (options.config.APP_URL) app.use(originGuard(options.config.APP_URL));
