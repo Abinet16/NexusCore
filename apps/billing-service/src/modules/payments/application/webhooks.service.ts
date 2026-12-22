@@ -8,7 +8,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { type PaymentProviderKey, type NormalizedWebhookEvent } from '@nexuscore/contracts';
 import { AppException, LOGGER } from '@nexuscore/service-kit';
-import type { Logger } from '@nexuscore/observability';
+import { createCounter, type Logger } from '@nexuscore/observability';
 
 import { BillingTransactionHost } from '../../../domain/tokens.js';
 import { type BillingActor, requestAudit, SYSTEM_ACTOR } from '../../shared/billing-actor.js';
@@ -18,6 +18,9 @@ import { type WebhookEventRow, WebhooksRepository } from '../infrastructure/webh
 import { PAYMENT_PROVIDER_REGISTRY } from '../payments.tokens.js';
 import { PaymentMethodsService, type WebhookPaymentMethod } from './payment-methods.service.js';
 import { PaymentsService } from './payments.service.js';
+
+/** `nexuscore_billing_webhook_events_total{provider,outcome}`; outcome = rejected | duplicate | processed | ignored | failed. */
+const webhookEvents = createCounter('nexuscore.billing.webhook.events', 'Payment webhook deliveries by outcome', '{event}');
 
 const PAYMENT_EVENTS = new Set(['payment.succeeded', 'payment.failed', 'payment.pending', 'checkout.expired']);
 
@@ -66,6 +69,7 @@ export class WebhooksService {
     try {
       event = await provider.verifyWebhook({ rawBody, headers });
     } catch (err) {
+      webhookEvents.add(1, { provider: provider.key, outcome: err instanceof InvalidWebhookSignatureError ? 'rejected' : 'failed' });
       this.logger.warn({ provider: provider.key, err: err instanceof Error ? err.message : String(err) }, 'webhook signature rejected');
       if (err instanceof InvalidWebhookSignatureError) throw new AppException('BAD_REQUEST', 'Invalid webhook signature.');
       throw err;
@@ -85,7 +89,10 @@ export class WebhooksService {
         data: event.payload,
       } as never,
     });
-    if (!fresh) return { received: true }; // duplicate delivery
+    if (!fresh) {
+      webhookEvents.add(1, { provider: provider.key, outcome: 'duplicate' });
+      return { received: true }; // duplicate delivery
+    }
     const row = await this.repo.findByKey(dbProvider, event.providerEventId);
     if (row) await this.process(row.id);
     return { received: true };
@@ -105,6 +112,7 @@ export class WebhooksService {
           event.eventType === 'payment_method.attached' ? 'attached' : 'detached',
           data,
         );
+        webhookEvents.add(1, { provider: event.provider.toLowerCase(), outcome: applied ? 'processed' : 'ignored' });
         await this.repo.finish(id, { status: applied ? 'PROCESSED' : 'IGNORED', processedAt: new Date(), lastError: null });
         return;
       }
@@ -118,11 +126,13 @@ export class WebhooksService {
       }
       const ref = payment?.providerReference ?? undefined;
       if (!payment || !provider || !ref) {
+        webhookEvents.add(1, { provider: event.provider.toLowerCase(), outcome: 'ignored' });
         await this.repo.finish(id, { status: 'IGNORED', processedAt: new Date(), lastError: null });
         return;
       }
       const result = await provider.verifyPayment({ paymentId: payment.id, providerReference: ref });
       await this.payments.applyResult(payment.organizationId, payment.id, result, actor);
+      webhookEvents.add(1, { provider: event.provider.toLowerCase(), outcome: 'processed' });
       await this.repo.finish(id, {
         status: 'PROCESSED',
         processedAt: new Date(),
@@ -132,6 +142,7 @@ export class WebhooksService {
       });
     } catch (err) {
       const message = (err instanceof Error ? err.message : String(err)).slice(0, 500);
+      webhookEvents.add(1, { provider: event.provider.toLowerCase(), outcome: 'failed' });
       this.logger.error({ webhookEventId: id, attempts: event.attempts, err: message }, 'webhook processing failed');
       await this.repo.finish(id, { status: 'FAILED', lastError: message });
     }
