@@ -1,0 +1,70 @@
+# worker: no public API; health on :4400. Outbox relays + BullMQ consumers + scans (SKIP LOCKED: safe to run >1 replica).
+# Secret nexuscore-worker (service keys, both DB URLs, REDIS_URL, SMTP_URL, provider secrets = same as billing-service).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  labels: { app.kubernetes.io/name: worker, app.kubernetes.io/part-of: nexuscore }
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels: { app.kubernetes.io/name: worker }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: worker, app.kubernetes.io/part-of: nexuscore }
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worker
+          image: nexuscore/worker
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: health, containerPort: 4400 }
+          envFrom:
+            - configMapRef: { name: worker-config }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { cpu: '1', memory: 512Mi }
+          startupProbe:
+            httpGet: { path: /health/ready, port: health }
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: { path: /health/ready, port: health }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /health/live, port: health }
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: secrets, mountPath: /app/.env.local, subPath: env, readOnly: true }
+            - { name: invoices, mountPath: /data/invoices }
+            - { name: audit-exports, mountPath: /data/audit-exports }
+      volumes:
+        - { name: tmp, emptyDir: { sizeLimit: 64Mi } }
+        - name: secrets
+          secret: { secretName: nexuscore-worker, defaultMode: 288 } # 288 = 0440
+        - { name: invoices, persistentVolumeClaim: { claimName: invoices } }
+        - { name: audit-exports, persistentVolumeClaim: { claimName: audit-exports } }
