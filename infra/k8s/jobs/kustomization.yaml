@@ -1,0 +1,20 @@
+# One-shot migration Jobs (DDL as the per-schema migrator role, then the idempotent seed as the runtime role).
+# Apply BEFORE rolling out the apps and wait for completion (docs/DEPLOYMENT.md §7):
+#   kubectl apply -k infra/k8s/jobs
+#   kubectl -n nexuscore wait --for=condition=complete job/migrate-core job/migrate-billing --timeout=600s
+# Jobs are immutable: delete the previous ones (`kubectl -n nexuscore delete job migrate-core migrate-billing`) or give
+# them a release-specific name in your overlay (nameSuffix) before the next release. First time only, create the
+# namespace and the Secrets: `kubectl apply -f infra/k8s/base/namespace.yaml` (examples/secrets.example.yaml).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: nexuscore
+resources:
+  - migrate-core.yaml
+  - migrate-billing.yaml
+images:
+  - name: nexuscore/migrate-core
+    newName: registry.example.com/nexuscore/migrate-core
+    newTag: '1.0.0'
+  - name: nexuscore/migrate-billing
+    newName: registry.example.com/nexuscore/migrate-billing
+    newTag: '1.0.0'
