@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Form, Input, Typography } from 'antd';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useState } from 'react';
 
 import { errorMessage, isAuthErrorCode } from '@/lib/error-messages';
 import { zodRule } from '@/lib/form-rules';
@@ -13,8 +14,9 @@ import { registrationNextPath } from '@/lib/safe-redirect';
 
 import { myOrganizationsQueryOptions } from '../organizations/api';
 import { resolvePostLoginPath } from '../session/post-login';
-import { authApi } from './auth-api';
+import { authApi, requiresTwoFactor } from './auth-api';
 import { ResendVerification } from './resend-verification';
+import { TwoFactorChallenge } from './two-factor-challenge';
 
 /** Email + password sign-in; afterwards → `?next=`, the last workspace, or the organization picker. */
 export function LoginForm({ next, notice }: { next?: string | null; notice?: string | null }) {
@@ -22,26 +24,51 @@ export function LoginForm({ next, notice }: { next?: string | null; notice?: str
   const router = useRouter();
   const queryClient = useQueryClient();
 
+  const [challenge, setChallenge] = useState(false);
+
+  /** Session established (password only, or after the second factor): pick the landing page. */
+  const finishSignIn = async () => {
+    // a different user may have used this tab before: never reuse their cached data
+    queryClient.clear();
+    let organizations = null;
+    try {
+      organizations = await queryClient.fetchQuery(myOrganizationsQueryOptions());
+    } catch {
+      // the picker page shows the error and retries
+    }
+    return resolvePostLoginPath({ next: next ?? null, organizations, lastOrganizationSlug: readLastOrganization() });
+  };
+  const goTo = (path: string) => {
+    router.replace(path);
+    router.refresh();
+  };
+
   const signIn = useMutation({
     mutationFn: async (values: SignInForm) => {
-      await authApi.signIn(values);
-      // a different user may have used this tab before: never reuse their cached data
-      queryClient.clear();
-      let organizations = null;
-      try {
-        organizations = await queryClient.fetchQuery(myOrganizationsQueryOptions());
-      } catch {
-        // the picker page shows the error and retries
-      }
-      return resolvePostLoginPath({ next: next ?? null, organizations, lastOrganizationSlug: readLastOrganization() });
+      const result = await authApi.signIn(values);
+      // the account has 2FA: no session yet, ask for the second factor
+      if (requiresTwoFactor(result)) return null;
+      return finishSignIn();
     },
     onSuccess: (path) => {
-      router.replace(path);
-      router.refresh();
+      if (path === null) setChallenge(true);
+      else goTo(path);
     },
   });
+  const afterSecondFactor = useMutation({ mutationFn: finishSignIn, onSuccess: goTo });
 
   const unverified = isAuthErrorCode(signIn.error, AUTH_ERROR_CODES.EMAIL_NOT_VERIFIED);
+
+  if (challenge)
+    return (
+      <TwoFactorChallenge
+        onVerified={() => afterSecondFactor.mutate()}
+        onCancel={() => {
+          setChallenge(false);
+          signIn.reset();
+        }}
+      />
+    );
 
   return (
     <div className="flex flex-col gap-4">
