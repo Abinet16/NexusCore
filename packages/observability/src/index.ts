@@ -5,3 +5,4 @@
 export * from './logger.js';
 export * from './tracing.js';
 export * from './propagation.js';
+export * from './metrics.js';

@@ -7,7 +7,7 @@
  *
  * Instrumented: inbound/outbound `http`, `undici` (global fetch → InternalHttpClient), Express,
  * NestJS, ioredis, Prisma 6. BullMQ has no maintained instrumentation; jobs carry `traceparent` in
- * their data and consumers use the helpers in ./propagation.ts.
+ * their data and consumers use the helpers in ./propagation.ts. Metrics: ./metrics.ts (same resource/endpoint).
  */
 import { context, diag, DiagConsoleLogger, DiagLogLevel, propagation, trace } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
@@ -29,6 +29,9 @@ import {
 } from '@opentelemetry/sdk-trace';
 import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
 import { PrismaInstrumentation } from '@prisma/instrumentation';
+import type { MetricReader } from '@opentelemetry/sdk-metrics';
+
+import { installMetrics, registerProcessMetrics } from './metrics.js';
 
 export interface TelemetryOptions {
   /** OTel service name, e.g. `nexuscore-core-api` (see {@link otelServiceName}). */
@@ -45,6 +48,8 @@ export interface TelemetryOptions {
   /** Inbound URL paths that never create spans (health probes). */
   ignoreIncomingPaths?: readonly string[];
   deploymentEnvironment?: string;
+  /** Extra metric readers (tests: InMemoryMetricReader). Metrics are also exported via OTLP when `otlpEndpoint` is set. */
+  metricReaders?: MetricReader[];
 }
 
 export interface TelemetryHandle {
@@ -77,19 +82,28 @@ export function initTelemetry(options: TelemetryOptions): TelemetryHandle {
   }
 
   installPropagation();
-  if (!exporting && processors.length === 0) {
+  const metricReaders = options.metricReaders ?? [];
+  if (!exporting && processors.length === 0 && metricReaders.length === 0) {
     active = { enabled: false, shutdown: async () => undefined };
     return active;
   }
 
   if (process.env.OTEL_LOG_LEVEL === 'debug') diag.setLogger(new DiagConsoleLogger(), DiagLogLevel.DEBUG);
 
+  const resource = resourceFromAttributes({
+    [ATTR_SERVICE_NAME]: otelServiceName(options.serviceName),
+    ...(options.serviceVersion ? { [ATTR_SERVICE_VERSION]: options.serviceVersion } : {}),
+    'deployment.environment.name': options.deploymentEnvironment ?? process.env.NODE_ENV ?? 'development',
+  });
+  const meterProvider = installMetrics({
+    resource,
+    otlpEndpoint: exporting ? options.otlpEndpoint : undefined,
+    readers: metricReaders,
+  });
+  if (meterProvider) registerProcessMetrics();
+
   const provider = new TracerProvider({
-    resource: resourceFromAttributes({
-      [ATTR_SERVICE_NAME]: otelServiceName(options.serviceName),
-      ...(options.serviceVersion ? { [ATTR_SERVICE_VERSION]: options.serviceVersion } : {}),
-      'deployment.environment.name': options.deploymentEnvironment ?? process.env.NODE_ENV ?? 'development',
-    }),
+    resource,
     sampler: new ParentBasedSampler({ root: new TraceIdRatioBasedSampler(options.sampleRatio ?? 1) }),
     spanProcessors: processors,
   });
@@ -112,6 +126,7 @@ export function initTelemetry(options: TelemetryOptions): TelemetryHandle {
     enabled: true,
     shutdown: async () => {
       await provider.shutdown();
+      await meterProvider?.shutdown();
     },
   };
   return active;
