@@ -1,6 +1,6 @@
 /** P7-2 — settings registry APIs (org / user / platform) against real Postgres/Redis through the real AppModule. */
 import { addMember, cleanupOrgs, createOrg, type TestOrg } from './support/rbac.js';
-import { createVerifiedUser, HttpClient, startCoreApi, type TestCoreApi } from './support/test-app.js';
+import { createVerifiedUser, enrollTotp, HttpClient, startCoreApi, type TestCoreApi } from './support/test-app.js';
 
 type Settings = { data: Record<string, unknown> };
 type Err = { error: { code: string; details?: { field?: string; code: string }[] } };
@@ -32,8 +32,13 @@ describe('settings (P7-2)', () => {
     const org = await newOrg('set-org');
     const initial = await org.owner.client.get<Settings>(`${org.base}/settings`);
     expect(initial.status).toBe(200);
-    expect(initial.body.data).toEqual({ 'general.locale': 'en', 'general.timezone': 'UTC', 'security.require_2fa': false });
+    expect(initial.body.data).toEqual({
+      'general.locale': 'en',
+      'general.timezone': 'UTC',
+      'security.require_2fa': false,
+    });
 
+    await enrollTotp(org.owner.client); // requiring 2FA needs 2FA on the owner's own account (P11-4 lock-out guard)
     const patched = await org.owner.client.patch<Settings>(`${org.base}/settings`, {
       'general.timezone': 'Africa/Addis_Ababa',
       'security.require_2fa': true,
@@ -85,7 +90,9 @@ describe('settings (P7-2)', () => {
     const foreign = await other.owner.client.get<Err>(`${org.base}/settings`);
     expect([foreign.status, foreign.body.error.code]).toEqual([403, 'NOT_A_MEMBER']);
     expect((await other.owner.client.patch(`${org.base}/settings`, { 'general.locale': 'am' })).status).toBe(403);
-    expect((await other.owner.client.get('/api/v1/orgs/00000000-0000-7000-8000-000000000000/settings')).status).toBe(404);
+    expect((await other.owner.client.get('/api/v1/orgs/00000000-0000-7000-8000-000000000000/settings')).status).toBe(
+      404,
+    );
     expect(await api.prisma.organizationSetting.count({ where: { organizationId: org.orgId } })).toBe(0);
   });
 
@@ -120,12 +127,16 @@ describe('settings (P7-2)', () => {
 
     expect((await user.client.get('/api/v1/admin/settings')).status).toBe(403);
     expect((await support.client.get<Settings>('/api/v1/admin/settings')).status).toBe(200);
-    expect((await support.client.patch('/api/v1/admin/settings', { 'platform.signup_enabled': false })).status).toBe(403);
+    expect((await support.client.patch('/api/v1/admin/settings', { 'platform.signup_enabled': false })).status).toBe(
+      403,
+    );
 
     const patched = await admin.client.patch<Settings>('/api/v1/admin/settings', { 'platform.signup_enabled': false });
     expect(patched.status).toBe(200);
     expect(patched.body.data['platform.signup_enabled']).toBe(false);
-    expect((await support.client.get<Settings>('/api/v1/admin/settings')).body.data['platform.signup_enabled']).toBe(false);
+    expect((await support.client.get<Settings>('/api/v1/admin/settings')).body.data['platform.signup_enabled']).toBe(
+      false,
+    );
     expect((await admin.client.patch<Err>('/api/v1/admin/settings', { 'general.locale': 'en' })).status).toBe(400);
 
     const audit = await api.prisma.auditLog.findFirstOrThrow({

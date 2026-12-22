@@ -110,13 +110,19 @@ describe('authentication flows (integration)', () => {
     expect(browser.sessionCookie).toBeDefined();
 
     const me = await browser.get<{
-      data: { user: { id: string; email: string }; platformRole: string; emailVerified: boolean };
+      data: {
+        user: { id: string; email: string };
+        platformRole: string;
+        emailVerified: boolean;
+        twoFactorEnabled: boolean;
+      };
     }>('/api/v1/me');
     expect(me.status).toBe(200);
     expect(me.body.data).toEqual({
       user: { id: userId, name: 'Ada Lovelace', email: email.toLowerCase(), image: null },
       platformRole: 'user',
       emailVerified: true,
+      twoFactorEnabled: false,
     });
 
     // login from a second device (mixed-case email is normalised)
