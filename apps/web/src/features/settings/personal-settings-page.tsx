@@ -8,6 +8,7 @@ import { useMemo } from 'react';
 import { errorMessage } from '@/lib/error-messages';
 
 import { authApi } from '../auth/auth-api';
+import { TwoFactorSetup } from '../auth/two-factor-setup';
 import { formatDateTime } from '../authorization/format';
 import { useRedirectWhenUnauthenticated } from '../session/use-session-actions';
 import {
@@ -168,6 +169,9 @@ export function PersonalSettingsPage() {
       </Card>
       <Card title="Notifications">
         <NotificationMatrix />
+      </Card>
+      <Card title="Two-factor authentication">
+        <TwoFactorSetup />
       </Card>
       <Card title="Active sessions">
         <Sessions />
