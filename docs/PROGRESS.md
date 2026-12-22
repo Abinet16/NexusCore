@@ -448,6 +448,31 @@ Deviations: no Idempotency-Key enforcement (P6-2); hard meters not enforced (P5-
 | Prisma CLI with the overrides | `pnpm db:generate`, `pnpm db:migrate:core`, `pnpm db:migrate:billing` against the dev DB, `db:migrate:status`, `db:migrate:drift` | generate OK (Prisma 6.19.3, both clients); deploy “No pending migrations”; status “up to date”; drift “No difference detected” |
 | Trivy / gitleaks | `aquasec/trivy:0.58.1`, `zricethezav/gitleaks:v8.21.2` images are present locally, `trivy` binary is not | **Not completed:** the Trivy vulnerability-DB download (mirror.gcr.io) stalled twice, so the existing `nexuscore/*:local` images (built before the overrides) were not re-scanned. Last known baseline (Phase 2): app images 0 HIGH/CRITICAL, migrate images 2 HIGH = the Prisma findings now fixed. CI runs Trivy, gitleaks and osv-scanner on every PR |
 
+## Phase 12 — status (2026-12-22)
+
+| Item | State |
+|---|---|
+| P12-1 Production Compose/k8s reference, migration jobs, secrets guidance | **Done** (reference level, see gaps). Standalone `infra/compose/docker-compose.prod.yml` (project `nexuscore-prod`; Caddy 2.10.2 TLS proxy `infra/compose/caddy/Caddyfile` mirroring `EDGE_ROUTES`, `/internal/**` never routed, X-Forwarded-For overwritten, `AUTH_TRUSTED_PROXIES` = pinned edge subnet (R-2); only 80/443 published; Docker secrets for DB/Redis passwords and per-service dotenv files with Ed25519 keys, DB URLs, `BETTER_AUTH_SECRET`, provider keys; `migrate-core`/`migrate-billing` + `volume-init` gate app start; read_only/cap_drop/no-new-privileges, limits, restart, healthchecks, log rotation; `FAKE_PAYMENT_PROVIDER_ENABLED` absent). `scripts/generate-prod-secrets.mjs`. Kubernetes kustomize reference `infra/k8s/{base,jobs,examples}` (4 Deployments, Services, internal-listener Services, PDBs, core-api HPA, RWX PVCs, Ingress (only webhooks bypass web), default-deny + per-service NetworkPolicies, migration Jobs, PSA `restricted`). `docs/DEPLOYMENT.md` (env inventory per service, secret generation, rotation incl. `BETTER_AUTH_SECRET`/2FA impact, must-have checklist, migration order / forward-only / RLS migrator role / zero-downtime, mTLS plan reference). CI job `deploy-config`. |
+
+### Verification actually performed (P12-1, 2026-12-22, macOS arm64, Docker 29.9.3, kubectl 1.36.1)
+
+| Check | Command | Result |
+|---|---|---|
+| Compose config, dev | `docker compose config -q` | OK |
+| Compose config, prod | `docker compose -f infra/compose/docker-compose.prod.yml --env-file infra/compose/prod.env.example config -q` (placeholder secret files) | OK; rendered file: exactly 3 published ports (proxy), no `FAKE_PAYMENT_PROVIDER_ENABLED`, no inline secrets |
+| Prod stack boot | images rebuilt from current source (tag `p12smoke`, removed afterwards), `up -d --wait` with `NEXUS_SITE_ADDRESS=localhost`, ports 8088/8443 | all containers healthy; migrate-core/billing exited 0 (all migrations incl. RLS and 2FA applied by the migrator roles on an empty DB, both seeds ran); secrets mounted uid 1000 |
+| Through the proxy (https://localhost:8443, `-k`) | `/api/health/core/ready`, `/api/health/billing/ready` | 200, 200 (redis + db up) |
+| `/internal` not reachable | `/internal/v1/ping`, `/Internal/v1/ping`, `//internal/v1/ping` via proxy; `wget core-api:4100` from the proxy container | 404 x3 (proxy); connection refused from the edge network |
+| Routing | unique paths, service logs inspected | `/api/v1/public/plans`, `/orgs/x/billing`, `/admin/billing`, `/webhooks/*` -> billing-service; `/orgs/x/members`, `/api/auth`, `/orgs/x/billingfoo` -> core-api; `/` -> web; unsigned webhook POST reaches billing (400) |
+| Admin bootstrap CLI | `run --rm --entrypoint node core-api dist/cli/seed-platform-admin.js` | admin created |
+| Teardown | `docker compose ... down -v` | prod project removed; dev stack, bunnabiz, farmos untouched |
+| Kubernetes | `kubectl kustomize infra/k8s/base` and `/jobs`; `docker run ghcr.io/yannh/kubeconform:v0.6.7 -strict -kubernetes-version 1.31.0` | 31 resources valid, 0 invalid |
+| Caddyfile | `caddy validate` (caddy:2.10.2-alpine) | Valid configuration |
+| Workflow | `docker run rhysd/actionlint:1.7.7` | clean (found and fixed SC2251 `!` guards in the new job before finishing) |
+| Format | `prettier --check/--write` on touched YAML/MJS | clean |
+
+**Gaps (P12-1):** Kubernetes manifests never applied to a cluster (no server-side validation, NetworkPolicy/HPA/ingress/PSA behaviour untested; Postgres/Redis assumed managed, CIDR placeholders); Let's Encrypt issuance untested (Caddy internal CA used); `mode: 0400` on Compose secrets could not be confirmed on Docker Desktop (file showed 0600, owner uid 1000); mTLS still not implemented (plan: DEPLOYMENT §8); `BETTER_AUTH_SECRETS` versioned rotation is library-supported but unverified in this repo (documented as rehearse-in-staging); no rolling updates with plain Compose; invoices/audit-exports volumes need RWX/shared storage when scaled; web image bakes the domain (rebuild on change); Caddy health probes the admin API only; `internal` Compose network is not egress-restricted; resource limits are starting values, not load-tested; no registry push/deploy by design. The `/health/ready` probes are exposed as `/api/health/{core,billing}/{live,ready}` (existing web contract); raw `/health/*` is not routed at the edge.
+
 ## Database changes
 
 * Revision 2: single `packages/database` schema **removed** and split into `db-core` (28 models) and `db-billing` (22 models). New: `billing_accounts` (replaces `billing_profiles`; holds authoritative `entitlements_version`, org mirrors, `trial_used_at`), `billing_settings`, `inbox_events` (both), `outbox_events.traceparent` (both); `features.module_id` → `features.module_key`; `core.organizations.entitlements_version` is now a mirror. No migrations exist yet.
