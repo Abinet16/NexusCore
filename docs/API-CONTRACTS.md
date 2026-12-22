@@ -71,6 +71,7 @@ Zod schemas and TS types for every request/response below live in `@nexuscore/co
 | 403 | `MODULE_NOT_ACTIVE` | Module route but module not installed/active |
 | 403 | `PLATFORM_ROLE_REQUIRED` | `/admin/*` without platform role |
 | 403 | `EMAIL_NOT_VERIFIED` | Action requires verified email |
+| 403 | `TWO_FACTOR_REQUIRED` | Platform role on `/admin/*`, or member of an org with `security.require_2fa`, without 2FA (`meta.reason`: `platform_role` \| `organization`) |
 | 404 | `NOT_FOUND`, `ORGANIZATION_NOT_FOUND` | Missing or other-tenant resource |
 | 409 | `CONFLICT` | Unique violation (e.g. slug taken, already a member) |
 | 409 | `INVALID_STATE_TRANSITION` | e.g. cancelling an expired subscription (`meta.from`, `meta.to`) |
@@ -125,7 +126,7 @@ Legend: **Perm** = required permission (`—` = authenticated user only; `public
 
 Provided by Better Auth (not re-implemented): `POST /sign-up/email`, `POST /sign-in/email`, `POST /sign-out`, `GET /get-session`, `POST /send-verification-email`, `GET /verify-email`, `POST /request-password-reset`, `POST /reset-password`, `POST /change-password`, `POST /change-email`, `POST /update-user`, `GET /list-sessions`, `POST /revoke-session`, `POST /revoke-other-sessions`, `POST /revoke-sessions`. The frontend uses `better-auth/react` client exclusively for these. Better Auth rate limiting enabled (Redis secondary storage).
 
-These endpoints respond in Better Auth's own format (`{ code, message }`), not the `/api/v1` envelope. Codes the UI must handle: `EMAIL_NOT_VERIFIED` (403, sign-in before verification), `ACCOUNT_DISABLED` (403, sign-in of a platform-disabled user — NexusCore hook), `INVALID_EMAIL_OR_PASSWORD` (401), 429 when rate limited. Session cookie: `better-auth.session_token` (`__Secure-better-auth.session_token` when secure cookies are on). Verification and reset links point at `BETTER_AUTH_URL` (the web origin) `/api/auth/verify-email?token=…&callbackURL=…` and `/api/auth/reset-password/{token}?callbackURL=…`.
+These endpoints respond in Better Auth's own format (`{ code, message }`), not the `/api/v1` envelope. Codes the UI must handle: `EMAIL_NOT_VERIFIED` (403, sign-in before verification), `ACCOUNT_DISABLED` (403, sign-in of a platform-disabled user — NexusCore hook), `INVALID_EMAIL_OR_PASSWORD` (401), `PASSWORD_COMPROMISED` (400, sign-up/change/reset), 429 when rate limited. Two-factor (P11-4): sign-in of a 2FA account answers `200 { twoFactorRedirect: true, twoFactorMethods }` without a session; `POST /api/auth/two-factor/{enable,verify-totp,verify-backup-code,generate-backup-codes,disable}` (`INVALID_CODE` 401, `INVALID_BACKUP_CODE` 401, `TWO_FACTOR_CODE_REQUIRED` 400 on disable without `code`, `TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE` 400). `GET /api/v1/me` includes `twoFactorEnabled`. Session cookie: `better-auth.session_token` (`__Secure-better-auth.session_token` when secure cookies are on). Verification and reset links point at `BETTER_AUTH_URL` (the web origin) `/api/auth/verify-email?token=…&callbackURL=…` and `/api/auth/reset-password/{token}?callbackURL=…`.
 
 ### 6.3 Me — UsersModule / SettingsModule / NotificationsModule
 

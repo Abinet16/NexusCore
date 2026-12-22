@@ -47,7 +47,8 @@ flowchart LR
 ## 3. Controls
 
 ### 3.1 Authentication & sessions
-* Better Auth email/password; password min 10 chars, checked against a breached-password list (Have I Been Pwned k-anonymity, Phase 11) ; hashing by Better Auth (scrypt).
+* Better Auth email/password; password min 10 chars, checked against Have I Been Pwned (k-anonymity range API, `Add-Padding`, 2 s timeout, **fail-open** with a `auth_breached_password_check_unavailable` log metric; `AUTH_BREACHED_PASSWORD_CHECK`, P11-4) on sign-up, change and reset; hashing by Better Auth (scrypt).
+* TOTP two-factor (Better Auth `twoFactor`, P11-4): secrets and backup codes encrypted at rest, single-use backup codes, per-challenge attempt budget + account lock-out + `/two-factor/*` rate limit, disable needs password + code, enabling ends other sessions, all events audited. Details: AUTHORIZATION §1.2 "Two-factor".
 * Email verification required before creating orgs or accepting invitations.
 * Session cookie: `HttpOnly; Secure; SameSite=Lax; Path=/`, 7-day expiry, sliding daily; cookie cache disabled → revocation immediate.
 * Sign-in, sign-up, password reset, verification-email: rate-limited per IP and per email (Better Auth rate limiter on Redis); generic responses ("if the account exists…") to avoid enumeration.
@@ -89,7 +90,7 @@ See AUTHORIZATION.md and MULTI-TENANCY.md. Key invariants: default deny, explici
 ### 3.8 Platform administration
 * Separate `/admin` UI and `/api/v1/admin/*` routes guarded by `platformRole`; SUPPORT read-only; no tenant business data endpoints; every call audited (incl. reads of sensitive lists).
 * First platform admin created via CLI seed command only; role changes audited; an admin cannot demote themselves (prevents zero-admin state).
-* Phase 11: require 2FA for platform roles.
+* **2FA is mandatory for platform roles (P11-4, as built):** `/api/v1/admin/*` (core-api and billing-service) answers `403 TWO_FACTOR_REQUIRED` until the account has verified TOTP; there is no production bypass. Local dev / e2e enroll the seeded admin through the real endpoints with a TOTP generator (`apps/web/e2e/support/admin-2fa.ts`); the spec removes the 2FA again afterwards. Organizations can require 2FA of members (`security.require_2fa`).
 
 ### 3.9 Modules
 First-party only, compiled in; manifest validation; permission namespace enforcement; SDK-only access to core; tenant-scoped DB client; hooks in worker with timeouts. No dynamic `require`/`eval` of module code from DB or network.
