@@ -18,6 +18,7 @@ import {
 import { AppException, evaluatePermission, hashSessionToken } from '@nexuscore/service-kit';
 
 import { IdentityService } from '../../auth/application/identity.service.js';
+import { TwoFactorPolicyService } from '../../auth/application/two-factor-policy.service.js';
 import { SessionRevocationService } from '../../auth/application/session-revocation.service.js';
 import { toApiPlatformRole } from '../../auth/auth.types.js';
 import { AuthorizationService } from '../../authorization/application/authorization.service.js';
@@ -34,6 +35,7 @@ const lower = <T extends string>(v: T) => v.toLowerCase() as Lowercase<T>;
 export class OrganizationInternalService {
   constructor(
     private readonly identity: IdentityService,
+    private readonly twoFactor: TwoFactorPolicyService,
     private readonly revocation: SessionRevocationService,
     private readonly organizations: OrganizationsRepository,
     private readonly internal: OrganizationInternalRepository,
@@ -50,7 +52,14 @@ export class OrganizationInternalService {
       : 'user';
     const base = {
       authenticated: true as const,
-      user: { id: user.id, email: user.email, name: user.name, emailVerified: user.emailVerified, platformRole },
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        emailVerified: user.emailVerified,
+        platformRole,
+        twoFactorEnabled: await this.twoFactor.hasTwoFactor(user.id),
+      },
       sessionTokenHash: hashSessionToken(session.token),
       userVersion: await this.revocation.userVersion(user.id),
     };
@@ -63,6 +72,7 @@ export class OrganizationInternalService {
       id: access.id,
       status: lower(access.status) as OrganizationStatus,
       authzVersion: access.authzVersion,
+      requireTwoFactor: access.requireTwoFactor,
     };
     if (!access.membership || access.membership.status !== 'ACTIVE')
       return { ...base, organization: { ...organization, membership: null, permissions: null } };

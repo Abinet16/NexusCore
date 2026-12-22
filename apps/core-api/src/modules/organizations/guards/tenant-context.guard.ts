@@ -4,6 +4,7 @@
  *   orgId not a UUID / org missing / DELETED → 404 ORGANIZATION_NOT_FOUND
  *   no ACTIVE membership (re-read on every request) → 403 NOT_A_MEMBER (audited, outcome DENIED)
  *   org SUSPENDED and route not @AllowSuspendedOrg → 403 ORGANIZATION_SUSPENDED
+ *   org requires 2FA (`security.require_2fa`), member has none, route not @AllowWithoutTwoFactor → 403 TWO_FACTOR_REQUIRED
  * On success `req.tenant` (TenantContext) is set and the CLS store is enriched for logs/audit.
  */
 import { type CanActivate, type ExecutionContext, Inject, Injectable } from '@nestjs/common';
@@ -13,7 +14,9 @@ import { AppException, LOGGER, RequestContext } from '@nexuscore/service-kit';
 
 import { TransactionHost } from '../../../database/transaction-host.js';
 import { AuditService } from '../../audit-logs/application/audit.service.js';
+import { TwoFactorPolicyService } from '../../auth/application/two-factor-policy.service.js';
 import type { AppRequest } from '../../auth/auth.types.js';
+import { ALLOW_WITHOUT_TWO_FACTOR_KEY } from '../../auth/decorators.js';
 import { ALLOW_SUSPENDED_ORG_KEY } from '../../authorization/decorators.js';
 import { OrganizationsRepository } from '../infrastructure/organizations.repository.js';
 
@@ -30,6 +33,7 @@ export class TenantContextGuard implements CanActivate {
     private readonly organizations: OrganizationsRepository,
     private readonly transactions: TransactionHost,
     private readonly audit: AuditService,
+    private readonly twoFactor: TwoFactorPolicyService,
     @Inject(LOGGER) private readonly logger: Logger,
   ) {}
 
@@ -54,6 +58,14 @@ export class TenantContextGuard implements CanActivate {
       !this.reflector.getAllAndOverride<boolean>(ALLOW_SUSPENDED_ORG_KEY, [context.getHandler(), context.getClass()])
     )
       throw new AppException('ORGANIZATION_SUSPENDED', 'This organization is suspended.');
+    if (
+      access.requireTwoFactor &&
+      !this.reflector.getAllAndOverride<boolean>(ALLOW_WITHOUT_TWO_FACTOR_KEY, [
+        context.getHandler(),
+        context.getClass(),
+      ])
+    )
+      await this.twoFactor.assertOrganizationCompliant(principal.userId);
 
     req.tenant = {
       organizationId: access.id,

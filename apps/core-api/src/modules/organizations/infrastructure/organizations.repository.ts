@@ -30,6 +30,8 @@ export interface TenantAccessRow {
   status: OrganizationStatus;
   authzVersion: number;
   entitlementsVersion: number;
+  /** Organization setting `security.require_2fa` (P11-4). */
+  requireTwoFactor: boolean;
   membership: { id: string; status: MembershipStatus } | null;
 }
 
@@ -71,10 +73,11 @@ export class OrganizationsRepository {
         authzVersion: true,
         entitlementsVersion: true,
         memberships: { where: { userId }, select: { id: true, status: true }, take: 1 },
+        settings: { where: { key: 'security.require_2fa' }, select: { value: true }, take: 1 },
       },
     });
     if (!row) return null;
-    const { memberships, ...org } = row;
-    return { ...org, membership: memberships[0] ?? null };
+    const { memberships, settings, ...org } = row;
+    return { ...org, requireTwoFactor: settings[0]?.value === true, membership: memberships[0] ?? null };
   }
 }
