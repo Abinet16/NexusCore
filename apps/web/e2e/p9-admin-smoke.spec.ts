@@ -3,11 +3,16 @@
  * git-ignored apps/core-api/.env.local, see support/admin-credentials.ts) lists organizations, suspends and
  * reactivates an organization created by this spec; an ordinary user gets the 403 page on /admin.
  * Skipped when no seeded admin is configured (`SEED_PLATFORM_ADMIN_*` empty).
+ *
+ * P11-4: platform roles must have 2FA. The spec first proves the admin area is locked (enrollment prompt + API
+ * 403 TWO_FACTOR_REQUIRED) for the password-only admin, enrolls TOTP through the real endpoints with a test-side
+ * generator (see support/admin-2fa.ts; no bypass exists) and removes it again in `afterAll`.
  */
 import { expect, test } from '@playwright/test';
 
 import { platformAdminCredentials } from './support/admin-credentials';
-import { createOrganization, newUser, organizationId, registerAndVerify, signIn, uniqueSuffix } from './support/flows';
+import { enrollAdminTotp, passwordSignIn, recoverEnrolledAdmin, type AdminSession } from './support/admin-2fa';
+import { createOrganization, newUser, organizationId, registerAndVerify, uniqueSuffix } from './support/flows';
 
 const admin = platformAdminCredentials();
 
@@ -26,6 +31,16 @@ test.describe('platform admin', () => {
     !admin,
     'No seeded platform admin: set SEED_PLATFORM_ADMIN_EMAIL / SEED_PLATFORM_ADMIN_PASSWORD (then pnpm db:seed).',
   );
+  let adminSession: AdminSession | undefined;
+
+  test.afterAll(async ({ browser }) => {
+    if (!adminSession) return;
+    // the shared context of the test is gone: sign in again with the second factor, then remove 2FA
+    const page = await (await browser.newContext()).newPage();
+    const { twoFactor } = await passwordSignIn(page, admin!.email, admin!.password);
+    if (twoFactor) await recoverEnrolledAdmin(page, admin!.password, adminSession.secret);
+    await page.context().close();
+  });
 
   test('lists organizations, suspends and reactivates an organization', async ({ browser, request }) => {
     const suffix = uniqueSuffix();
@@ -38,7 +53,21 @@ test.describe('platform admin', () => {
     const orgId = await organizationId(ownerPage, slug);
 
     const page = await (await browser.newContext()).newPage();
-    await signIn(page, admin!.email, admin!.password);
+
+    await test.step('without 2FA the admin area is locked (prompt + API 403 TWO_FACTOR_REQUIRED)', async () => {
+      const first = await passwordSignIn(page, admin!.email, admin!.password);
+      if (first.twoFactor) await recoverEnrolledAdmin(page, admin!.password); // left over from a crashed run
+      await page.goto('/admin');
+      await expect(page.getByText('Two-factor authentication required')).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'Organizations' })).toHaveCount(0);
+      const res = await page.request.get('/api/v1/admin/organizations');
+      expect(res.status()).toBe(403);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe('TWO_FACTOR_REQUIRED');
+    });
+
+    await test.step('admin enrolls TOTP and the admin area opens', async () => {
+      adminSession = await enrollAdminTotp(page, admin!.password);
+    });
 
     await test.step('admin opens /admin and finds the organization', async () => {
       await page.goto('/admin');
