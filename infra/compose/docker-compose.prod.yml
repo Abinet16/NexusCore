@@ -170,6 +170,57 @@ services:
     logging: *logging
 
   # ---------------------------------------------------------------------------
+  # Optional logical backups (docs/OPERATIONS.md §1-3): `--profile backup`. pg_dump (custom format, both schemas, RLS,
+  # grants) + globals (roles, no passwords) + invoice/audit-export files, every NEXUS_BACKUP_INTERVAL_SECONDS, with
+  # 7 daily / 4 weekly / 12 monthly retention, into the `backups` volume. It runs as the Postgres SUPERUSER on purpose:
+  # a normal role would silently dump only the rows its RLS policies allow. The stock image has no `age`/openssl, so
+  # encryption + offsite copy happen outside (encrypted volume + restic/rclone-crypt on the host: OPERATIONS.md §2).
+  # Skip this service when Postgres is managed: use the provider's snapshots + PITR instead.
+  # ---------------------------------------------------------------------------
+  backup:
+    image: postgres:16-alpine # same major as the server (pg_dump must be >= server version)
+    profiles: ['backup']
+    restart: unless-stopped
+    entrypoint:
+      - sh
+      - -c
+      - export PGPASSWORD="$$(cat /run/secrets/postgres_superuser_password)"; exec /opt/backup/backup-loop.sh
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      NEXUS_PG_DB: nexuscore
+      NEXUS_BACKUP_DIR: /backups
+      NEXUS_BACKUP_PATHS: /data/invoices /data/audit-exports
+      NEXUS_BACKUP_RETENTION: ${NEXUS_BACKUP_RETENTION:-7 4 12}
+      NEXUS_BACKUP_INTERVAL_SECONDS: ${NEXUS_BACKUP_INTERVAL_SECONDS:-86400}
+    secrets:
+      - postgres_superuser_password
+    volumes:
+      - ../../scripts/backup:/opt/backup:ro
+      - backups:/backups # put this volume on encrypted storage and copy it offsite
+      - invoices:/data/invoices:ro
+      - audit-exports:/data/audit-exports:ro
+    networks: [internal]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+    healthcheck:
+      test: ['CMD', '/opt/backup/healthcheck.sh']
+      interval: 5m
+      timeout: 10s
+      retries: 1
+      start_period: 5m
+    deploy:
+      resources:
+        limits: { cpus: '1.00', memory: 256M }
+    logging: *logging
+
+  # ---------------------------------------------------------------------------
   # One-shot jobs. Apps start only after the migrations completed successfully.
   # ---------------------------------------------------------------------------
   migrate-core:
@@ -439,3 +490,4 @@ volumes:
   caddy-config:
   invoices: # shared by worker (renders) and billing-service (serves): use S3/RWX storage when scaling out
   audit-exports: # shared by worker (renders) and core-api (serves)
+  backups: # only used by the optional `backup` profile
