@@ -1,0 +1,145 @@
+# NexusCore alert rules. Runbook for each alert: docs/OPERATIONS.md §7 (anchor = alert name).
+# Metric source: OTel metrics via the collector (docs/OPERATIONS.md §6). Thresholds are starting values.
+groups:
+  - name: nexuscore-availability
+    rules:
+      - alert: ServiceNotReporting
+        expr: absent_over_time(nexuscore_process_uptime_seconds{service_name="nexuscore-core-api"}[3m])
+        for: 2m
+        labels: { severity: critical, service: core-api }
+        annotations:
+          summary: core-api is not reporting metrics
+          description: No `nexuscore_process_uptime_seconds` from nexuscore-core-api for 5 minutes (process down, or its OTLP export / the collector is broken).
+      - alert: ServiceNotReporting
+        expr: absent_over_time(nexuscore_process_uptime_seconds{service_name="nexuscore-billing-service"}[3m])
+        for: 2m
+        labels: { severity: critical, service: billing-service }
+        annotations:
+          summary: billing-service is not reporting metrics
+          description: No `nexuscore_process_uptime_seconds` from nexuscore-billing-service for 5 minutes.
+      - alert: ServiceNotReporting
+        expr: absent_over_time(nexuscore_process_uptime_seconds{service_name="nexuscore-worker"}[3m])
+        for: 2m
+        labels: { severity: critical, service: worker }
+        annotations:
+          summary: worker is not reporting metrics
+          description: No `nexuscore_process_uptime_seconds` from nexuscore-worker for 5 minutes (outbox relay and scheduled jobs are stopped if it is down).
+      - alert: ReadinessFailing
+        expr: sum by (service_name) (rate(nexuscore_http_server_request_duration_seconds_count{http_route="/health/ready", status_class="5xx"}[2m])) > 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: '{{ $labels.service_name }} /health/ready is answering 503'
+          description: A critical dependency (database or Redis) is failing the readiness probe.
+
+  - name: nexuscore-red
+    rules:
+      - alert: High5xxRate
+        expr: |
+          sum by (service_name) (rate(nexuscore_http_server_request_duration_seconds_count{status_class="5xx"}[5m]))
+            / sum by (service_name) (rate(nexuscore_http_server_request_duration_seconds_count[5m])) > 0.05
+          and sum by (service_name) (rate(nexuscore_http_server_request_duration_seconds_count[5m])) > 0.05
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: '{{ $labels.service_name }}: more than 5% of requests fail with 5xx'
+          description: 5xx ratio {{ $value | humanizePercentage }} over 5 minutes.
+      - alert: HighLatencyP95
+        expr: |
+          histogram_quantile(0.95, sum by (service_name, le) (rate(nexuscore_http_server_request_duration_seconds_bucket{http_route!~"/health/.*"}[5m]))) > 0.3
+          and sum by (service_name) (rate(nexuscore_http_server_request_duration_seconds_count{http_route!~"/health/.*"}[5m])) > 0.1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: '{{ $labels.service_name }}: p95 latency above 300 ms (PRD target)'
+          description: p95 is {{ $value | humanizeDuration }} over 5 minutes.
+
+  - name: nexuscore-async
+    rules:
+      - alert: OutboxBacklogAge
+        expr: nexuscore_outbox_oldest_pending_age_seconds > 300
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: 'Oldest {{ $labels.domain }} outbox event has been pending for over 5 minutes'
+          description: Age {{ $value | humanizeDuration }}. The relay is stalled or Redis/BullMQ is unreachable; cross-service effects are delayed.
+      - alert: OutboxBacklogAgeCritical
+        expr: nexuscore_outbox_oldest_pending_age_seconds > 1800
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: 'Oldest {{ $labels.domain }} outbox event has been pending for over 30 minutes'
+          description: Age {{ $value | humanizeDuration }}.
+      - alert: OutboxEventsFailed
+        expr: nexuscore_outbox_failed > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: '{{ $labels.domain }} outbox has FAILED rows (relay gave up)'
+          description: '{{ $value }} rows are in status FAILED and will not be retried automatically.'
+      - alert: QueueBacklog
+        expr: nexuscore_queue_depth{state="waiting"} > 100
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: 'Queue {{ $labels.queue }} has more than 100 waiting jobs'
+          description: '{{ $value }} jobs waiting for 10 minutes: consumers are slower than producers or stopped.'
+      - alert: QueueJobFailures
+        expr: sum by (queue) (increase(nexuscore_queue_jobs_total{outcome="failed"}[10m])) > 5
+        labels: { severity: warning }
+        annotations:
+          summary: 'Queue {{ $labels.queue }}: more than 5 failed job attempts in 10 minutes'
+          description: Look for the `job failed` warnings in the worker log.
+
+  - name: nexuscore-billing
+    rules:
+      - alert: WebhookFailureSpike
+        expr: sum by (provider) (increase(nexuscore_billing_webhook_events_total{outcome="failed"}[10m])) >= 3
+        labels: { severity: critical }
+        annotations:
+          summary: '{{ $labels.provider }} payment webhooks are failing'
+          description: '{{ $value }} webhook deliveries failed in 10 minutes. Failed events can be replayed by a platform admin.'
+      - alert: WebhookSignatureRejections
+        expr: sum by (provider) (increase(nexuscore_billing_webhook_events_total{outcome="rejected"}[10m])) > 20
+        labels: { severity: warning }
+        annotations:
+          summary: '{{ $labels.provider }}: many webhooks rejected for an invalid signature'
+          description: Wrong/rotated webhook secret, or someone probing the endpoint.
+      - alert: RenewalJobFailing
+        expr: |
+          sum by (job_name) (increase(nexuscore_queue_job_item_failures_total{job_name=~"subscription.renewal-scan|invoice.collect-scan|payment.reconcile-scan"}[30m])) > 0
+          or sum by (job_name) (increase(nexuscore_queue_jobs_total{job_name=~"subscription.renewal-scan|invoice.collect-scan|payment.reconcile-scan", outcome="failed"}[30m])) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: 'Billing job {{ $labels.job_name }} is failing'
+          description: Items or whole runs failed in the last 30 minutes; renewals/collection may not be happening.
+      - alert: RenewalScanStalled
+        expr: |
+          (sum(increase(nexuscore_queue_jobs_total{job_name="subscription.renewal-scan", outcome="completed"}[30m])) or vector(0)) == 0
+          and on() max(nexuscore_process_uptime_seconds{service_name="nexuscore-worker"}) > 1800
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: The renewal scan has not completed for 30 minutes although the worker is up
+          description: The scan runs every 5 minutes by default (BILLING_RENEWAL_SCAN_INTERVAL_MS).
+
+  - name: nexuscore-authz
+    rules:
+      - alert: AuthzCacheHitRatioLow
+        expr: |
+          sum(rate(nexuscore_authz_cache_lookups_total{cache="set", result="hit"}[10m]))
+            / sum(rate(nexuscore_authz_cache_lookups_total{cache="set"}[10m])) < 0.5
+          and sum(rate(nexuscore_authz_cache_lookups_total{cache="set"}[10m])) > 0.2
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: Authz permission-set cache hit ratio below 50%
+          description: Ratio {{ $value | humanizePercentage }} (steady state is about 100%, about 80% under heavy RBAC churn). Every miss is a database read.
+      - alert: AuthzCacheErrors
+        expr: sum(rate(nexuscore_authz_cache_lookups_total{result="error"}[5m])) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: Redis errors while reading the authz cache
+          description: Authorization still works (falls back to the database, never to allow) but latency and DB load rise.
