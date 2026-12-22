@@ -31,6 +31,15 @@ const AUTH_MESSAGES: Record<string, string> = {
   [AUTH_ERROR_CODES.INVALID_TOKEN]: 'This link is invalid or has already been used.',
   [AUTH_ERROR_CODES.TOKEN_EXPIRED]: 'This link has expired.',
   [AUTH_ERROR_CODES.USER_NOT_FOUND]: 'This link is invalid or has already been used.',
+  [AUTH_ERROR_CODES.PASSWORD_COMPROMISED]:
+    'This password appears in known data breaches. Please choose a different password.',
+  [AUTH_ERROR_CODES.INVALID_CODE]: 'That code is not correct. Check your authenticator app and try again.',
+  [AUTH_ERROR_CODES.INVALID_BACKUP_CODE]: 'That backup code is not valid or was already used.',
+  [AUTH_ERROR_CODES.INVALID_TWO_FACTOR_COOKIE]: 'Your sign-in attempt expired. Please sign in again.',
+  [AUTH_ERROR_CODES.TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE]: 'Too many incorrect codes. Please sign in again.',
+  [AUTH_ERROR_CODES.TWO_FACTOR_CODE_REQUIRED]: 'Enter a current authentication code or a backup code.',
+  [AUTH_ERROR_CODES.TOTP_ALREADY_ENABLED]: 'Two-factor authentication is already enabled.',
+  INVALID_PASSWORD: 'The password is incorrect.',
 };
 
 const API_MESSAGES: Partial<Record<ClientErrorCode, string>> = {
@@ -40,6 +49,7 @@ const API_MESSAGES: Partial<Record<ClientErrorCode, string>> = {
   ORGANIZATION_NOT_FOUND: 'This organization does not exist or you no longer have access to it.',
   ORGANIZATION_SUSPENDED: 'This organization has been suspended.',
   EMAIL_NOT_VERIFIED: 'Please verify your email address first.',
+  TWO_FACTOR_REQUIRED: 'Two-factor authentication is required. Enable it on your account to continue.',
   CONFLICT: 'This value is already taken.',
   NOT_FOUND: 'This item no longer exists. Refresh the page and try again.',
   INVITATION_EXPIRED: 'This invitation is no longer valid. Ask for a new invitation.',

@@ -11,6 +11,20 @@ export const authClientMock = {
   listSessions: jest.fn(async (): Promise<Result> => ok([])),
   revokeSession: jest.fn(async (): Promise<Result> => ok({ status: true })),
   resetPassword: jest.fn(async (): Promise<Result> => ok({ status: true })),
+  twoFactor: {
+    enable: jest.fn(async (): Promise<Result> =>
+      ok({
+        totpURI: 'otpauth://totp/NexusCore:ada%40example.test?secret=JBSWY3DPEHPK3PXP&issuer=NexusCore',
+        backupCodes: ['aaaaa-11111', 'bbbbb-22222'],
+      }),
+    ),
+    verifyTotp: jest.fn(async (): Promise<Result> => ok({ token: 't' })),
+    verifyBackupCode: jest.fn(async (): Promise<Result> => ok({ token: 't' })),
+    disable: jest.fn(async (): Promise<Result> => ok({ status: true })),
+    generateBackupCodes: jest.fn(async (): Promise<Result> =>
+      ok({ status: true, backupCodes: ['ccccc-33333', 'ddddd-44444'] }),
+    ),
+  },
 };
 
 export const authError = (status: number, code?: string, message = 'error'): Result => ({

@@ -43,6 +43,12 @@ async function unwrap<T>(call: () => Promise<AuthResult<T>>): Promise<T | null> 
   return result.data;
 }
 
+/** Sign-in answered with a second-factor challenge instead of a session. */
+export const requiresTwoFactor = (result: unknown): boolean =>
+  typeof result === 'object' &&
+  result !== null &&
+  (result as { twoFactorRedirect?: unknown }).twoFactorRedirect === true;
+
 export const authApi = {
   signUp: (input: SignUpForm, next?: string | null) =>
     unwrap(() =>
@@ -56,6 +62,20 @@ export const authApi = {
   signIn: (input: SignInForm) =>
     unwrap(() => authClient.signIn.email({ email: input.email, password: input.password })),
   signOut: () => unwrap(() => authClient.signOut()),
+  // ---- two-factor (P11-4) -------------------------------------------------------------------------------
+  /** Starts (or restarts) enrollment: `totpURI` + one-time `backupCodes`; 2FA stays off until a code verifies. */
+  twoFactorEnable: (password: string) =>
+    unwrap(() => authClient.twoFactor.enable({ password })) as Promise<{
+      totpURI: string;
+      backupCodes: string[];
+    } | null>,
+  /** Verifies a TOTP code: finishes enrollment (session) or the sign-in challenge (no session yet). */
+  twoFactorVerifyTotp: (code: string) => unwrap(() => authClient.twoFactor.verifyTotp({ code })),
+  twoFactorVerifyBackupCode: (code: string) => unwrap(() => authClient.twoFactor.verifyBackupCode({ code })),
+  twoFactorDisable: (password: string, code: string) =>
+    unwrap(() => authClient.twoFactor.disable({ password, code } as { password: string })),
+  twoFactorRegenerateBackupCodes: (password: string) =>
+    unwrap(() => authClient.twoFactor.generateBackupCodes({ password })) as Promise<{ backupCodes: string[] } | null>,
   resendVerification: (email: string, next?: string | null) =>
     unwrap(() => authClient.sendVerificationEmail({ email, callbackURL: verifyEmailCallbackPath(next) })),
   requestPasswordReset: (email: string) =>
