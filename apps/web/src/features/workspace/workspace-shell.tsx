@@ -8,6 +8,7 @@ import { ApiError } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-messages';
 import { rememberLastOrganization } from '@/lib/last-organization';
 
+import { TwoFactorRequired } from '../auth/two-factor-required';
 import { findOrganizationBySlug, useMyOrganizations, useOrganizationContext } from '../organizations/api';
 import { OrganizationSwitcher } from '../organizations/organization-switcher';
 import { NotificationBell } from '../notifications/notification-bell';
@@ -92,6 +93,12 @@ export function WorkspaceShell({ orgSlug, children }: { orgSlug: string; childre
   if (organizations.isError)
     return <LoadError error={organizations.error} retry={() => void organizations.refetch()} />;
   if (!current || lostAccess(context.error)) return <NotFound />;
+  if (context.error instanceof ApiError && context.error.code === 'TWO_FACTOR_REQUIRED')
+    return (
+      <FullPage>
+        <TwoFactorRequired reason="organization" onEnabled={() => void context.refetch()} />
+      </FullPage>
+    );
   if (!workspace) return <LoadError error={context.error} retry={() => void context.refetch()} />;
 
   return (

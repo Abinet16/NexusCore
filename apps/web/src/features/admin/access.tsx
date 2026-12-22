@@ -2,10 +2,12 @@
 
 import type { PlatformRole } from '@nexuscore/contracts';
 import { Alert, Button, Result, Spin } from 'antd';
+import { useQueryClient } from '@tanstack/react-query';
 import { createContext, type ReactNode, useContext, useMemo } from 'react';
 
 import { errorMessage } from '@/lib/error-messages';
 
+import { TwoFactorRequired } from '../auth/two-factor-required';
 import { useMe } from '../organizations/api';
 import { useRedirectWhenUnauthenticated } from '../session/use-session-actions';
 
@@ -34,6 +36,7 @@ export const accessForRole = (role: PlatformRole): PlatformAccess | null =>
  */
 export function RequirePlatformRole({ children }: { children: ReactNode }) {
   const me = useMe();
+  const queryClient = useQueryClient();
   const redirecting = useRedirectWhenUnauthenticated(me.error);
   const access = useMemo(() => (me.data ? accessForRole(me.data.platformRole) : null), [me.data]);
 
@@ -66,5 +69,8 @@ export function RequirePlatformRole({ children }: { children: ReactNode }) {
         extra={<Button href="/select-organization">Back to your organizations</Button>}
       />
     );
+  // platform roles must use 2FA (P11-4): enrollment prompt instead of pages whose API calls would answer 403
+  if (!me.data?.twoFactorEnabled)
+    return <TwoFactorRequired reason="platform_role" onEnabled={() => void queryClient.invalidateQueries()} />;
   return <PlatformAccessContext.Provider value={access}>{children}</PlatformAccessContext.Provider>;
 }
