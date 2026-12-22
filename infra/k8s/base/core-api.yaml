@@ -1,0 +1,113 @@
+# core-api: public API :4000 (web only) + internal listener :4100 (billing-service, worker only: NetworkPolicy).
+# Scale with the HPA below. Secret nexuscore-core-api, key `env` = infra/compose/secrets/core-api.env format.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: core-api
+  labels: { app.kubernetes.io/name: core-api, app.kubernetes.io/part-of: nexuscore }
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels: { app.kubernetes.io/name: core-api }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: core-api, app.kubernetes.io/part-of: nexuscore }
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: core-api
+          image: nexuscore/core-api
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: 4000 }
+            - { name: internal, containerPort: 4100 }
+          envFrom:
+            - configMapRef: { name: core-api-config }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { cpu: '1', memory: 512Mi }
+          startupProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: secrets, mountPath: /app/.env.local, subPath: env, readOnly: true }
+            - { name: audit-exports, mountPath: /data/audit-exports }
+      volumes:
+        - { name: tmp, emptyDir: { sizeLimit: 64Mi } }
+        - name: secrets
+          secret: { secretName: nexuscore-core-api, defaultMode: 288 } # 288 = 0440
+        - { name: audit-exports, persistentVolumeClaim: { claimName: audit-exports } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: core-api
+  labels: { app.kubernetes.io/name: core-api }
+spec:
+  selector: { app.kubernetes.io/name: core-api }
+  ports:
+    - { name: http, port: 4000, targetPort: http }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: core-api-internal
+  labels: { app.kubernetes.io/name: core-api }
+spec:
+  selector: { app.kubernetes.io/name: core-api }
+  ports:
+    - { name: internal, port: 4100, targetPort: internal }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: core-api
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: core-api }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: core-api
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: core-api }
+  minReplicas: 2
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300

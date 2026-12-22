@@ -1,0 +1,98 @@
+# billing-service: public API :4300 (web + ingress for webhooks) + internal listener :4200 (core-api, worker only).
+# Secret nexuscore-billing-service (service keys, BILLING_DATABASE_URL, REDIS_URL, payment-provider secrets).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: billing-service
+  labels: { app.kubernetes.io/name: billing-service, app.kubernetes.io/part-of: nexuscore }
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels: { app.kubernetes.io/name: billing-service }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: billing-service, app.kubernetes.io/part-of: nexuscore }
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: billing-service
+          image: nexuscore/billing-service
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: 4300 }
+            - { name: internal, containerPort: 4200 }
+          envFrom:
+            - configMapRef: { name: billing-service-config }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { cpu: '1', memory: 512Mi }
+          startupProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: secrets, mountPath: /app/.env.local, subPath: env, readOnly: true }
+            - { name: invoices, mountPath: /data/invoices }
+      volumes:
+        - { name: tmp, emptyDir: { sizeLimit: 64Mi } }
+        - name: secrets
+          secret: { secretName: nexuscore-billing-service, defaultMode: 288 } # 288 = 0440
+        - { name: invoices, persistentVolumeClaim: { claimName: invoices } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: billing-service
+  labels: { app.kubernetes.io/name: billing-service }
+spec:
+  selector: { app.kubernetes.io/name: billing-service }
+  ports:
+    - { name: http, port: 4300, targetPort: http }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: billing-service-internal
+  labels: { app.kubernetes.io/name: billing-service }
+spec:
+  selector: { app.kubernetes.io/name: billing-service }
+  ports:
+    - { name: internal, port: 4200, targetPort: internal }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: billing-service
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: billing-service }
