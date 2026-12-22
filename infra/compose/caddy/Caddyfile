@@ -1,0 +1,91 @@
+# =============================================================================
+# NexusCore edge — TLS terminator + path router (docs/ARCHITECTURE.md §6.1, §13; docs/DEPLOYMENT.md)
+#
+# Mirrors apps/web/src/lib/edge-routes.ts (EDGE_ROUTES) exactly, but sends API paths straight to the owning
+# service so the web container is not an API hop. Keep both in sync when a route changes.
+#
+#   /internal/**                              -> 404 here (NEVER proxied; internal listeners are not on this network)
+#   /api/health/{core,billing}/{live,ready}   -> that service's /health/{live,ready}
+#   /api/v1/orgs/:orgId/billing[/**]          -> billing-service
+#   /api/v1/public/plans[/**]                 -> billing-service
+#   /api/v1/admin/billing[/**]                -> billing-service
+#   /api/v1/webhooks[/**]                     -> billing-service (ingress-only; the web rewrite excludes it)
+#   /api/auth/**, every other /api/v1/**      -> core-api
+#   everything else                           -> web
+#
+# Client address (SECURITY-REVIEW-P11 R-2): this proxy OVERWRITES X-Forwarded-For with the TCP peer address, so
+# core-api (AUTH_TRUSTED_PROXIES = the edge subnet) sees exactly one trustworthy entry. If another LB/CDN sits in
+# front of this proxy, configure `servers { trusted_proxies static <its CIDRs> }` below and drop the header_up line.
+# Caddy matches paths case-insensitively, so /Internal/... and /API/V1/... are covered by the same rules.
+# =============================================================================
+{
+	# admin API on the container loopback only (used by the compose healthcheck)
+	admin 127.0.0.1:2019
+	email {$NEXUS_ACME_EMAIL}
+	servers {
+		timeouts {
+			read_header 10s
+			idle 2m
+		}
+	}
+}
+
+# NEXUS_SITE_ADDRESS: public host name (ACME/Let's Encrypt), or `localhost` for a local smoke test (Caddy's internal CA)
+{$NEXUS_SITE_ADDRESS} {
+	encode zstd gzip
+
+	log {
+		output stdout
+		format json
+	}
+
+	request_body {
+		max_size 12MB
+	}
+
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+
+	@internal path /internal /internal/*
+	handle @internal {
+		respond "Not Found" 404
+	}
+
+	@health_core path /api/health/core/live /api/health/core/ready
+	handle @health_core {
+		rewrite * /health/{http.request.uri.path.file}
+		reverse_proxy core-api:4000 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
+	@health_billing path /api/health/billing/live /api/health/billing/ready
+	handle @health_billing {
+		rewrite * /health/{http.request.uri.path.file}
+		reverse_proxy billing-service:4300 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
+	@billing path /api/v1/orgs/*/billing /api/v1/orgs/*/billing/* /api/v1/public/plans /api/v1/public/plans/* /api/v1/admin/billing /api/v1/admin/billing/* /api/v1/webhooks /api/v1/webhooks/*
+	handle @billing {
+		reverse_proxy billing-service:4300 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
+	@core path /api/auth/* /api/v1/*
+	handle @core {
+		reverse_proxy core-api:4000 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+
+	handle {
+		reverse_proxy web:3000 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+}
