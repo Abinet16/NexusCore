@@ -40,6 +40,8 @@ export type ResolvePrincipalResponse =
         name: string;
         emailVerified: boolean;
         platformRole: PlatformRole;
+        /** Account has verified 2FA (P11-4); absent = unknown/false for older core versions. */
+        twoFactorEnabled?: boolean;
       };
       /** SHA-256 of the session token, used as cache key component and revocation key. */
       sessionTokenHash: string;
@@ -49,6 +51,8 @@ export type ResolvePrincipalResponse =
         id: string;
         status: OrganizationStatus;
         authzVersion: number;
+        /** Organization setting `security.require_2fa` (P11-4). */
+        requireTwoFactor?: boolean;
         membership: {
           id: string;
           status: MembershipStatus;
