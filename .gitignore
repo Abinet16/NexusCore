@@ -42,3 +42,6 @@ blob-report/
 
 # local invoice PDFs (worker INVOICE_PDF_DIR)
 var/
+
+# load-test fixture (session cookies, admin TOTP secret) and results
+load/.data/
