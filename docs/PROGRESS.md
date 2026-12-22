@@ -453,6 +453,7 @@ Deviations: no Idempotency-Key enforcement (P6-2); hard meters not enforced (P5-
 | Item | State |
 |---|---|
 | P12-1 Production Compose/k8s reference, migration jobs, secrets guidance | **Done** (reference level, see gaps). Standalone `infra/compose/docker-compose.prod.yml` (project `nexuscore-prod`; Caddy 2.10.2 TLS proxy `infra/compose/caddy/Caddyfile` mirroring `EDGE_ROUTES`, `/internal/**` never routed, X-Forwarded-For overwritten, `AUTH_TRUSTED_PROXIES` = pinned edge subnet (R-2); only 80/443 published; Docker secrets for DB/Redis passwords and per-service dotenv files with Ed25519 keys, DB URLs, `BETTER_AUTH_SECRET`, provider keys; `migrate-core`/`migrate-billing` + `volume-init` gate app start; read_only/cap_drop/no-new-privileges, limits, restart, healthchecks, log rotation; `FAKE_PAYMENT_PROVIDER_ENABLED` absent). `scripts/generate-prod-secrets.mjs`. Kubernetes kustomize reference `infra/k8s/{base,jobs,examples}` (4 Deployments, Services, internal-listener Services, PDBs, core-api HPA, RWX PVCs, Ingress (only webhooks bypass web), default-deny + per-service NetworkPolicies, migration Jobs, PSA `restricted`). `docs/DEPLOYMENT.md` (env inventory per service, secret generation, rotation incl. `BETTER_AUTH_SECRET`/2FA impact, must-have checklist, migration order / forward-only / RLS migrator role / zero-downtime, mTLS plan reference). CI job `deploy-config`. |
+| P12-2 Backup/restore runbook + restore drill, monitoring dashboards & alerts | **Done** (reference level, see gaps). `scripts/backup/{backup,restore,verify,prune}.sh` (POSIX sh; pg_dump -Fc of both schemas incl. RLS/FORCE/grants, `pg_dumpall --globals-only --no-role-passwords`, Redis RDB, volume tars, manifest with exact row counts, SHA256SUMS, optional `age` encryption, upload hook, 7/4/12 retention with self-test); optional `backup` profile in the prod Compose; Redis/BullMQ persistence analysis (AOF, lost-dispatch re-queue SQL); PITR guidance. **Restore drill executed** (below). Metrics: OTel metrics via the existing observability package -> OTLP -> collector Prometheus exporter (HTTP RED histogram, outbox pending/failed/oldest age, queue depth + job outcomes + scan item failures, authz cache lookups, webhook outcomes, uptime); `monitoring` Compose profile (Prometheus v3.5.0, Grafana 12.1.0), 3 provisioned dashboards, 17 alert rules (15 alerts) with `promtool` tests; `docs/OPERATIONS.md` (runbooks, per-alert first actions); CI steps for promtool/collector/dashboards/shellcheck/prune test. |
 
 ### Verification actually performed (P12-1, 2026-12-22, macOS arm64, Docker 29.9.3, kubectl 1.36.1)
 
@@ -472,6 +473,21 @@ Deviations: no Idempotency-Key enforcement (P6-2); hard meters not enforced (P5-
 | Format | `prettier --check/--write` on touched YAML/MJS | clean |
 
 **Gaps (P12-1):** Kubernetes manifests never applied to a cluster (no server-side validation, NetworkPolicy/HPA/ingress/PSA behaviour untested; Postgres/Redis assumed managed, CIDR placeholders); Let's Encrypt issuance untested (Caddy internal CA used); `mode: 0400` on Compose secrets could not be confirmed on Docker Desktop (file showed 0600, owner uid 1000); mTLS still not implemented (plan: DEPLOYMENT §8); `BETTER_AUTH_SECRETS` versioned rotation is library-supported but unverified in this repo (documented as rehearse-in-staging); no rolling updates with plain Compose; invoices/audit-exports volumes need RWX/shared storage when scaled; web image bakes the domain (rebuild on change); Caddy health probes the admin API only; `internal` Compose network is not egress-restricted; resource limits are starting values, not load-tested; no registry push/deploy by design. The `/health/ready` probes are exposed as `/api/health/{core,billing}/{live,ready}` (existing web contract); raw `/health/*` is not routed at the edge.
+
+### Verification actually performed (P12-2, 2026-12-22, macOS arm64, Docker 29.9.3)
+
+| Check | Result |
+|---|---|
+| Restore drill (dev DB 89 MB, 57 tables -> fresh `postgres:16-alpine`) | backup 7-11 s, restore 2-3 s, `verify.sh` OK: 23 policies, 23 FORCE, migrations 7/3, 4 roles non-super non-bypass, row counts equal on 57 tables; `prisma migrate status` up to date (core + billing); runtime-role RLS smoke correct; bare-instance variant (globals + re-applied passwords) OK; negative test (deleted rows) fails verify; Redis RDB restored (31,390 keys equal); throwaway containers removed |
+| Hardened backup container | `--read-only --cap-drop ALL` `postgres:16-alpine` produced a backup + passing healthcheck |
+| Scripts | `shellcheck` (stable image) clean at warning level; `test-prune.sh` on macOS and busybox |
+| Metrics end to end | monitoring profile + core-api/billing-service/worker (on the restored DB): HTTP, outbox, queue, job, authz cache, webhook metrics all reached Prometheus; Grafana provisioned 3 dashboards and answered a datasource query; 17/17 rules loaded |
+| Defects found by the e2e run | `job` label collides with the collector's own (metric dropped) -> renamed `job_name`; fixed before finishing |
+| `promtool check rules` / `check config` / `test rules`; collector `validate`; dashboards JSON | all pass |
+| Compose | `docker compose config` dev (default + `--profile monitoring`) and prod (default + `--profile backup`) OK |
+| Workflow | `rhysd/actionlint:1.7.7` clean |
+
+**Gaps (P12-2):** see OPERATIONS §5 (drill open items) and §8: no Alertmanager/notification routing, no Prisma/DB-pool or web metrics, thresholds untuned, prod Compose/k8s do not deploy the monitoring stack, PITR documented not implemented, restore time on production-sized data unmeasured, `age`-encrypted restore and offsite hook untested, Redis total-loss behaviour of the version keys untested.
 
 ## Database changes
 
