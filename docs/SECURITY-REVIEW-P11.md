@@ -26,7 +26,7 @@ Status: **Fixed** (code/config change + regression test), **Recommendation** (op
 | R-6 | Low | Module table prefix = initials, collisions possible (`project-management` / `payment-methods` → `pm_`) | Recommendation |
 | R-7 | Low | `PLUGIN_NOTIFICATIONS` only checks that the type prefix is *a* registered module, not the caller | Recommendation |
 | R-8 | Low | Better Auth `GET /api/auth/list-sessions` returns raw session tokens to JS (HttpOnly bypass after an XSS) | Recommendation |
-| R-9 | Info | Breached-password check and platform 2FA are P11-4; RLS done in P11-2, mTLS deferred to Phase 12 (plan in SECURITY §3.10a) | Tracked |
+| R-9 | Info | Breached-password check and platform 2FA were P11-4; RLS done in P11-2, mTLS deferred to Phase 12 (plan in SECURITY §3.10a) | **Fixed (P11-4: HIBP check, TOTP 2FA, platform-role + org enforcement)**; mTLS tracked |
 | A-1 | Info | ArifPay notify token is static per secret (replayable) | Accepted |
 | A-2 | Info | Webhook provider enumeration (404 unknown vs 400 bad signature) | Accepted |
 | A-3 | Info | Compose sets `SWAGGER_ENABLED=true` for the local stack | Accepted (production default is off) |
@@ -139,7 +139,7 @@ Tests: core `security-matrix.int.test.ts:247`, billing admin matrix (casing vari
 * **R-8 Better Auth `list-sessions`** returns every session `token` of the caller to JavaScript. After an XSS this
   yields session theft that `HttpOnly` was meant to prevent. Strip `token` in an after-hook (the UI needs only
   id/ip/user agent/dates) or expose a sanitised `/me/sessions`.
-* **R-9** Breached-password check (HIBP) and platform-role 2FA: P11-4. RLS: done in P11-2; mTLS for internal traffic: plan documented, deployment in Phase 12.
+* **R-9** Breached-password check (HIBP) and platform-role 2FA: **done in P11-4** (AUTHORIZATION §1.2 "Two-factor"; residual: billing sees a changed `security.require_2fa` after ≤ 60 s, backup codes are encrypted not hashed, audit rows of 2FA events are written after the plugin's commit). RLS: done in P11-2; mTLS for internal traffic: plan documented, deployment in Phase 12.
 
 ## Accepted
 
