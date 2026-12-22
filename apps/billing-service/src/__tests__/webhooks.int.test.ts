@@ -75,7 +75,14 @@ describe('billing webhooks (P6-3)', () => {
           ? { authenticated: false }
           : {
               authenticated: true,
-              user: { id: randomUUID(), email: 'u@example.test', name: 'U', emailVerified: true, platformRole: s.role },
+              user: {
+                id: randomUUID(),
+                email: 'u@example.test',
+                name: 'U',
+                emailVerified: true,
+                platformRole: s.role,
+                twoFactorEnabled: true,
+              },
               sessionTokenHash: hashSessionToken(token),
               userVersion: 0,
               ...(body.organizationId === undefined

@@ -79,6 +79,7 @@ describe('billing invoices (P6-1)', () => {
                 name: 'U',
                 emailVerified: true,
                 platformRole: s.platformRole ?? 'user',
+                twoFactorEnabled: true,
               },
               sessionTokenHash: hashSessionToken(token),
               userVersion: 0,

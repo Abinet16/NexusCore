@@ -155,6 +155,7 @@ describe('SECURITY §4 gap tests (billing-service): route matrix, cross-tenant r
                 name: 'U',
                 emailVerified: true,
                 platformRole: s.platformRole ?? 'user',
+                twoFactorEnabled: true,
               },
               sessionTokenHash: hashSessionToken(token),
               userVersion: 0,

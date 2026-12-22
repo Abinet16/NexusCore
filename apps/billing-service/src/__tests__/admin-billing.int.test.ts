@@ -50,7 +50,12 @@ describe('platform admin billing (P9-2a)', () => {
   let provisioning: AccountProvisioningService;
   const sessions = new Map<
     string,
-    { orgId: string; perms: PermissionKey[]; platformRole?: 'user' | 'platform_support' | 'platform_admin' }
+    {
+      orgId: string;
+      perms: PermissionKey[];
+      platformRole?: 'user' | 'platform_support' | 'platform_admin';
+      twoFactorEnabled?: boolean;
+    }
   >();
   const orgIds: string[] = [];
   const YEAR = 2098;
@@ -80,6 +85,7 @@ describe('platform admin billing (P9-2a)', () => {
                 name: 'U',
                 emailVerified: true,
                 platformRole: s.platformRole ?? 'user',
+                twoFactorEnabled: s.twoFactorEnabled ?? true,
               },
               sessionTokenHash: hashSessionToken(token),
               userVersion: 0,
@@ -136,11 +142,12 @@ describe('platform admin billing (P9-2a)', () => {
   async function org(
     perms: PermissionKey[] = ['billing.read'],
     platformRole: 'user' | 'platform_support' | 'platform_admin' = 'user',
+    twoFactorEnabled = true,
   ) {
     const orgId = randomUUID();
     orgIds.push(orgId);
     const token = randomBytes(16).toString('hex');
-    sessions.set(token, { orgId, perms, platformRole });
+    sessions.set(token, { orgId, perms, platformRole, twoFactorEnabled });
     await provisioning.ensure(orgId, `Org ${orgId.slice(0, 6)}`, { type: 'system' });
     const get = async (path: string, asOrg = orgId) => {
       const res = await fetch(`${base}/orgs/${asOrg}/billing/invoices${path}`, {
@@ -189,6 +196,14 @@ describe('platform admin billing (P9-2a)', () => {
     for (const [method, path, body] of ROUTES) {
       const res = await user.call(method, path, body);
       expect([method, path, res.status, res.body.error?.code]).toEqual([method, path, 403, 'PLATFORM_ROLE_REQUIRED']);
+    }
+  });
+
+  it('platform roles without 2FA get 403 TWO_FACTOR_REQUIRED on every admin billing route (P11-4)', async () => {
+    const admin = await org([], 'platform_admin', false);
+    for (const [method, path, body] of ROUTES) {
+      const res = await admin.call(method, path, body);
+      expect([method, path, res.status, res.body.error?.code]).toEqual([method, path, 403, 'TWO_FACTOR_REQUIRED']);
     }
   });
 
