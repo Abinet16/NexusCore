@@ -280,6 +280,22 @@ jobs:
             -v "$PWD/infra/compose/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.10.2-alpine \
             caddy validate --config /etc/caddy/Caddyfile
           if grep -nE 'reverse_proxy[^{]*(:4100|:4200|\.internal)' infra/compose/caddy/Caddyfile; then echo 'internal listener routed'; exit 1; fi
+      - name: Compose config (monitoring profile)
+        run: |
+          cp .env.example .env
+          docker compose --profile monitoring config --quiet
+      - name: Monitoring config (promtool rules + unit tests, collector, dashboards)
+        run: |
+          docker run --rm -v "$PWD/infra/monitoring/prometheus:/p" -w /p --entrypoint promtool prom/prometheus:v3.5.0 check rules alerts.yml
+          docker run --rm -v "$PWD/infra/monitoring/prometheus:/p" -w /p --entrypoint promtool prom/prometheus:v3.5.0 test rules alerts.test.yml
+          docker run --rm -v "$PWD/infra/monitoring/prometheus:/etc/prometheus:ro" --entrypoint promtool prom/prometheus:v3.5.0 check config /etc/prometheus/prometheus.yml
+          docker run --rm -v "$PWD/infra/otel/collector.yaml:/etc/otelcol/config.yaml:ro" otel/opentelemetry-collector-contrib:0.120.0 validate --config=/etc/otelcol/config.yaml
+          for f in infra/monitoring/grafana/dashboards/*.json; do python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$f"; done
+      - name: Backup scripts (shellcheck, retention self-test)
+        run: |
+          docker run --rm -v "$PWD/scripts/backup:/mnt:ro" -w /mnt koalaman/shellcheck:stable -s sh -S warning -e SC2010,SC2154 -x \
+            backup.sh restore.sh verify.sh prune.sh lib.sh backup-loop.sh healthcheck.sh test-prune.sh
+          sh scripts/backup/test-prune.sh
       - name: Kubernetes manifests (kustomize build + kubeconform, strict)
         run: |
           mkdir -p "$RUNNER_TEMP/k8s"
