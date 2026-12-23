@@ -10,6 +10,7 @@ import { AppModule } from './app.module.js';
 import { BUNDLED_SERVER_MODULES } from './modules.generated.js';
 import { type CoreApiConfig, loadCoreApiConfig } from './config/core-api.config.js';
 import { AUTH_ROUTE_PREFIX_EXCLUDE } from './modules/auth/controllers/auth.controller.js';
+import { OPENAPI_INFO } from './openapi.js';
 
 async function main(): Promise<void> {
   let config: CoreApiConfig;
@@ -25,11 +26,7 @@ async function main(): Promise<void> {
     module: AppModule.forRoot(config, logger, { serverModules: BUNDLED_SERVER_MODULES }),
     config,
     logger,
-    swagger: {
-      title: 'NexusCore core-api',
-      description: 'Identity, organizations, memberships, authorization, audit, settings, notifications and modules.',
-      version: '0.1.0',
-    },
+    swagger: OPENAPI_INFO,
     globalPrefixExclude: [AUTH_ROUTE_PREFIX_EXCLUDE],
     trustedProxies: config.AUTH_TRUSTED_PROXIES,
     onShutdown: shutdownTelemetry,
