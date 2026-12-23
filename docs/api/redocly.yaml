@@ -1,0 +1,10 @@
+# Lint config of the generated OpenAPI documents (`pnpm docs:openapi:lint`). Structural errors fail the run.
+# Switched off, deliberately: the documents carry no per-operation `security` (the session-cookie scheme is declared; every
+# route except the public ones is default-deny server-side), no `servers` (deployment-specific) and most operations have
+# no `summary` (known documentation gap — they are named by operationId and tag).
+extends:
+  - minimal
+rules:
+  security-defined: off
+  no-empty-servers: off
+  operation-summary: off
