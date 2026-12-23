@@ -8,7 +8,7 @@
 # No env files or keys are baked in: config comes from the environment, service keys are mounted
 # at runtime as /app/.env.local (see infra/compose/docker-compose.yml).
 # =============================================================================
-# Alpine ships libssl3 (needed by the Prisma engines) — no package installs in any stage.
+# Alpine ships libssl3 (needed by the Prisma engines) — no package installs; the runtime stage only runs `apk upgrade`.
 ARG NODE_IMAGE=node:22-alpine
 
 FROM ${NODE_IMAGE} AS base
@@ -34,8 +34,10 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
  && rm -rf /out/src /out/test /out/.turbo /out/*.config.* /out/tsconfig*.json /out/.env.example
 
 FROM ${NODE_IMAGE} AS runtime
-# runtime needs only `node`: drop npm/corepack/yarn (smaller image, fewer scanner findings)
-RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \
+# runtime needs only `node`: drop npm/corepack/yarn (smaller image, fewer scanner findings); apk upgrade picks up
+# Alpine security fixes released after the node base image was built (e.g. busybox)
+RUN apk upgrade --no-cache \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \
       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
