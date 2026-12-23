@@ -2,7 +2,9 @@
 
 NexusCore is a reusable, multi-tenant SaaS platform foundation. It provides authentication and sessions, organizations and memberships, invitations, fine-grained RBAC, subscription plans and entitlements, provider-independent payments (Stripe, Chapa, ArifPay), invoicing, audit logs, settings, notifications and a manifest-driven module system — so business applications (school, restaurant/hotel, ERP, HR, project management, …) are built as modules instead of re-implementing the core.
 
-> **Status:** Phase 2 (Week 1 — monorepo, three-service skeleton, infrastructure, Docker, CI) implemented; M0 verification results in [docs/PROGRESS.md](docs/PROGRESS.md). No business features yet (Phase 3+).
+> **Status:** Phases 1–12 implemented (core, billing, module platform with two reference modules, admin area, hardening, deployment and operations references). Details and known gaps: [docs/PROGRESS.md](docs/PROGRESS.md).
+
+**New here?** Start with the [developer guide](docs/guides/DEVELOPER-GUIDE.md). Building a module: [BUILDING-A-MODULE](docs/guides/BUILDING-A-MODULE.md). Running an installation: [operator guide](docs/guides/OPERATOR-GUIDE.md).
 
 ## Architecture at a glance
 
@@ -23,8 +25,8 @@ Next.js (App Router) · React · TypeScript · Ant Design · Tailwind CSS · Tan
 
 ```
 apps/{web, core-api, billing-service, worker}
-packages/{contracts, db-core, db-billing, service-kit, ui, observability, config}   (plugin-sdk: Phase 8)
-plugins/                                    (example modules: Phase 10)
+packages/{contracts, db-core, db-billing, service-kit, plugin-sdk, ui, observability, config}
+plugins/{project-management, reporting}     (reference modules)
 infra/{docker, compose, otel, postgres-init}
 scripts/  e2e/  .github/workflows/  docs/
 ```
@@ -90,4 +92,9 @@ osv-scanner, Docker builds of every image and Trivy scans.
 | [Security](docs/SECURITY.md) | Threat model and controls |
 | [Roadmap](docs/DEVELOPMENT-ROADMAP.md) | Backlog, ownership, milestones, Week 1 plan |
 | [ADRs](docs/ADRs/) | Architecture decision records (0001–0015) |
+| [Developer guide](docs/guides/DEVELOPER-GUIDE.md) | Setup, daily commands, rules, troubleshooting |
+| [Building a module](docs/guides/BUILDING-A-MODULE.md) | Step-by-step module tutorial |
+| [Operator guide](docs/guides/OPERATOR-GUIDE.md) | Running an installation as platform admin |
+| [API reference](docs/api/) | Generated OpenAPI documents (`pnpm docs:openapi`) |
+| [Deployment](docs/DEPLOYMENT.md) · [Operations](docs/OPERATIONS.md) | Production references, backups, monitoring |
 | [Progress](docs/PROGRESS.md) | Phase tracking |
