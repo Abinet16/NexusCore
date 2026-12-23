@@ -76,7 +76,8 @@ export const modulesApi = (client: ApiClient = apiClient) => ({
   install: (orgId: string, key: string, input: { version?: string; configuration?: Record<string, unknown> } = {}) =>
     client.post<ModuleInstallation>(`${moduleUrl(orgId, key)}/install`, input),
   activate: (orgId: string, key: string) => client.post<ModuleInstallation>(`${moduleUrl(orgId, key)}/activate`, {}),
-  deactivate: (orgId: string, key: string) => client.post<ModuleInstallation>(`${moduleUrl(orgId, key)}/deactivate`, {}),
+  deactivate: (orgId: string, key: string) =>
+    client.post<ModuleInstallation>(`${moduleUrl(orgId, key)}/deactivate`, {}),
   uninstall: (orgId: string, key: string) =>
     client.delete<ModuleInstallation>(moduleUrl(orgId, key), { body: { confirm: true } }),
   configure: (orgId: string, key: string, values: Record<string, unknown>) =>
@@ -121,8 +122,7 @@ export const useInstallModule = (orgId: string) =>
     api.install(orgId, key, version ? { version } : {}),
   );
 
-export const useActivateModule = (orgId: string) =>
-  useTenantMutation(orgId, (key: string) => api.activate(orgId, key));
+export const useActivateModule = (orgId: string) => useTenantMutation(orgId, (key: string) => api.activate(orgId, key));
 
 export const useDeactivateModule = (orgId: string) =>
   useTenantMutation(orgId, (key: string) => api.deactivate(orgId, key));

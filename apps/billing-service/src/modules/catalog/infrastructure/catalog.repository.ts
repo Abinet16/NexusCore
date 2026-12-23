@@ -33,11 +33,7 @@ export class CatalogRepository {
 
   plans(where: { publicOnly: boolean; includeInactive?: boolean }): Promise<PlanCatalogRow[]> {
     return this.db.plan.findMany({
-      where: where.publicOnly
-        ? { isPublic: true, isActive: true }
-        : where.includeInactive
-          ? {}
-          : { isActive: true },
+      where: where.publicOnly ? { isPublic: true, isActive: true } : where.includeInactive ? {} : { isActive: true },
       select: planCatalogSelect,
       orderBy: [{ sortOrder: 'asc' }, { key: 'asc' }],
     });

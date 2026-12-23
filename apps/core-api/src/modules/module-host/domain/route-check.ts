@@ -28,7 +28,8 @@ export function moduleRouteProblems(def: ServerModuleDefinition): string[] {
       if (permissions.length === 0) problems.push(`${label}: no @RequirePermissions`);
       else
         for (const p of permissions)
-          if (!owned.has(p)) problems.push(`${label}: permission "${p}" is not declared in the manifest of "${def.manifest.id}"`);
+          if (!owned.has(p))
+            problems.push(`${label}: permission "${p}" is not declared in the manifest of "${def.manifest.id}"`);
     }
   return problems;
 }
@@ -36,5 +37,7 @@ export function moduleRouteProblems(def: ServerModuleDefinition): string[] {
 export function assertModuleRoutesDeclarePermissions(modules: readonly ServerModuleDefinition[]): void {
   const problems = modules.flatMap(moduleRouteProblems);
   if (problems.length)
-    throw new Error(`Module routes must declare their module's permissions (PLUGIN-ARCHITECTURE §8): ${problems.join('; ')}`);
+    throw new Error(
+      `Module routes must declare their module's permissions (PLUGIN-ARCHITECTURE §8): ${problems.join('; ')}`,
+    );
 }

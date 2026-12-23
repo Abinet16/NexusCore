@@ -66,7 +66,9 @@ describe('MarketplacePage', () => {
 
   it('installs a module', async () => {
     const { calls } = mockFetch(
-      routes({ [`POST ${BASE}/crm/install`]: () => jsonResponse(201, { data: { moduleKey: 'crm', status: 'installing' } }) }),
+      routes({
+        [`POST ${BASE}/crm/install`]: () => jsonResponse(201, { data: { moduleKey: 'crm', status: 'installing' } }),
+      }),
     );
     const user = userEvent.setup({ delay: null });
     renderInWorkspace(<MarketplacePage />);

@@ -49,7 +49,9 @@ export class CheckoutController {
   @HttpCode(200)
   @RequirePermissions('billing.manage')
   @UseInterceptors(IdempotencyInterceptor)
-  @ApiOperation({ summary: 'Change plan: upgrade → proration invoice + checkout; downgrade → scheduled; free → immediate' })
+  @ApiOperation({
+    summary: 'Change plan: upgrade → proration invoice + checkout; downgrade → scheduled; free → immediate',
+  })
   changePlan(
     @CurrentTenant() t: BillingTenant,
     @CurrentPrincipal() p: BillingPrincipal,

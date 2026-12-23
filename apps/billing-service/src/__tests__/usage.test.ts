@@ -36,11 +36,10 @@ function fakeRedis(initial: Record<string, string> = {}) {
 }
 
 describe('UsageService.consume', () => {
-  const make = (snap: unknown, redis = fakeRedis(), repo: Record<string, unknown> = {}) =>
-    ({
-      redis,
-      service: new UsageService({ snapshot: async () => snap } as never, repo as never, redis as never),
-    });
+  const make = (snap: unknown, redis = fakeRedis(), repo: Record<string, unknown> = {}) => ({
+    redis,
+    service: new UsageService({ snapshot: async () => snap } as never, repo as never, redis as never),
+  });
 
   it('counts soft meters past the limit', async () => {
     const { service, redis } = make(snapshotOf(false, 2));
@@ -99,7 +98,12 @@ describe('UsageFlushService', () => {
     const svc = new UsageFlushService(repo as never, redis as never);
     expect(await svc.flush()).toEqual({ scanned: 3, flushed: 1, skipped: 2 });
     expect(raiseCounter).toHaveBeenCalledWith(
-      expect.objectContaining({ organizationId: ORG, featureId: 'f1', used: 42n, periodEnd: new Date('2027-01-01T00:00:00Z') }),
+      expect.objectContaining({
+        organizationId: ORG,
+        featureId: 'f1',
+        used: 42n,
+        periodEnd: new Date('2027-01-01T00:00:00Z'),
+      }),
     );
   });
 });

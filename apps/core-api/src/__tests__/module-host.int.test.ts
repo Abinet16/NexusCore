@@ -69,13 +69,18 @@ describe('module route host (P8-4)', () => {
     const other = await newOrg('other');
     await install(org);
 
-    const get = await org.owner.client.get<{ data: { moduleKey: string; organizationId: string; coreModelBlocked: boolean } }>(items(org));
+    const get = await org.owner.client.get<{
+      data: { moduleKey: string; organizationId: string; coreModelBlocked: boolean };
+    }>(items(org));
     expect(get.status).toBe(200);
     expect(get.body.data).toMatchObject({ moduleKey: id, organizationId: org.orgId, coreModelBlocked: true });
 
     const post = await org.owner.client.post(items(org), { name: 'x' });
     expect(post.status).toBe(201);
-    const row = await api.prisma.auditLog.findFirstOrThrow({ where: { organizationId: org.orgId, action: { startsWith: 'module.' } }, orderBy: { createdAt: 'desc' } });
+    const row = await api.prisma.auditLog.findFirstOrThrow({
+      where: { organizationId: org.orgId, action: { startsWith: 'module.' } },
+      orderBy: { createdAt: 'desc' },
+    });
     expect(row.action).toBe(`module.${id}.item_created`);
 
     // member: read granted by default, write is not
@@ -115,6 +120,8 @@ describe('module route host (P8-4)', () => {
 
   it('startup fails for a module route without permission metadata', () => {
     const bad = fixtureServerModule(`bad-${randomUUID().slice(0, 8)}`, { undeclared: true });
-    expect(() => AppModule.forRoot(api.config, silentLogger, { serverModules: [bad] })).toThrow(/no @RequirePermissions/);
+    expect(() => AppModule.forRoot(api.config, silentLogger, { serverModules: [bad] })).toThrow(
+      /no @RequirePermissions/,
+    );
   });
 });

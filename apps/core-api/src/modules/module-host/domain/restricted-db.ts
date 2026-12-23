@@ -20,7 +20,9 @@ export function restrictToModuleModels<T extends object>(client: T, moduleKey: s
   return new Proxy(client, {
     get(target, prop, receiver) {
       if (typeof prop === 'string' && !allowed.has(prop))
-        throw new Error(`PLUGIN_DB: "${prop}" is not available to module "${moduleKey}" (only models of tables prefixed "${prefix}")`);
+        throw new Error(
+          `PLUGIN_DB: "${prop}" is not available to module "${moduleKey}" (only models of tables prefixed "${prefix}")`,
+        );
       return Reflect.get(target, prop, receiver);
     },
   });

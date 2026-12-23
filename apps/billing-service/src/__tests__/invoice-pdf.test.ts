@@ -2,7 +2,12 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { formatMoney, type InvoicePdfInput, pdfText, renderInvoicePdf } from '../modules/invoices/domain/invoice-pdf.js';
+import {
+  formatMoney,
+  type InvoicePdfInput,
+  pdfText,
+  renderInvoicePdf,
+} from '../modules/invoices/domain/invoice-pdf.js';
 import { invoicePdfKey, LocalInvoicePdfStore } from '../modules/invoices/infrastructure/invoice-pdf-store.js';
 
 const input: InvoicePdfInput = {

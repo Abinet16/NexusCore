@@ -44,7 +44,11 @@ export class AuditExportService {
   request(tenant: RequestTenant, filter: AuditLogFilter): Promise<AuditExportView> {
     const filters = JSON.parse(JSON.stringify(filter)) as Prisma.InputJsonValue; // Dates → ISO strings
     return this.tx.run(async (tx) => {
-      const row = await this.repository.create(tenant.organizationId, { requestedByUserId: tenant.userId, filters }, tx);
+      const row = await this.repository.create(
+        tenant.organizationId,
+        { requestedByUserId: tenant.userId, filters },
+        tx,
+      );
       await this.audit.record(tx, {
         organizationId: tenant.organizationId,
         actor: { type: 'USER', userId: tenant.userId, membershipId: tenant.membershipId },
@@ -69,7 +73,9 @@ export class AuditExportService {
     const row = await this.repository.find(tenant.organizationId, id);
     if (!row) throw notFound();
     if (row.status !== 'COMPLETED' || !row.filePath)
-      throw new AppException('CONFLICT', 'The export is not ready yet.', { meta: { status: row.status.toLowerCase() } });
+      throw new AppException('CONFLICT', 'The export is not ready yet.', {
+        meta: { status: row.status.toLowerCase() },
+      });
     const root = path.resolve(this.config.AUDIT_EXPORT_DIR);
     const file = path.resolve(root, row.filePath);
     if (!file.startsWith(root + path.sep)) throw notFound(); // never serve outside the export directory

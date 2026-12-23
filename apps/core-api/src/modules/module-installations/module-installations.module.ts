@@ -9,12 +9,7 @@ import { ModuleInstallationsRepository } from './infrastructure/module-installat
 /** ModuleInstallationsModule (P8-3): installation lifecycle, configuration and lifecycle jobs. */
 @Module({
   controllers: [ModuleInstallationsController],
-  providers: [
-    ServerModuleRegistry,
-    ModuleInstallationsRepository,
-    ModuleLifecycleRunner,
-    ModuleInstallationsService,
-  ],
+  providers: [ServerModuleRegistry, ModuleInstallationsRepository, ModuleLifecycleRunner, ModuleInstallationsService],
   exports: [ModuleInstallationsService, ModuleLifecycleRunner, ModuleInstallationsRepository, ServerModuleRegistry],
 })
 export class ModuleInstallationsModule {}

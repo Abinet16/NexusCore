@@ -24,7 +24,11 @@ export const moduleEntitlementLossHandler: CoreEventHandler = {
 
     const active = await tx.moduleInstallation.findMany({
       where: { organizationId, status: 'ACTIVE' },
-      select: { id: true, module: { select: { key: true, name: true } }, moduleVersion: { select: { version: true, manifest: true } } },
+      select: {
+        id: true,
+        module: { select: { key: true, name: true } },
+        moduleVersion: { select: { version: true, manifest: true } },
+      },
     });
     const info = active.map((i) => ({ ...i, manifest: i.moduleVersion.manifest as unknown as ModuleManifest }));
     const reasons = new Map<string, string[]>(); // module key → lost features / lost dependencies
@@ -33,13 +37,16 @@ export const moduleEntitlementLossHandler: CoreEventHandler = {
       if (hit.length) reasons.set(i.module.key, hit);
     }
     // dependents of a deactivated module cannot stay active
-    for (let grew = true; grew; ) {
+    for (let grew = true; grew;) {
       grew = false;
       for (const i of info) {
         if (reasons.has(i.module.key)) continue;
         const gone = i.manifest.dependencies.map((d) => d.id).filter((d) => reasons.has(d));
         if (gone.length) {
-          reasons.set(i.module.key, gone.map((d) => `dependency:${d}`));
+          reasons.set(
+            i.module.key,
+            gone.map((d) => `dependency:${d}`),
+          );
           grew = true;
         }
       }
@@ -58,7 +65,11 @@ export const moduleEntitlementLossHandler: CoreEventHandler = {
     }
     if (!moved.length) return;
 
-    const org = await tx.organization.update({ where: { id: organizationId }, data: { authzVersion: { increment: 1 } }, select: { authzVersion: true } });
+    const org = await tx.organization.update({
+      where: { id: organizationId },
+      data: { authzVersion: { increment: 1 } },
+      select: { authzVersion: true },
+    });
     await writeOutboxEvent(tx, {
       source: 'core-api',
       type: EVENT_TYPES.AUTHORIZATION_CHANGED,
@@ -77,7 +88,14 @@ export const moduleEntitlementLossHandler: CoreEventHandler = {
           outcome: 'SUCCESS',
           resourceType: 'module_installation',
           resourceId: i.id,
-          metadata: { moduleKey: i.module.key, version: i.moduleVersion.version, reason: 'entitlement_lost', lost: why, source: event.source, eventId: event.id },
+          metadata: {
+            moduleKey: i.module.key,
+            version: i.moduleVersion.version,
+            reason: 'entitlement_lost',
+            lost: why,
+            source: event.source,
+            eventId: event.id,
+          },
         },
       });
       await writeOutboxEvent(tx, {
@@ -86,7 +104,13 @@ export const moduleEntitlementLossHandler: CoreEventHandler = {
         aggregateType: 'module_installation',
         aggregateId: i.id,
         organizationId,
-        payload: { organizationId, moduleKey: i.module.key, version: i.moduleVersion.version, installationId: i.id, reason: 'entitlement_lost' },
+        payload: {
+          organizationId,
+          moduleKey: i.module.key,
+          version: i.moduleVersion.version,
+          installationId: i.id,
+          reason: 'entitlement_lost',
+        },
       });
     }
 

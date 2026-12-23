@@ -30,7 +30,10 @@ import { SubscriptionsService } from '../../subscriptions/application/subscripti
 import { toSubscriptionView } from '../../subscriptions/application/subscription-view.js';
 import { addInterval } from '../../subscriptions/domain/periods.js';
 import { pricePerDay, prorate } from '../../subscriptions/domain/proration.js';
-import { type PriceWithPlan, SubscriptionsRepository } from '../../subscriptions/infrastructure/subscriptions.repository.js';
+import {
+  type PriceWithPlan,
+  SubscriptionsRepository,
+} from '../../subscriptions/infrastructure/subscriptions.repository.js';
 import type { CheckoutIntent } from '../domain/checkout-intent.js';
 
 const rule = (r: string, message: string, meta: Record<string, string | number | boolean | null> = {}) =>
@@ -80,7 +83,8 @@ export class CheckoutService {
     await this.subscriptions.ensureProvisioned(organizationId);
     const live = await this.subscriptionRows.live(organizationId);
     const paidTarget = price.amountMinor > 0n;
-    if (!live || !paidTarget || live.planPriceId === price.id) return this.subscriptions.changePlan(organizationId, price.id, ctx.actor);
+    if (!live || !paidTarget || live.planPriceId === price.id)
+      return this.subscriptions.changePlan(organizationId, price.id, ctx.actor);
 
     const status = toStatus(live.status);
     if (this.startsNewPaid(live)) {
@@ -132,7 +136,8 @@ export class CheckoutService {
   ): Promise<{ checkout: CheckoutResponse; invoice: InvoiceView }> {
     const now = new Date();
     const currencyChanged = price.currency !== live.currency;
-    const intervalChanged = price.interval !== live.planPrice.interval || price.intervalCount !== live.planPrice.intervalCount;
+    const intervalChanged =
+      price.interval !== live.planPrice.interval || price.intervalCount !== live.planPrice.intervalCount;
     const restartPeriod = currencyChanged || intervalChanged; // BILLING §7: new period starting now
     const newEnd = restartPeriod ? addInterval(now, price.interval, price.intervalCount) : live.currentPeriodEnd;
     const items: Parameters<InvoicesService['createDraftWithItems']>[0]['items'] = [];
@@ -155,10 +160,19 @@ export class CheckoutService {
       net = p.netMinor;
       if (p.creditMinor > 0) {
         items.push(
-          this.line('PRORATION', `Unused time on ${live.plan.name}`, -p.creditMinor, live.planPriceId, now, live.currentPeriodEnd),
+          this.line(
+            'PRORATION',
+            `Unused time on ${live.plan.name}`,
+            -p.creditMinor,
+            live.planPriceId,
+            now,
+            live.currentPeriodEnd,
+          ),
         );
       }
-      items.push(this.line('PRORATION', `${price.plan.name} (${price.currency})`, p.chargeMinor, price.id, now, newEnd));
+      items.push(
+        this.line('PRORATION', `${price.plan.name} (${price.currency})`, p.chargeMinor, price.id, now, newEnd),
+      );
     }
     if (net <= 0) {
       throw rule(BILLING_RULES.PRORATION_NOT_POSITIVE, 'The prorated amount to charge is not positive.', {
@@ -174,7 +188,15 @@ export class CheckoutService {
       restartPeriod,
     };
     const draft = await this.invoices.createDraftWithItems(
-      { organizationId, subscriptionId: live.id, currency: price.currency, items, periodStart: now, periodEnd: newEnd, metadata: { intent } },
+      {
+        organizationId,
+        subscriptionId: live.id,
+        currency: price.currency,
+        items,
+        periodStart: now,
+        periodEnd: newEnd,
+        metadata: { intent },
+      },
       ctx.actor,
     );
     return this.finaliseAndPay(organizationId, draft.id, price, urls, ctx);
@@ -217,13 +239,20 @@ export class CheckoutService {
           action: 'billing.checkout_started',
           resourceType: 'invoice',
           resourceId: invoice.id,
-          metadata: { planPriceId: price.id, paymentId: checkout.paymentId, totalMinor: invoice.totalMinor, currency: invoice.currency },
+          metadata: {
+            planPriceId: price.id,
+            paymentId: checkout.paymentId,
+            totalMinor: invoice.totalMinor,
+            currency: invoice.currency,
+          },
         }),
       );
       return { checkout, invoice };
     } catch (err) {
       // never leave an unpayable-looking invoice behind when the provider could not start the checkout
-      await this.invoices.void(organizationId, invoice.id, ctx.actor, new Date(), 'checkout_failed').catch(() => undefined);
+      await this.invoices
+        .void(organizationId, invoice.id, ctx.actor, new Date(), 'checkout_failed')
+        .catch(() => undefined);
       throw err;
     }
   }
@@ -232,11 +261,39 @@ export class CheckoutService {
     live: Parameters<typeof toSubscriptionView>[0],
     { checkout, invoice }: { checkout: CheckoutResponse; invoice: InvoiceView },
   ): ChangePlanResponse {
-    const { id, number, status, currency, totalMinor, amountPaidMinor, amountDueMinor, periodStart, periodEnd, issuedAt, dueAt, paidAt, createdAt } = invoice;
+    const {
+      id,
+      number,
+      status,
+      currency,
+      totalMinor,
+      amountPaidMinor,
+      amountDueMinor,
+      periodStart,
+      periodEnd,
+      issuedAt,
+      dueAt,
+      paidAt,
+      createdAt,
+    } = invoice;
     return {
       subscription: toSubscriptionView(live),
       effective: 'immediate',
-      invoice: { id, number, status, currency, totalMinor, amountPaidMinor, amountDueMinor, periodStart, periodEnd, issuedAt, dueAt, paidAt, createdAt },
+      invoice: {
+        id,
+        number,
+        status,
+        currency,
+        totalMinor,
+        amountPaidMinor,
+        amountDueMinor,
+        periodStart,
+        periodEnd,
+        issuedAt,
+        dueAt,
+        paidAt,
+        createdAt,
+      },
       checkoutUrl: checkout.checkoutUrl,
       checkout,
     };

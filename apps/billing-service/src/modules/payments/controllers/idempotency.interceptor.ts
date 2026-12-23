@@ -23,11 +23,21 @@ const canonical = (v: unknown): unknown =>
   Array.isArray(v)
     ? v.map(canonical)
     : v && typeof v === 'object'
-      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => [k, canonical(x)]))
+      ? Object.fromEntries(
+          Object.entries(v as Record<string, unknown>)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([k, x]) => [k, canonical(x)]),
+        )
       : v;
 
 export const requestHash = (method: string, path: string, body: unknown): string =>
-  createHash('sha256').update(method).update('\n').update(path).update('\n').update(JSON.stringify(canonical(body ?? {}))).digest('hex');
+  createHash('sha256')
+    .update(method)
+    .update('\n')
+    .update(path)
+    .update('\n')
+    .update(JSON.stringify(canonical(body ?? {})))
+    .digest('hex');
 
 @Injectable()
 export class IdempotencyInterceptor implements NestInterceptor {
@@ -55,14 +65,27 @@ export class IdempotencyInterceptor implements NestInterceptor {
 
     await this.db.idempotencyKey.deleteMany({ where: { scope, key, expiresAt: { lte: now } } });
     const created = await this.db.idempotencyKey.createMany({
-      data: [{ scope, key, method: req.method, path, requestHash: hash, lockedUntil, expiresAt: new Date(now.getTime() + TTL_MS) }],
+      data: [
+        {
+          scope,
+          key,
+          method: req.method,
+          path,
+          requestHash: hash,
+          lockedUntil,
+          expiresAt: new Date(now.getTime() + TTL_MS),
+        },
+      ],
       skipDuplicates: true,
     });
     if (created.count === 0) {
       const existing = await this.db.idempotencyKey.findUnique({ where: { scope_key: { scope, key } } });
       if (existing) {
         if (existing.requestHash !== hash) {
-          throw new AppException('IDEMPOTENCY_KEY_REUSED', 'Idempotency-Key was already used with a different request.');
+          throw new AppException(
+            'IDEMPOTENCY_KEY_REUSED',
+            'Idempotency-Key was already used with a different request.',
+          );
         }
         if (existing.responseStatus !== null) {
           res.setHeader('Idempotent-Replayed', 'true');
@@ -74,7 +97,11 @@ export class IdempotencyInterceptor implements NestInterceptor {
           where: { scope, key, responseStatus: null, OR: [{ lockedUntil: null }, { lockedUntil: { lt: now } }] },
           data: { lockedUntil },
         });
-        if (took.count === 0) throw new AppException('IDEMPOTENCY_IN_PROGRESS', 'A request with this Idempotency-Key is still being processed.');
+        if (took.count === 0)
+          throw new AppException(
+            'IDEMPOTENCY_IN_PROGRESS',
+            'A request with this Idempotency-Key is still being processed.',
+          );
       }
     }
     try {

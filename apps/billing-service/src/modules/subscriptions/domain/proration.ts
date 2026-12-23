@@ -54,7 +54,10 @@ export function prorate(input: ProrationInput): ProrationResult {
   const periodMs = input.periodEnd.getTime() - input.periodStart.getTime();
   if (!(periodMs > 0)) throw new RangeError('periodEnd must be after periodStart.');
   const totalDays = Math.ceil(periodMs / DAY_MS);
-  const remainingDays = Math.min(totalDays, Math.max(0, Math.ceil((input.periodEnd.getTime() - input.now.getTime()) / DAY_MS)));
+  const remainingDays = Math.min(
+    totalDays,
+    Math.max(0, Math.ceil((input.periodEnd.getTime() - input.now.getTime()) / DAY_MS)),
+  );
   const creditMinor = mulDivHalfUp(input.oldAmountMinor, remainingDays, totalDays);
   const chargeMinor = input.restartPeriod
     ? input.newAmountMinor

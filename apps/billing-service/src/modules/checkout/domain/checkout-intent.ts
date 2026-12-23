@@ -24,7 +24,8 @@ const isStr = (v: unknown): v is string => typeof v === 'string' && v.length > 0
 export function parseIntent(metadata: unknown): CheckoutIntent | null {
   const raw = (metadata as { intent?: Record<string, unknown> } | null)?.intent;
   if (!raw || typeof raw !== 'object') return null;
-  if (raw.kind === 'new_subscription' && isStr(raw.planPriceId)) return { kind: 'new_subscription', planPriceId: raw.planPriceId };
+  if (raw.kind === 'new_subscription' && isStr(raw.planPriceId))
+    return { kind: 'new_subscription', planPriceId: raw.planPriceId };
   if (raw.kind === 'upgrade' && isStr(raw.planPriceId) && isStr(raw.fromPlanPriceId) && isStr(raw.subscriptionId)) {
     return {
       kind: 'upgrade',

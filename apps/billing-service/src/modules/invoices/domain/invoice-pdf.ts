@@ -106,7 +106,8 @@ export function renderInvoicePdf(input: InvoicePdfInput): Buffer {
   let y = PAGE_H - MARGIN;
   let content = '';
   for (const line of lines.slice(0, maxLines)) {
-    if (line.text) content += `BT /${line.bold ? 'F2' : 'F1'} ${line.size} Tf ${line.x} ${y} Td (${pdfText(line.text)}) Tj ET\n`;
+    if (line.text)
+      content += `BT /${line.bold ? 'F2' : 'F1'} ${line.size} Tf ${line.x} ${y} Td (${pdfText(line.text)}) Tj ET\n`;
     y -= Math.max(LINE_H, line.size + 4);
   }
   const objects = [

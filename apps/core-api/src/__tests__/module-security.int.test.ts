@@ -46,9 +46,18 @@ describe('unauthorized module installation (security #9)', () => {
     expect((await org.owner.client.post(`${org.base}/modules/${id}/install`, {})).status).toBe(201);
     await runner.idle();
   };
-  const installationCount = (orgId: string) => api.prisma.moduleInstallation.count({ where: { organizationId: orgId } });
+  const installationCount = (orgId: string) =>
+    api.prisma.moduleInstallation.count({ where: { organizationId: orgId } });
   const deniedAudits = (orgId: string, userId: string, permission: string) =>
-    api.prisma.auditLog.count({ where: { organizationId: orgId, action: 'authorization.denied', outcome: 'DENIED', actorUserId: userId, resourceId: permission } });
+    api.prisma.auditLog.count({
+      where: {
+        organizationId: orgId,
+        action: 'authorization.denied',
+        outcome: 'DENIED',
+        actorUserId: userId,
+        resourceId: permission,
+      },
+    });
 
   beforeAll(async () => {
     api = await startCoreApi({}, { manifests: [mod.manifest, dep], serverModules: [mod] });
@@ -80,17 +89,22 @@ describe('unauthorized module installation (security #9)', () => {
     const un = await member.client.request<Err>('DELETE', `${org.base}/modules/${id}`, { confirm: true });
     expect(un.status).toBe(403);
     expect(await deniedAudits(org.orgId, member.userId, 'modules.install')).toBe(2);
-    expect((await org.owner.client.get<{ data: { status: string } }>(`${org.base}/modules/${id}`)).body.data.status).toBe('active');
+    expect(
+      (await org.owner.client.get<{ data: { status: string } }>(`${org.base}/modules/${id}`)).body.data.status,
+    ).toBe('active');
   });
 
   it('a DENY override on modules.install beats the admin role grant; the DENY is lifted on removal', async () => {
     const org = await newOrg('deny-override');
     const admin = await addMember(api, org, 'ovr-admin', ['admin']);
-    const ov = await org.owner.client.put<{ data: { id: string } }>(`${org.base}/members/${admin.membershipId}/overrides`, {
-      permissionKey: 'modules.install',
-      effect: 'deny',
-      reason: 'security test',
-    });
+    const ov = await org.owner.client.put<{ data: { id: string } }>(
+      `${org.base}/members/${admin.membershipId}/overrides`,
+      {
+        permissionKey: 'modules.install',
+        effect: 'deny',
+        reason: 'security test',
+      },
+    );
     expect(ov.status).toBe(200);
     const res = await admin.client.post<Err>(`${org.base}/modules/${id}/install`, {});
     expect(res.status).toBe(403);
@@ -113,7 +127,10 @@ describe('unauthorized module installation (security #9)', () => {
     });
     expect(role.status).toBe(201);
     const user = await addMember(api, org, 'manager', ['member']);
-    expect((await org.owner.client.post(`${org.base}/members/${user.membershipId}/roles`, { roleId: role.body.data.id })).status).toBe(201);
+    expect(
+      (await org.owner.client.post(`${org.base}/members/${user.membershipId}/roles`, { roleId: role.body.data.id }))
+        .status,
+    ).toBe(201);
 
     const cfg = await user.client.put(`${org.base}/modules/${id}/configuration`, { values: {} });
     expect(cfg.status).toBe(200);
@@ -123,12 +140,18 @@ describe('unauthorized module installation (security #9)', () => {
     const un = await user.client.request<Err>('DELETE', `${org.base}/modules/${id}`, { confirm: true });
     expect(un.status).toBe(403);
     expect(un.body.error.meta).toMatchObject({ permission: 'modules.install' });
-    expect((await org.owner.client.get<{ data: { status: string } }>(`${org.base}/modules/${id}`)).body.data.status).toBe('active');
+    expect(
+      (await org.owner.client.get<{ data: { status: string } }>(`${org.base}/modules/${id}`)).body.data.status,
+    ).toBe('active');
 
     // and install (of a module that is not installed yet) is denied too
     const org2 = await newOrg('manage-only2');
     const u2 = await addMember(api, org2, 'manager2', ['member']);
-    const r2 = await org2.owner.client.post<{ data: { id: string } }>(`${org2.base}/roles`, { key: 'modmanager', name: 'Module manager', permissionKeys: ['modules.read', 'modules.manage'] });
+    const r2 = await org2.owner.client.post<{ data: { id: string } }>(`${org2.base}/roles`, {
+      key: 'modmanager',
+      name: 'Module manager',
+      permissionKeys: ['modules.read', 'modules.manage'],
+    });
     await org2.owner.client.post(`${org2.base}/members/${u2.membershipId}/roles`, { roleId: r2.body.data.id });
     expect((await u2.client.post(`${org2.base}/modules/${id}/install`, {})).status).toBe(403);
     expect(await installationCount(org2.orgId)).toBe(0);
@@ -214,18 +237,34 @@ describe('unauthorized module installation (security #9)', () => {
   it('grant ceiling: an actor lacking an ACTIVE module permission cannot grant it via role creation or assignment (owner can)', async () => {
     const org = await newOrg('ceiling');
     await install(org);
-    const perms = (await org.owner.client.get<{ data: { key: string }[] }>(`${org.base}/permissions`)).body.data.map((p) => p.key);
+    const perms = (await org.owner.client.get<{ data: { key: string }[] }>(`${org.base}/permissions`)).body.data.map(
+      (p) => p.key,
+    );
     const core = perms.filter((k) => !k.startsWith(`${id}.`));
-    const mgr = await org.owner.client.post<{ data: { id: string } }>(`${org.base}/roles`, { key: 'coreonly', name: 'Core only', permissionKeys: core });
+    const mgr = await org.owner.client.post<{ data: { id: string } }>(`${org.base}/roles`, {
+      key: 'coreonly',
+      name: 'Core only',
+      permissionKeys: core,
+    });
     expect(mgr.status).toBe(201);
     const x = await addMember(api, org, 'ceil-x', ['member']);
-    expect((await org.owner.client.post(`${org.base}/members/${x.membershipId}/roles`, { roleId: mgr.body.data.id })).status).toBe(201);
+    expect(
+      (await org.owner.client.post(`${org.base}/members/${x.membershipId}/roles`, { roleId: mgr.body.data.id })).status,
+    ).toBe(201);
 
     // member role gives items.read only; items.write is held by nobody but owner/admin
-    const create = await x.client.post<Err>(`${org.base}/roles`, { key: 'sneaky', name: 'Sneaky', permissionKeys: [`${id}.items.write`] });
+    const create = await x.client.post<Err>(`${org.base}/roles`, {
+      key: 'sneaky',
+      name: 'Sneaky',
+      permissionKeys: [`${id}.items.write`],
+    });
     expect(create.status).toBe(422);
     expect(create.body.error.code).toBe('PRIVILEGE_ESCALATION');
-    const ok = await org.owner.client.post(`${org.base}/roles`, { key: 'legit', name: 'Legit', permissionKeys: [`${id}.items.write`] });
+    const ok = await org.owner.client.post(`${org.base}/roles`, {
+      key: 'legit',
+      name: 'Legit',
+      permissionKeys: [`${id}.items.write`],
+    });
     expect(ok.status).toBe(201);
     expect(await api.prisma.role.count({ where: { organizationId: org.orgId, key: 'sneaky' } })).toBe(0);
   });

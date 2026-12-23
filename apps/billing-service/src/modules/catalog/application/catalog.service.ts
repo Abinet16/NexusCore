@@ -42,9 +42,7 @@ export class CatalogService {
   }
 
   async adminPlans(includeInactive: boolean): Promise<PublicPlan[]> {
-    return (await this.catalog.plans({ publicOnly: false, includeInactive })).map((p) =>
-      toPublicPlan(p),
-    );
+    return (await this.catalog.plans({ publicOnly: false, includeInactive })).map((p) => toPublicPlan(p));
   }
 
   async plansFor(currentPlanKey: string | null, currency?: string): Promise<PlanWithPrices[]> {

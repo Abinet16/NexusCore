@@ -21,7 +21,12 @@ describe('prorate (BILLING §7)', () => {
   });
 
   it('last day: a started day counts as unused (ceil), rounding half-up', () => {
-    const r = prorate({ ...base, oldAmountMinor: 1000, newAmountMinor: 2500, now: new Date('2026-06-30T10:00:00.000Z') });
+    const r = prorate({
+      ...base,
+      oldAmountMinor: 1000,
+      newAmountMinor: 2500,
+      now: new Date('2026-06-30T10:00:00.000Z'),
+    });
     expect(r.remainingDays).toBe(1);
     expect(r.creditMinor).toBe(33); // 1000/30 = 33.33
     expect(r.chargeMinor).toBe(83); // 2500/30 = 83.33
@@ -31,15 +36,25 @@ describe('prorate (BILLING §7)', () => {
   it('at or after the period end nothing remains', () => {
     const r = prorate({ ...base, oldAmountMinor: 3000, newAmountMinor: 9000, now: d('2026-07-01') });
     expect(r).toMatchObject({ remainingDays: 0, creditMinor: 0, chargeMinor: 0, netMinor: 0 });
-    expect(prorate({ ...base, oldAmountMinor: 3000, newAmountMinor: 9000, now: d('2026-08-01') }).remainingDays).toBe(0);
+    expect(prorate({ ...base, oldAmountMinor: 3000, newAmountMinor: 9000, now: d('2026-08-01') }).remainingDays).toBe(
+      0,
+    );
   });
 
   it('before the period start is clamped to the full period', () => {
-    expect(prorate({ ...base, oldAmountMinor: 3000, newAmountMinor: 9000, now: d('2026-05-01') }).remainingDays).toBe(30);
+    expect(prorate({ ...base, oldAmountMinor: 3000, newAmountMinor: 9000, now: d('2026-05-01') }).remainingDays).toBe(
+      30,
+    );
   });
 
   it('monthly → annual restarts the period: full new price, credit for the unused old month', () => {
-    const r = prorate({ ...base, oldAmountMinor: 3000, newAmountMinor: 30000, now: d('2026-06-16'), restartPeriod: true });
+    const r = prorate({
+      ...base,
+      oldAmountMinor: 3000,
+      newAmountMinor: 30000,
+      now: d('2026-06-16'),
+      restartPeriod: true,
+    });
     expect(r).toMatchObject({ creditMinor: 1500, chargeMinor: 30000, netMinor: 28500 });
   });
 
@@ -59,14 +74,25 @@ describe('prorate (BILLING §7)', () => {
   });
 
   it('rejects currency mismatch, bad periods and non-integer amounts', () => {
-    expect(() => prorate({ ...base, newCurrency: 'ETB', oldAmountMinor: 1, newAmountMinor: 2, now: d('2026-06-10') })).toThrow(/currenc/);
-    expect(() => prorate({ ...base, periodEnd: base.periodStart, oldAmountMinor: 1, newAmountMinor: 2, now: d('2026-06-10') })).toThrow(RangeError);
-    expect(() => prorate({ ...base, oldAmountMinor: 1.5, newAmountMinor: 2, now: d('2026-06-10') })).toThrow(RangeError);
+    expect(() =>
+      prorate({ ...base, newCurrency: 'ETB', oldAmountMinor: 1, newAmountMinor: 2, now: d('2026-06-10') }),
+    ).toThrow(/currenc/);
+    expect(() =>
+      prorate({ ...base, periodEnd: base.periodStart, oldAmountMinor: 1, newAmountMinor: 2, now: d('2026-06-10') }),
+    ).toThrow(RangeError);
+    expect(() => prorate({ ...base, oldAmountMinor: 1.5, newAmountMinor: 2, now: d('2026-06-10') })).toThrow(
+      RangeError,
+    );
     expect(() => prorate({ ...base, oldAmountMinor: -1, newAmountMinor: 2, now: d('2026-06-10') })).toThrow(RangeError);
   });
 
   it('handles large amounts without precision loss', () => {
-    const r = prorate({ ...base, oldAmountMinor: 9_000_000_000_000, newAmountMinor: 9_000_000_000_000, now: d('2026-06-16') });
+    const r = prorate({
+      ...base,
+      oldAmountMinor: 9_000_000_000_000,
+      newAmountMinor: 9_000_000_000_000,
+      now: d('2026-06-16'),
+    });
     expect(r.creditMinor).toBe(4_500_000_000_000);
   });
 });
@@ -80,8 +106,13 @@ describe('pricePerDay', () => {
 
 describe('parseIntent', () => {
   it('reads only well-formed intents', () => {
-    expect(parseIntent({ intent: { kind: 'new_subscription', planPriceId: 'p' } })).toEqual({ kind: 'new_subscription', planPriceId: 'p' });
-    expect(parseIntent({ intent: { kind: 'upgrade', planPriceId: 'p', fromPlanPriceId: 'f', subscriptionId: 's' } })).toMatchObject({ restartPeriod: false });
+    expect(parseIntent({ intent: { kind: 'new_subscription', planPriceId: 'p' } })).toEqual({
+      kind: 'new_subscription',
+      planPriceId: 'p',
+    });
+    expect(
+      parseIntent({ intent: { kind: 'upgrade', planPriceId: 'p', fromPlanPriceId: 'f', subscriptionId: 's' } }),
+    ).toMatchObject({ restartPeriod: false });
     expect(parseIntent({ intent: { kind: 'upgrade', planPriceId: 'p' } })).toBeNull();
     expect(parseIntent(null)).toBeNull();
   });

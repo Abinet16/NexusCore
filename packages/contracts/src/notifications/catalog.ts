@@ -22,14 +22,44 @@ export interface NotificationTypeDefinition {
 const BOTH = NOTIFICATION_CHANNELS;
 
 export const NOTIFICATION_TYPES: readonly NotificationTypeDefinition[] = [
-  { key: 'billing.invoice_payment_due', label: 'Invoice payment due', description: 'An invoice is about to fall due.', channels: BOTH },
-  { key: 'billing.payment_failed', label: 'Payment failed', description: 'A payment for your organization failed.', channels: BOTH },
-  { key: 'billing.payment_overdue', label: 'Payment overdue', description: 'A subscription payment is overdue.', channels: BOTH },
-  { key: 'billing.subscription_suspended', label: 'Subscription suspended', description: 'A subscription was suspended for non-payment.', channels: BOTH },
+  {
+    key: 'billing.invoice_payment_due',
+    label: 'Invoice payment due',
+    description: 'An invoice is about to fall due.',
+    channels: BOTH,
+  },
+  {
+    key: 'billing.payment_failed',
+    label: 'Payment failed',
+    description: 'A payment for your organization failed.',
+    channels: BOTH,
+  },
+  {
+    key: 'billing.payment_overdue',
+    label: 'Payment overdue',
+    description: 'A subscription payment is overdue.',
+    channels: BOTH,
+  },
+  {
+    key: 'billing.subscription_suspended',
+    label: 'Subscription suspended',
+    description: 'A subscription was suspended for non-payment.',
+    channels: BOTH,
+  },
   { key: 'billing.trial_ended', label: 'Trial ended', description: 'A subscription trial ended.', channels: BOTH },
-  { key: 'membership.removed', label: 'Removed from an organization', description: 'You were removed from an organization.', channels: BOTH },
+  {
+    key: 'membership.removed',
+    label: 'Removed from an organization',
+    description: 'You were removed from an organization.',
+    channels: BOTH,
+  },
   // the invitation email itself is always sent by the invitation flow; only the in-app entry is optional
-  { key: 'invitation.received', label: 'Invitation received', description: 'You were invited to an organization.', channels: ['in_app'] },
+  {
+    key: 'invitation.received',
+    label: 'Invitation received',
+    description: 'You were invited to an organization.',
+    channels: ['in_app'],
+  },
 ];
 
 const BY_KEY = new Map(NOTIFICATION_TYPES.map((t) => [t.key, t]));

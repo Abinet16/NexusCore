@@ -3,8 +3,15 @@
  * state (money received after an expiry/failure must still be applied); refunded states are never overwritten.
  */
 export type PaymentState =
-  | 'PENDING' | 'REQUIRES_ACTION' | 'PROCESSING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'EXPIRED'
-  | 'REFUNDED' | 'PARTIALLY_REFUNDED';
+  | 'PENDING'
+  | 'REQUIRES_ACTION'
+  | 'PROCESSING'
+  | 'SUCCEEDED'
+  | 'FAILED'
+  | 'CANCELLED'
+  | 'EXPIRED'
+  | 'REFUNDED'
+  | 'PARTIALLY_REFUNDED';
 
 const ALLOWED: Record<PaymentState, readonly PaymentState[]> = {
   PENDING: ['REQUIRES_ACTION', 'PROCESSING', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'EXPIRED'],

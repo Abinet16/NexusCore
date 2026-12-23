@@ -24,8 +24,19 @@ import type { BillingDbTransaction } from '../../../domain/billing-event-handler
 import { BillingTransactionHost } from '../../../domain/tokens.js';
 import { PaidInvoiceIntentService } from '../../checkout/application/paid-invoice-intent.service.js';
 import { EntitlementsVersionPublisher } from '../../entitlements/infrastructure/entitlements-version.adapter.js';
-import { actorUserIdOf, type BillingActor, eventActorOf, requestAudit, SYSTEM_ACTOR } from '../../shared/billing-actor.js';
-import { attemptKey, attemptKeyPrefix, isAttemptDue, MAX_COLLECTION_ATTEMPTS } from '../../renewals/domain/renewal-schedule.js';
+import {
+  actorUserIdOf,
+  type BillingActor,
+  eventActorOf,
+  requestAudit,
+  SYSTEM_ACTOR,
+} from '../../shared/billing-actor.js';
+import {
+  attemptKey,
+  attemptKeyPrefix,
+  isAttemptDue,
+  MAX_COLLECTION_ATTEMPTS,
+} from '../../renewals/domain/renewal-schedule.js';
 import { canTransitionPayment, isOpenPayment, type PaymentState, toPaymentState } from '../domain/payment-state.js';
 import { PaymentProviderRegistry } from '../domain/provider-registry.js';
 import { type PaymentRow, PaymentsRepository, type RefundRow } from '../infrastructure/payments.repository.js';
@@ -103,17 +114,27 @@ export class PaymentsService {
   ) {}
 
   /** Creates a PENDING attempt for an OPEN invoice and starts a provider checkout. */
-  async pay(organizationId: string, invoiceId: string, req: PayInvoiceRequest, ctx: PayContext): Promise<CheckoutResponse> {
+  async pay(
+    organizationId: string,
+    invoiceId: string,
+    req: PayInvoiceRequest,
+    ctx: PayContext,
+  ): Promise<CheckoutResponse> {
     const provider = req.provider ? this.registry.get(req.provider) : undefined;
     const invoiceNotFound = () => new AppException('NOT_FOUND', 'Invoice not found.');
 
     const prepared = await this.tx.run(async (tx) => {
-      if (!UUID.test(invoiceId) || !(await this.repo.lockInvoice(tx, organizationId, invoiceId))) throw invoiceNotFound();
+      if (!UUID.test(invoiceId) || !(await this.repo.lockInvoice(tx, organizationId, invoiceId)))
+        throw invoiceNotFound();
       const invoice = (await this.repo.invoice(tx, organizationId, invoiceId))!;
       if (invoice.status !== 'OPEN') {
-        throw new AppException('INVALID_STATE_TRANSITION', `Invoice is ${invoice.status.toLowerCase()} and cannot be paid.`, {
-          meta: { from: invoice.status.toLowerCase(), to: 'paid' },
-        });
+        throw new AppException(
+          'INVALID_STATE_TRANSITION',
+          `Invoice is ${invoice.status.toLowerCase()} and cannot be paid.`,
+          {
+            meta: { from: invoice.status.toLowerCase(), to: 'paid' },
+          },
+        );
       }
       const due = Number(invoice.amountDueMinor);
       if (due <= 0) throw new AppException('BUSINESS_RULE_VIOLATION', 'Invoice has nothing due.');
@@ -149,7 +170,14 @@ export class PaymentsService {
         metadata: { invoiceId, provider: chosen.key, amountMinor: due, currency: invoice.currency },
       });
       const account = await this.repo.billingEmail(tx, organizationId);
-      return { payment, invoice, chosen, expiresAt, email: account?.billingEmail ?? ctx.userEmail, name: account?.legalName ?? undefined };
+      return {
+        payment,
+        invoice,
+        chosen,
+        expiresAt,
+        email: account?.billingEmail ?? ctx.userEmail,
+        name: account?.legalName ?? undefined,
+      };
     });
 
     const { payment, invoice, chosen } = prepared;
@@ -190,7 +218,9 @@ export class PaymentsService {
         failureCode: 'provider_error',
         failureMessage: 'Checkout could not be created.',
       });
-      throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment provider could not start the checkout.', { cause: err });
+      throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment provider could not start the checkout.', {
+        cause: err,
+      });
     }
   }
 
@@ -200,44 +230,85 @@ export class PaymentsService {
    * outside the transaction and the result goes through `applyResult` (success pays the invoice + rolls the period).
    */
   async attemptSavedCharge(organizationId: string, invoiceId: string, now = new Date()): Promise<CollectOutcome> {
-    const prepared = await this.tx.run(async (tx): Promise<CollectOutcome | { kind: 'go'; payment: PaymentRow; provider: NonNullable<ReturnType<PaymentProviderRegistry['get']>>; methodId: string; customerId: string; attempt: number; method: string; description: string }> => {
-      if (!(await this.repo.lockInvoiceSkipLocked(tx, organizationId, invoiceId))) return { kind: 'skipped', reason: 'locked' };
-      const invoice = (await this.repo.invoice(tx, organizationId, invoiceId))!;
-      if (invoice.status !== 'OPEN' || Number(invoice.amountDueMinor) <= 0) return { kind: 'skipped', reason: 'not_open' };
-      const attempts = await this.repo.attemptsOf(tx, organizationId, attemptKeyPrefix(invoiceId));
-      if (attempts.some((a) => isOpenPayment(a.status as PaymentState))) return { kind: 'skipped', reason: 'in_flight' };
-      if (attempts.length >= MAX_COLLECTION_ATTEMPTS) return { kind: 'skipped', reason: 'exhausted' };
-      const issuedAt = invoice.issuedAt ?? invoice.createdAt;
-      if (!isAttemptDue(attempts.length, issuedAt, invoice.dueAt ?? issuedAt, now)) return { kind: 'skipped', reason: 'not_due' };
-      const method = await this.repo.savedMethod(tx, organizationId);
-      const provider = method ? this.registry.get(lower(method.provider)) : undefined;
-      if (!method || !provider?.chargeSavedPaymentMethod || !provider.capabilities.savedPaymentMethods || !this.registry.supports(provider.key, invoice.currency)) {
-        return { kind: 'no_method' };
-      }
-      const customer = await this.repo.providerCustomerId(tx, organizationId, method.provider);
-      if (!customer) return { kind: 'no_method' };
-      const attempt = attempts.length + 1;
-      const payment = await this.repo.create(tx, {
-        organizationId,
-        invoiceId,
-        subscriptionId: invoice.subscriptionId,
-        paymentMethodId: method.id,
-        provider: method.provider,
-        status: 'PENDING',
-        amountMinor: BigInt(Number(invoice.amountDueMinor)),
-        currency: invoice.currency,
-        idempotencyKey: attemptKey(invoiceId, attempt),
-      });
-      await requestAudit(tx, {
-        organizationId,
-        actor: SYSTEM_ACTOR,
-        action: 'payment.initiated',
-        resourceType: 'payment',
-        resourceId: payment.id,
-        metadata: { invoiceId, provider: provider.key, attempt, offSession: true, amountMinor: Number(payment.amountMinor), currency: payment.currency },
-      });
-      return { kind: 'go', payment, provider, methodId: method.providerPaymentMethodId, customerId: customer.providerCustomerId, attempt, method: method.id, description: `Invoice ${invoice.number ?? invoice.id}` };
-    });
+    const prepared = await this.tx.run(
+      async (
+        tx,
+      ): Promise<
+        | CollectOutcome
+        | {
+            kind: 'go';
+            payment: PaymentRow;
+            provider: NonNullable<ReturnType<PaymentProviderRegistry['get']>>;
+            methodId: string;
+            customerId: string;
+            attempt: number;
+            method: string;
+            description: string;
+          }
+      > => {
+        if (!(await this.repo.lockInvoiceSkipLocked(tx, organizationId, invoiceId)))
+          return { kind: 'skipped', reason: 'locked' };
+        const invoice = (await this.repo.invoice(tx, organizationId, invoiceId))!;
+        if (invoice.status !== 'OPEN' || Number(invoice.amountDueMinor) <= 0)
+          return { kind: 'skipped', reason: 'not_open' };
+        const attempts = await this.repo.attemptsOf(tx, organizationId, attemptKeyPrefix(invoiceId));
+        if (attempts.some((a) => isOpenPayment(a.status as PaymentState)))
+          return { kind: 'skipped', reason: 'in_flight' };
+        if (attempts.length >= MAX_COLLECTION_ATTEMPTS) return { kind: 'skipped', reason: 'exhausted' };
+        const issuedAt = invoice.issuedAt ?? invoice.createdAt;
+        if (!isAttemptDue(attempts.length, issuedAt, invoice.dueAt ?? issuedAt, now))
+          return { kind: 'skipped', reason: 'not_due' };
+        const method = await this.repo.savedMethod(tx, organizationId);
+        const provider = method ? this.registry.get(lower(method.provider)) : undefined;
+        if (
+          !method ||
+          !provider?.chargeSavedPaymentMethod ||
+          !provider.capabilities.savedPaymentMethods ||
+          !this.registry.supports(provider.key, invoice.currency)
+        ) {
+          return { kind: 'no_method' };
+        }
+        const customer = await this.repo.providerCustomerId(tx, organizationId, method.provider);
+        if (!customer) return { kind: 'no_method' };
+        const attempt = attempts.length + 1;
+        const payment = await this.repo.create(tx, {
+          organizationId,
+          invoiceId,
+          subscriptionId: invoice.subscriptionId,
+          paymentMethodId: method.id,
+          provider: method.provider,
+          status: 'PENDING',
+          amountMinor: BigInt(Number(invoice.amountDueMinor)),
+          currency: invoice.currency,
+          idempotencyKey: attemptKey(invoiceId, attempt),
+        });
+        await requestAudit(tx, {
+          organizationId,
+          actor: SYSTEM_ACTOR,
+          action: 'payment.initiated',
+          resourceType: 'payment',
+          resourceId: payment.id,
+          metadata: {
+            invoiceId,
+            provider: provider.key,
+            attempt,
+            offSession: true,
+            amountMinor: Number(payment.amountMinor),
+            currency: payment.currency,
+          },
+        });
+        return {
+          kind: 'go',
+          payment,
+          provider,
+          methodId: method.providerPaymentMethodId,
+          customerId: customer.providerCustomerId,
+          attempt,
+          method: method.id,
+          description: `Invoice ${invoice.number ?? invoice.id}`,
+        };
+      },
+    );
     if (prepared.kind !== 'go') return prepared;
 
     const { payment, provider, attempt } = prepared;
@@ -258,10 +329,17 @@ export class PaymentsService {
         failureCode: 'provider_error',
         failureMessage: 'The off-session charge could not be created.',
       });
-      return { kind: 'failed', paymentId: payment.id, attempt, failureCode: out.payment.failureCode ?? 'provider_error' };
+      return {
+        kind: 'failed',
+        paymentId: payment.id,
+        attempt,
+        failureCode: out.payment.failureCode ?? 'provider_error',
+      };
     }
     // keep the provider reference even when the charge is still pending, so reconciliation can look it up
-    await this.tx.run((tx) => this.repo.update(tx, organizationId, payment.id, { providerReference: result.providerReference }));
+    await this.tx.run((tx) =>
+      this.repo.update(tx, organizationId, payment.id, { providerReference: result.providerReference }),
+    );
     const out = await this.applyResult(organizationId, payment.id, result);
     const status = out.payment.status as PaymentState;
     return status === 'FAILED' || status === 'CANCELLED' || status === 'EXPIRED'
@@ -281,7 +359,13 @@ export class PaymentsService {
     actor: BillingActor = SYSTEM_ACTOR,
     forced?: { status: PaymentState; failureCode: string; failureMessage?: string },
   ): Promise<ApplyOutcome> {
-    const { entitlementsVersion, ...outcome } = await this.applyResultInTx(organizationId, paymentId, result, actor, forced);
+    const { entitlementsVersion, ...outcome } = await this.applyResultInTx(
+      organizationId,
+      paymentId,
+      result,
+      actor,
+      forced,
+    );
     if (entitlementsVersion !== undefined) await this.versions.publish(organizationId, entitlementsVersion);
     return outcome;
   }
@@ -293,76 +377,90 @@ export class PaymentsService {
     actor: BillingActor,
     forced?: { status: PaymentState; failureCode: string; failureMessage?: string },
   ): Promise<Applied> {
-    return this.tx.run(async (tx): Promise<Applied> => {
-      if (!UUID.test(paymentId) || !(await this.repo.lock(tx, organizationId, paymentId))) {
-        throw new AppException('NOT_FOUND', 'Payment not found.');
-      }
-      const payment = (await this.repo.find(organizationId, paymentId, tx))!;
-      let target: PaymentState = forced ? forced.status : toPaymentState(result!.status);
-      let failureCode = forced?.failureCode ?? result?.failureCode ?? null;
-      let failureMessage = forced?.failureMessage ?? result?.failureMessage ?? null;
-      if (target === 'SUCCEEDED' && result) {
-        const ok = result.amount.amountMinor === Number(payment.amountMinor) && result.amount.currency === payment.currency;
-        if (!ok) {
-          target = 'FAILED';
-          failureCode = 'amount_mismatch';
-          failureMessage = 'Confirmed amount differs from the expected amount.';
-          await requestAudit(tx, {
+    return this.tx.run(
+      async (tx): Promise<Applied> => {
+        if (!UUID.test(paymentId) || !(await this.repo.lock(tx, organizationId, paymentId))) {
+          throw new AppException('NOT_FOUND', 'Payment not found.');
+        }
+        const payment = (await this.repo.find(organizationId, paymentId, tx))!;
+        let target: PaymentState = forced ? forced.status : toPaymentState(result!.status);
+        let failureCode = forced?.failureCode ?? result?.failureCode ?? null;
+        let failureMessage = forced?.failureMessage ?? result?.failureMessage ?? null;
+        if (target === 'SUCCEEDED' && result) {
+          const ok =
+            result.amount.amountMinor === Number(payment.amountMinor) && result.amount.currency === payment.currency;
+          if (!ok) {
+            target = 'FAILED';
+            failureCode = 'amount_mismatch';
+            failureMessage = 'Confirmed amount differs from the expected amount.';
+            await requestAudit(tx, {
+              organizationId,
+              actor,
+              action: 'payment.amount_mismatch',
+              resourceType: 'payment',
+              resourceId: paymentId,
+              outcome: 'failure',
+              metadata: { expected: Number(payment.amountMinor), received: result.amount.amountMinor },
+            });
+          }
+        }
+        const from = payment.status as PaymentState;
+        if (!canTransitionPayment(from, target)) return { payment, changed: false };
+
+        const now = new Date();
+        await this.repo.update(tx, organizationId, paymentId, {
+          status: target,
+          ...(result
+            ? { providerReference: payment.providerReference ?? result.providerReference, lastVerifiedAt: now }
+            : {}),
+          ...(target === 'SUCCEEDED' ? { paidAt: result?.paidAt ?? now, failureCode: null, failureMessage: null } : {}),
+          ...(target === 'FAILED' || target === 'CANCELLED' || target === 'EXPIRED'
+            ? { failureCode, failureMessage }
+            : {}),
+          ...(result ? { providerMetadata: result.raw as never } : {}),
+        });
+        const after = (await this.repo.find(organizationId, paymentId, tx))!;
+        const base = {
+          paymentId,
+          invoiceId: payment.invoiceId,
+          provider: lower(payment.provider),
+          amountMinor: Number(payment.amountMinor),
+          currency: payment.currency,
+        };
+        const eventType =
+          target === 'SUCCEEDED'
+            ? EVENT_TYPES.PAYMENT_SUCCEEDED
+            : target === 'FAILED'
+              ? EVENT_TYPES.PAYMENT_FAILED
+              : null;
+        if (eventType) {
+          await writeOutboxEvent<PaymentEvent['type'], PaymentEvent['payload']>(tx, {
+            source: 'billing-service',
+            type: eventType,
+            aggregateType: 'payment',
+            aggregateId: paymentId,
             organizationId,
-            actor,
-            action: 'payment.amount_mismatch',
-            resourceType: 'payment',
-            resourceId: paymentId,
-            outcome: 'failure',
-            metadata: { expected: Number(payment.amountMinor), received: result.amount.amountMinor },
+            actor: eventActorOf(actor),
+            payload: { ...base, ...(target === 'FAILED' && failureCode ? { failureCode } : {}) },
           });
         }
-      }
-      const from = payment.status as PaymentState;
-      if (!canTransitionPayment(from, target)) return { payment, changed: false };
-
-      const now = new Date();
-      await this.repo.update(tx, organizationId, paymentId, {
-        status: target,
-        ...(result ? { providerReference: payment.providerReference ?? result.providerReference, lastVerifiedAt: now } : {}),
-        ...(target === 'SUCCEEDED' ? { paidAt: result?.paidAt ?? now, failureCode: null, failureMessage: null } : {}),
-        ...(target === 'FAILED' || target === 'CANCELLED' || target === 'EXPIRED' ? { failureCode, failureMessage } : {}),
-        ...(result ? { providerMetadata: result.raw as never } : {}),
-      });
-      const after = (await this.repo.find(organizationId, paymentId, tx))!;
-      const base = {
-        paymentId,
-        invoiceId: payment.invoiceId,
-        provider: lower(payment.provider),
-        amountMinor: Number(payment.amountMinor),
-        currency: payment.currency,
-      };
-      const eventType =
-        target === 'SUCCEEDED' ? EVENT_TYPES.PAYMENT_SUCCEEDED : target === 'FAILED' ? EVENT_TYPES.PAYMENT_FAILED : null;
-      if (eventType) {
-        await writeOutboxEvent<PaymentEvent['type'], PaymentEvent['payload']>(tx, {
-          source: 'billing-service',
-          type: eventType,
-          aggregateType: 'payment',
-          aggregateId: paymentId,
+        await requestAudit(tx, {
           organizationId,
-          actor: eventActorOf(actor),
-          payload: { ...base, ...(target === 'FAILED' && failureCode ? { failureCode } : {}) },
+          actor,
+          action: `payment.${target.toLowerCase()}`,
+          resourceType: 'payment',
+          resourceId: paymentId,
+          outcome: target === 'FAILED' ? 'failure' : 'success',
+          metadata: { from: from.toLowerCase(), invoiceId: payment.invoiceId, ...(failureCode ? { failureCode } : {}) },
         });
-      }
-      await requestAudit(tx, {
-        organizationId,
-        actor,
-        action: `payment.${target.toLowerCase()}`,
-        resourceType: 'payment',
-        resourceId: paymentId,
-        outcome: target === 'FAILED' ? 'failure' : 'success',
-        metadata: { from: from.toLowerCase(), invoiceId: payment.invoiceId, ...(failureCode ? { failureCode } : {}) },
-      });
-      const entitlementsVersion =
-        target === 'SUCCEEDED' && payment.invoiceId ? await this.settleInvoice(tx, organizationId, after, actor, now) : undefined;
-      return { payment: after, changed: true, ...(entitlementsVersion !== undefined ? { entitlementsVersion } : {}) };
-    }, { timeout: 15_000 });
+        const entitlementsVersion =
+          target === 'SUCCEEDED' && payment.invoiceId
+            ? await this.settleInvoice(tx, organizationId, after, actor, now)
+            : undefined;
+        return { payment: after, changed: true, ...(entitlementsVersion !== undefined ? { entitlementsVersion } : {}) };
+      },
+      { timeout: 15_000 },
+    );
   }
 
   /** Owning organization of a payment (platform-admin routes carry no org). */
@@ -388,34 +486,50 @@ export class PaymentsService {
   ): Promise<RefundView> {
     const key = `refund:${organizationId}:${idempotencyKey}`;
     const prepared = await this.tx.run(async (tx) => {
-      if (!UUID.test(paymentId) || !(await this.repo.lock(tx, organizationId, paymentId))) throw new AppException('NOT_FOUND', 'Payment not found.');
+      if (!UUID.test(paymentId) || !(await this.repo.lock(tx, organizationId, paymentId)))
+        throw new AppException('NOT_FOUND', 'Payment not found.');
       const existing = await this.repo.refundByKey(tx, organizationId, key);
       if (existing) {
-        if (existing.paymentId !== paymentId) throw new AppException('IDEMPOTENCY_KEY_REUSED', 'Idempotency-Key was already used for another payment.');
+        if (existing.paymentId !== paymentId)
+          throw new AppException('IDEMPOTENCY_KEY_REUSED', 'Idempotency-Key was already used for another payment.');
         return { replay: existing, refund: undefined, payment: undefined, provider: undefined } as const;
       }
       const payment = (await this.repo.find(organizationId, paymentId, tx))!;
       if (payment.status !== 'SUCCEEDED' && payment.status !== 'PARTIALLY_REFUNDED') {
-        throw new AppException('INVALID_STATE_TRANSITION', `Payment is ${payment.status.toLowerCase()} and cannot be refunded.`, {
-          meta: { from: payment.status.toLowerCase(), to: 'refunded' },
-        });
+        throw new AppException(
+          'INVALID_STATE_TRANSITION',
+          `Payment is ${payment.status.toLowerCase()} and cannot be refunded.`,
+          {
+            meta: { from: payment.status.toLowerCase(), to: 'refunded' },
+          },
+        );
       }
       const provider = this.registry.get(lower(payment.provider));
       if (!provider?.capabilities.refunds || !payment.providerReference) {
-        throw new AppException('BUSINESS_RULE_VIOLATION', `${payment.provider.toLowerCase()} payments cannot be refunded through the API.`, {
-          meta: { rule: 'refunds_not_supported' },
-        });
+        throw new AppException(
+          'BUSINESS_RULE_VIOLATION',
+          `${payment.provider.toLowerCase()} payments cannot be refunded through the API.`,
+          {
+            meta: { rule: 'refunds_not_supported' },
+          },
+        );
       }
       const reserved = await this.repo.pendingRefundedMinor(tx, organizationId, paymentId);
       const remaining = Number(payment.amountMinor - payment.amountRefundedMinor - reserved);
       const amount = amountMinor ?? remaining;
       if (amount <= 0 || amount > remaining) {
-        throw new AppException('BUSINESS_RULE_VIOLATION', `Refund amount must be between 1 and the remaining refundable amount (${remaining}).`, {
-          meta: { rule: 'refund_exceeds_remaining', remainingMinor: remaining },
-        });
+        throw new AppException(
+          'BUSINESS_RULE_VIOLATION',
+          `Refund amount must be between 1 and the remaining refundable amount (${remaining}).`,
+          {
+            meta: { rule: 'refund_exceeds_remaining', remainingMinor: remaining },
+          },
+        );
       }
       if (amount < remaining && !provider.capabilities.partialRefunds) {
-        throw new AppException('BUSINESS_RULE_VIOLATION', 'This provider does not support partial refunds.', { meta: { rule: 'partial_refund_unsupported' } });
+        throw new AppException('BUSINESS_RULE_VIOLATION', 'This provider does not support partial refunds.', {
+          meta: { rule: 'partial_refund_unsupported' },
+        });
       }
       const refund = await this.repo.createRefund(tx, {
         paymentId,
@@ -455,7 +569,9 @@ export class PaymentsService {
           metadata: { refundId: refund.id, amountMinor: Number(refund.amountMinor) },
         });
       });
-      throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment provider could not process the refund.', { cause: err });
+      throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment provider could not process the refund.', {
+        cause: err,
+      });
     }
 
     return this.tx.run(async (tx) => {
@@ -495,7 +611,12 @@ export class PaymentsService {
       await requestAudit(tx, {
         organizationId,
         actor,
-        action: outcome.status === 'failed' ? 'payment.refund_failed' : outcome.status === 'pending' ? 'payment.refund_requested' : 'payment.refunded',
+        action:
+          outcome.status === 'failed'
+            ? 'payment.refund_failed'
+            : outcome.status === 'pending'
+              ? 'payment.refund_requested'
+              : 'payment.refunded',
         resourceType: 'payment',
         resourceId: paymentId,
         outcome: outcome.status === 'failed' ? 'failure' : 'success',

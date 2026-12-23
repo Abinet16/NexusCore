@@ -37,7 +37,10 @@ describe('module installations (P8-3)', () => {
       configurationSchema: {
         type: 'object',
         additionalProperties: false,
-        properties: { region: { type: 'string', enum: ['eu', 'us'], default: 'eu' }, retries: { type: 'integer', minimum: 0, maximum: 5 } },
+        properties: {
+          region: { type: 'string', enum: ['eu', 'us'], default: 'eu' },
+          retries: { type: 'integer', minimum: 0, maximum: 5 },
+        },
       },
     }),
     fixtureManifest(idB, { lifecycle, dependencies: [{ id: idA, version: '^1.0.0' }] }),
@@ -69,7 +72,8 @@ describe('module installations (P8-3)', () => {
     await runner.idle();
     return res;
   };
-  const status = async (org: TestOrg, key: string) => (await org.owner.client.get<View>(`${org.base}/modules/${key}`)).body.data.status;
+  const status = async (org: TestOrg, key: string) =>
+    (await org.owner.client.get<View>(`${org.base}/modules/${key}`)).body.data.status;
   const permKeys = async (org: TestOrg) =>
     (await org.owner.client.get<{ data: { key: string }[] }>(`${org.base}/permissions`)).body.data.map((p) => p.key);
 
@@ -105,22 +109,43 @@ describe('module installations (P8-3)', () => {
     const org = await newOrg('lat');
     const perms = await permKeys(org);
     const core = perms.filter((k) => k.split('.').length === 2);
-    const role = await org.owner.client.post<{ data: { id: string } }>(`${org.base}/roles`, { key: 'coreadmin', name: 'Core admin', permissionKeys: core });
+    const role = await org.owner.client.post<{ data: { id: string } }>(`${org.base}/roles`, {
+      key: 'coreadmin',
+      name: 'Core admin',
+      permissionKeys: core,
+    });
     expect(role.status).toBe(201);
     const x = await addMember(api, org, 'lat-x', ['member']);
     // drop the member role so the actor has no raw grant of the module permission, keep the core-only custom role
-    expect((await org.owner.client.post(`${org.base}/members/${x.membershipId}/roles`, { roleId: role.body.data.id })).status).toBe(201);
-    const memberRole = await api.prisma.membershipRole.findFirstOrThrow({ where: { membershipId: x.membershipId, role: { key: 'member' } } });
-    expect((await org.owner.client.delete(`${org.base}/members/${x.membershipId}/roles/${memberRole.id}`)).status).toBeLessThan(300);
+    expect(
+      (await org.owner.client.post(`${org.base}/members/${x.membershipId}/roles`, { roleId: role.body.data.id }))
+        .status,
+    ).toBe(201);
+    const memberRole = await api.prisma.membershipRole.findFirstOrThrow({
+      where: { membershipId: x.membershipId, role: { key: 'member' } },
+    });
+    expect(
+      (await org.owner.client.delete(`${org.base}/members/${x.membershipId}/roles/${memberRole.id}`)).status,
+    ).toBeLessThan(300);
 
     const adminRole = (await api.prisma.role.findFirstOrThrow({ where: { key: 'admin', organizationId: null } })).id;
-    const memberRoleId = (await api.prisma.role.findFirstOrThrow({ where: { key: 'member', organizationId: null } })).id;
-    const denied = await x.client.post<Err>(`${org.base}/invitations`, { email: `lat-${suffix}@example.test`, roleIds: [adminRole] });
+    const memberRoleId = (await api.prisma.role.findFirstOrThrow({ where: { key: 'member', organizationId: null } }))
+      .id;
+    const denied = await x.client.post<Err>(`${org.base}/invitations`, {
+      email: `lat-${suffix}@example.test`,
+      roleIds: [adminRole],
+    });
     expect(denied.status).toBe(422);
     expect(denied.body.error.code).toBe('PRIVILEGE_ESCALATION');
-    const denied2 = await x.client.post<Err>(`${org.base}/invitations`, { email: `lat2-${suffix}@example.test`, roleIds: [memberRoleId] });
+    const denied2 = await x.client.post<Err>(`${org.base}/invitations`, {
+      email: `lat2-${suffix}@example.test`,
+      roleIds: [memberRoleId],
+    });
     expect(denied2.status).toBe(422);
-    const ok = await org.owner.client.post(`${org.base}/invitations`, { email: `lat3-${suffix}@example.test`, roleIds: [adminRole] });
+    const ok = await org.owner.client.post(`${org.base}/invitations`, {
+      email: `lat3-${suffix}@example.test`,
+      roleIds: [adminRole],
+    });
     expect(ok.status).toBe(201);
   });
 
@@ -136,14 +161,21 @@ describe('module installations (P8-3)', () => {
     expect((await authzVersion(api, org.orgId)).db).toBeGreaterThan(v0);
 
     // configure: defaults applied, invalid rejected structurally
-    const cfg = await org.owner.client.put<{ data: { values: Record<string, unknown> } }>(`${org.base}/modules/${idA}/configuration`, { values: { retries: 2 } });
+    const cfg = await org.owner.client.put<{ data: { values: Record<string, unknown> } }>(
+      `${org.base}/modules/${idA}/configuration`,
+      { values: { retries: 2 } },
+    );
     expect(cfg.status).toBe(200);
     expect(cfg.body.data.values).toEqual({ region: 'eu', retries: 2 });
-    const bad = await org.owner.client.put<Err>(`${org.base}/modules/${idA}/configuration`, { values: { region: 'asia', retries: 9, x: 1 } });
+    const bad = await org.owner.client.put<Err>(`${org.base}/modules/${idA}/configuration`, {
+      values: { region: 'asia', retries: 9, x: 1 },
+    });
     expect(bad.status).toBe(400);
     expect(bad.body.error.code).toBe('VALIDATION_FAILED');
     expect(bad.body.error.details!.map((d) => d.field).sort()).toEqual(['values.region', 'values.retries', 'values.x']);
-    const got = await org.owner.client.get<{ data: { values: unknown; schema: { type: string } } }>(`${org.base}/modules/${idA}/configuration`);
+    const got = await org.owner.client.get<{ data: { values: unknown; schema: { type: string } } }>(
+      `${org.base}/modules/${idA}/configuration`,
+    );
     expect(got.body.data).toMatchObject({ values: { region: 'eu', retries: 2 }, schema: { type: 'object' } });
 
     const list = await org.owner.client.get<{ data: { moduleKey: string; status: string }[] }>(`${org.base}/modules`);
@@ -165,9 +197,35 @@ describe('module installations (P8-3)', () => {
     expect((await org.owner.client.get(`${org.base}/modules/${idA}`)).status).toBe(404);
     expect(calls).toEqual([`${idA}:onInstall`, `${idA}:onActivate`, `${idA}:onDeactivate`, `${idA}:onUninstall`]);
 
-    const actions = (await api.prisma.auditLog.findMany({ where: { organizationId: org.orgId, action: { startsWith: 'modules.' } }, orderBy: { createdAt: 'asc' } })).map((a) => a.action);
-    expect(actions).toEqual(['modules.install_requested', 'modules.installed', 'modules.configured', 'modules.deactivated', 'modules.uninstall_requested', 'modules.uninstalled']);
-    expect(await api.prisma.outboxEvent.count({ where: { organizationId: org.orgId, type: { in: [EVENT_TYPES.MODULE_INSTALLING, EVENT_TYPES.MODULE_INSTALLED, EVENT_TYPES.MODULE_DEACTIVATED, EVENT_TYPES.MODULE_UNINSTALLED] } } })).toBe(4);
+    const actions = (
+      await api.prisma.auditLog.findMany({
+        where: { organizationId: org.orgId, action: { startsWith: 'modules.' } },
+        orderBy: { createdAt: 'asc' },
+      })
+    ).map((a) => a.action);
+    expect(actions).toEqual([
+      'modules.install_requested',
+      'modules.installed',
+      'modules.configured',
+      'modules.deactivated',
+      'modules.uninstall_requested',
+      'modules.uninstalled',
+    ]);
+    expect(
+      await api.prisma.outboxEvent.count({
+        where: {
+          organizationId: org.orgId,
+          type: {
+            in: [
+              EVENT_TYPES.MODULE_INSTALLING,
+              EVENT_TYPES.MODULE_INSTALLED,
+              EVENT_TYPES.MODULE_DEACTIVATED,
+              EVENT_TYPES.MODULE_UNINSTALLED,
+            ],
+          },
+        },
+      }),
+    ).toBe(4);
   });
 
   it('reactivation: inactive → active re-checks entitlement and runs onActivate; module can be reinstalled (same row)', async () => {
@@ -189,7 +247,9 @@ describe('module installations (P8-3)', () => {
     await runner.idle();
     const rows = await api.prisma.moduleInstallation.findMany({ where: { organizationId: org.orgId } });
     await installAndSettle(org, idA);
-    expect(await api.prisma.moduleInstallation.findMany({ where: { organizationId: org.orgId } })).toMatchObject([{ id: rows[0]!.id, status: 'ACTIVE' }]);
+    expect(await api.prisma.moduleInstallation.findMany({ where: { organizationId: org.orgId } })).toMatchObject([
+      { id: rows[0]!.id, status: 'ACTIVE' },
+    ]);
   });
 
   it('not entitled → 403 ENTITLEMENT_REQUIRED; nothing is created', async () => {
@@ -219,7 +279,10 @@ describe('module installations (P8-3)', () => {
     const org = await newOrg('deps', [`module.${idA}`, `module.${idB}`]);
     const missing = await org.owner.client.post<Err>(`${org.base}/modules/${idB}/install`, {});
     expect(missing.status).toBe(422);
-    expect(missing.body.error).toMatchObject({ code: 'BUSINESS_RULE_VIOLATION', meta: { rule: 'dependency_not_active' } });
+    expect(missing.body.error).toMatchObject({
+      code: 'BUSINESS_RULE_VIOLATION',
+      meta: { rule: 'dependency_not_active' },
+    });
 
     await installAndSettle(org, idA);
     await installAndSettle(org, idB);
@@ -243,10 +306,17 @@ describe('module installations (P8-3)', () => {
     failInstall = true;
     await installAndSettle(org, idA);
     const failed = await org.owner.client.get<View>(`${org.base}/modules/${idA}`);
-    expect(failed.body.data).toMatchObject({ status: 'failed', failureReason: expect.stringContaining('onInstall failed') });
+    expect(failed.body.data).toMatchObject({
+      status: 'failed',
+      failureReason: expect.stringContaining('onInstall failed'),
+    });
     expect(calls).toEqual([`${idA}:onInstall`]);
     expect(await permKeys(org)).not.toContain(`${idA}.items.read`);
-    expect(await api.prisma.auditLog.count({ where: { organizationId: org.orgId, action: 'modules.install_failed', outcome: 'FAILURE' } })).toBe(1);
+    expect(
+      await api.prisma.auditLog.count({
+        where: { organizationId: org.orgId, action: 'modules.install_failed', outcome: 'FAILURE' },
+      }),
+    ).toBe(1);
 
     failInstall = false;
     await installAndSettle(org, idA); // FAILED → INSTALLING → ACTIVE
@@ -310,19 +380,37 @@ describe('module installations (P8-3)', () => {
       actor: { type: 'system' },
       payload: { organizationId: org.orgId, version: 5, lostFeatures: [`module.${idA}`], gainedFeatures: [] },
     };
-    const run = () => consumeOnce(api.prisma, event, moduleEntitlementLossHandler.consumer, (tx) => moduleEntitlementLossHandler.handle(event, tx), { timeout: 30_000 });
+    const run = () =>
+      consumeOnce(
+        api.prisma,
+        event,
+        moduleEntitlementLossHandler.consumer,
+        (tx) => moduleEntitlementLossHandler.handle(event, tx),
+        { timeout: 30_000 },
+      );
     await run();
     await run(); // redelivery is a no-op
 
-    const rows = await api.prisma.moduleInstallation.findMany({ where: { organizationId: org.orgId }, include: { module: true } });
+    const rows = await api.prisma.moduleInstallation.findMany({
+      where: { organizationId: org.orgId },
+      include: { module: true },
+    });
     expect(Object.fromEntries(rows.map((r) => [r.module.key, [r.status, r.failureReason]]))).toEqual({
       [idA]: ['INACTIVE', 'entitlement_lost'],
       [idB]: ['INACTIVE', 'entitlement_lost'],
     });
     expect((await authzVersion(api, org.orgId)).db).toBe(before + 1);
-    expect(await api.prisma.auditLog.count({ where: { organizationId: org.orgId, action: 'modules.deactivated', actorType: 'SYSTEM' } })).toBe(2);
-    const notes = await api.prisma.outboxEvent.findMany({ where: { organizationId: org.orgId, type: EVENT_TYPES.NOTIFICATION_REQUESTED } });
-    const lossNote = notes.map((n) => (n.payload as { payload: { type: string; recipients: { userIds: string[] } } }).payload).filter((p) => p.type === 'module.entitlement_lost');
+    expect(
+      await api.prisma.auditLog.count({
+        where: { organizationId: org.orgId, action: 'modules.deactivated', actorType: 'SYSTEM' },
+      }),
+    ).toBe(2);
+    const notes = await api.prisma.outboxEvent.findMany({
+      where: { organizationId: org.orgId, type: EVENT_TYPES.NOTIFICATION_REQUESTED },
+    });
+    const lossNote = notes
+      .map((n) => (n.payload as { payload: { type: string; recipients: { userIds: string[] } } }).payload)
+      .filter((p) => p.type === 'module.entitlement_lost');
     expect(lossNote).toHaveLength(1);
     expect(lossNote[0]!.recipients.userIds).toContain(org.owner.userId);
     expect(await permKeys(org)).not.toContain(`${idA}.items.read`);

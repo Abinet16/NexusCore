@@ -70,7 +70,8 @@ export class FakePaymentProvider implements PaymentProvider {
       this.failNextVerify = false;
       return Promise.reject(new Error('fake provider verify outage'));
     }
-    if (this.failVerifyFor.has(input.providerReference)) return Promise.reject(new Error('fake provider verify outage'));
+    if (this.failVerifyFor.has(input.providerReference))
+      return Promise.reject(new Error('fake provider verify outage'));
     const session = this.sessions.get(input.providerReference);
     return Promise.resolve({
       providerReference: input.providerReference,
@@ -153,9 +154,11 @@ export class FakePaymentProvider implements PaymentProvider {
       const header = input.headers['x-fake-signature'];
       const given = Buffer.from(typeof header === 'string' ? header : '', 'hex');
       const expected = Buffer.from(this.sign(input.rawBody), 'hex');
-      if (given.length !== expected.length || !timingSafeEqual(given, expected)) throw new InvalidWebhookSignatureError();
+      if (given.length !== expected.length || !timingSafeEqual(given, expected))
+        throw new InvalidWebhookSignatureError();
       const body = JSON.parse(Buffer.from(input.rawBody).toString('utf8')) as Record<string, unknown>;
-      if (typeof body.id !== 'string' || typeof body.type !== 'string') throw new InvalidWebhookSignatureError('Malformed webhook body.');
+      if (typeof body.id !== 'string' || typeof body.type !== 'string')
+        throw new InvalidWebhookSignatureError('Malformed webhook body.');
       return Promise.resolve({
         providerEventId: body.id,
         type: body.type as NormalizedWebhookEventType,

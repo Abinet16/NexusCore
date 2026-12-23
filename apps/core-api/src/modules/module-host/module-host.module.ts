@@ -58,7 +58,9 @@ export class ModuleHostModule {
       imports: [
         ModuleInstallationsModule,
         ...serverModules.map((m) => m.nestModule),
-        RouterModule.register(serverModules.map((m) => ({ path: `orgs/:orgId/m/${m.manifest.id}`, module: m.nestModule }))),
+        RouterModule.register(
+          serverModules.map((m) => ({ path: `orgs/:orgId/m/${m.manifest.id}`, module: m.nestModule })),
+        ),
       ],
       providers: [
         { provide: SERVER_MODULES, useValue: serverModules },

@@ -35,7 +35,11 @@ type RenderableInvoice = {
 };
 
 /** Renders a finalised invoice (with items) to PDF bytes; shared by the worker job and the on-demand API path. */
-export function renderInvoiceRecordPdf(invoice: RenderableInvoice, organizationId: string, seller: InvoicePdfParty = { name: 'NexusCore' }): Buffer {
+export function renderInvoiceRecordPdf(
+  invoice: RenderableInvoice,
+  organizationId: string,
+  seller: InvoicePdfParty = { name: 'NexusCore' },
+): Buffer {
   const d = (invoice.billingDetails ?? {}) as Record<string, unknown>;
   const buyer: InvoicePdfParty = {
     name: str(d.legalName) ?? organizationId,

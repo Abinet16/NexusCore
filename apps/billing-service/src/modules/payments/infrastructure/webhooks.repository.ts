@@ -48,7 +48,11 @@ export class WebhooksRepository {
     return this.db.payment.findFirst({ where: { id, provider, organizationId } });
   }
 
-  list(where: Prisma.WebhookEventWhereInput, take: number, after?: { receivedAt: Date; id: string }): Promise<WebhookEventRow[]> {
+  list(
+    where: Prisma.WebhookEventWhereInput,
+    take: number,
+    after?: { receivedAt: Date; id: string },
+  ): Promise<WebhookEventRow[]> {
     return this.db.webhookEvent.findMany({
       where: {
         ...where,

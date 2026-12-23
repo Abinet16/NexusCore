@@ -55,9 +55,17 @@ export class PluginAuthzAdapter implements PluginAuthz {
   async can(ctx: ModuleContext, permission: string, resource?: ResourceRef) {
     return (await this.authz.can(requireTenant(ctx), permission, resource)).allowed;
   }
-  async resolveAccessibleScopes(ctx: ModuleContext, permission: string, resourceType: string): Promise<'all' | string[]> {
+  async resolveAccessibleScopes(
+    ctx: ModuleContext,
+    permission: string,
+    resourceType: string,
+  ): Promise<'all' | string[]> {
     const tenant = requireTenant(ctx);
-    const scopes: AccessibleScopes = resolveAccessibleScopes(await this.authz.permissionSet(tenant), permission, resourceType);
+    const scopes: AccessibleScopes = resolveAccessibleScopes(
+      await this.authz.permissionSet(tenant),
+      permission,
+      resourceType,
+    );
     return scopes.all ? 'all' : scopes.ids;
   }
 }
@@ -73,7 +81,9 @@ export class PluginEntitlementsAdapter implements PluginEntitlements {
     this.client.assertFeature(response.snapshot, featureKey);
     const f = response.snapshot.features[featureKey];
     if (f?.limit !== null && f?.limit !== undefined && (f.used ?? 0) + increment > f.limit)
-      throw new AppException('LIMIT_EXCEEDED', 'Your plan limit has been reached.', { meta: { feature: featureKey, limit: f.limit, current: f.used ?? 0 } });
+      throw new AppException('LIMIT_EXCEEDED', 'Your plan limit has been reached.', {
+        meta: { feature: featureKey, limit: f.limit, current: f.used ?? 0 },
+      });
   }
   async getSnapshot(ctx: ModuleContext) {
     const resolved = await this.client.resolve(ctx.organizationId, { mode: 'read' });
@@ -99,7 +109,9 @@ export class PluginAuditAdapter implements PluginAudit {
     await this.transactions.run((tx) =>
       this.audit.record(tx, {
         organizationId: ctx.organizationId,
-        actor: ctx.actor.userId ? { type: 'USER', userId: ctx.actor.userId, membershipId: tenant?.membershipId ?? null } : { type: 'SYSTEM' },
+        actor: ctx.actor.userId
+          ? { type: 'USER', userId: ctx.actor.userId, membershipId: tenant?.membershipId ?? null }
+          : { type: 'SYSTEM' },
         action: `module.${entry.action}`,
         resource: { type: entry.resourceType, id: entry.resourceId ?? ctx.installationId },
         metadata: { moduleKey: ctx.moduleKey, ...(entry.metadata ?? {}) },
@@ -117,23 +129,35 @@ export class PluginNotificationsAdapter implements PluginNotifications {
   async notify(userIds: string[], n: { type: string; title: string; body?: string; data?: Record<string, unknown> }) {
     const key = n.type.split('.')[0]!;
     const organizationId = RequestContext.get()?.organizationId;
-    if (!this.servers.get(key) || !organizationId) throw new AppException('VALIDATION_FAILED', 'Notification type must be "<moduleKey>.<x>" of a registered module, sent from a module request.');
+    if (!this.servers.get(key) || !organizationId)
+      throw new AppException(
+        'VALIDATION_FAILED',
+        'Notification type must be "<moduleKey>.<x>" of a registered module, sent from a module request.',
+      );
     const members = await this.repo.activeMembers(organizationId, userIds);
     await this.repo.createNotifications(
-      members.map((m) => ({ organizationId, userId: m.userId, type: n.type, title: n.title, body: n.body ?? '', ...(n.data ? { data: n.data as never } : {}) })),
+      members.map((m) => ({
+        organizationId,
+        userId: m.userId,
+        type: n.type,
+        title: n.title,
+        body: n.body ?? '',
+        ...(n.data ? { data: n.data as never } : {}),
+      })),
     );
   }
 }
 
 @Injectable()
 export class PluginSettingsAdapter implements PluginSettings {
-  constructor(
-    private readonly installations: ModuleInstallationsRepository,
-  ) {}
+  constructor(private readonly installations: ModuleInstallationsRepository) {}
   async getConfiguration<T = Record<string, unknown>>(ctx: ModuleContext): Promise<Readonly<T>> {
     const row = await this.installations.find(ctx.organizationId, ctx.moduleKey);
     const manifest = row?.moduleVersion.manifest as { defaultConfiguration?: object } | undefined;
-    return { ...(manifest?.defaultConfiguration ?? {}), ...((row?.configuration?.values as object | undefined) ?? {}) } as T;
+    return {
+      ...(manifest?.defaultConfiguration ?? {}),
+      ...((row?.configuration?.values as object | undefined) ?? {}),
+    } as T;
   }
 }
 
@@ -154,9 +178,17 @@ export class PluginEventsAdapter implements PluginEvents {
   async emit(name: string, payload: unknown, ctx: ModuleContext): Promise<void> {
     assertPrefix(ctx, name, 'Event name');
     const emits = this.servers.get(ctx.moduleKey)?.manifest.events?.emits ?? [];
-    if (!emits.includes(name)) throw new AppException('VALIDATION_FAILED', `Event "${name}" is not declared in manifest.events.emits`);
+    if (!emits.includes(name))
+      throw new AppException('VALIDATION_FAILED', `Event "${name}" is not declared in manifest.events.emits`);
     await this.transactions.run((tx) =>
-      writeOutboxEvent(tx, { source: 'core-api', type: name, aggregateType: 'module', aggregateId: ctx.installationId, organizationId: ctx.organizationId, payload }),
+      writeOutboxEvent(tx, {
+        source: 'core-api',
+        type: name,
+        aggregateType: 'module',
+        aggregateId: ctx.installationId,
+        organizationId: ctx.organizationId,
+        payload,
+      }),
     );
   }
 }
@@ -206,4 +238,3 @@ export class PluginInsightsAdapter implements PluginInsights {
     return { total: n('ACTIVE') + n('SUSPENDED'), active: n('ACTIVE'), suspended: n('SUSPENDED'), joinedByDay };
   }
 }
-

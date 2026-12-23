@@ -29,11 +29,29 @@ interface ArifPayCreateResponse {
   data?: { sessionId?: string; paymentUrl?: string };
 }
 interface ArifPaySessionResponse {
-  data?: { status?: string; totalAmount?: string | number; transaction?: { transactionStatus?: string; transactionId?: string } };
+  data?: {
+    status?: string;
+    totalAmount?: string | number;
+    transaction?: { transactionStatus?: string; transactionId?: string };
+  };
 }
 
-const STATUS: Record<string, ProviderPaymentStatus> = { success: 'succeeded', failed: 'failed', cancelled: 'cancelled', canceled: 'cancelled', expired: 'failed', pending: 'pending' };
-const WEBHOOK_TYPES: Record<string, NormalizedWebhookEventType> = { success: 'payment.succeeded', failed: 'payment.failed', cancelled: 'payment.failed', canceled: 'payment.failed', expired: 'payment.failed', pending: 'payment.pending' };
+const STATUS: Record<string, ProviderPaymentStatus> = {
+  success: 'succeeded',
+  failed: 'failed',
+  cancelled: 'cancelled',
+  canceled: 'cancelled',
+  expired: 'failed',
+  pending: 'pending',
+};
+const WEBHOOK_TYPES: Record<string, NormalizedWebhookEventType> = {
+  success: 'payment.succeeded',
+  failed: 'payment.failed',
+  cancelled: 'payment.failed',
+  canceled: 'payment.failed',
+  expired: 'payment.failed',
+  pending: 'payment.pending',
+};
 
 const DEFAULT_PAYMENT_METHODS = ['TELEBIRR', 'CBE', 'AWASH', 'AMOLE', 'BOA', 'MPESA'];
 
@@ -73,20 +91,34 @@ export class ArifPayPaymentProvider implements PaymentProvider {
       nonce: input.paymentId,
       paymentMethods: DEFAULT_PAYMENT_METHODS,
       expireDate: input.expiresAt.toISOString().replace(/\.\d{3}Z$/, ''),
-      items: [{ name: input.description.slice(0, 50), quantity: 1, price: Number(price), description: input.description }],
+      items: [
+        { name: input.description.slice(0, 50), quantity: 1, price: Number(price), description: input.description },
+      ],
       ...(this.beneficiary ? { beneficiaries: [{ ...this.beneficiary, amount: Number(price) }] } : {}),
       lang: 'EN',
     });
     const sessionId = res.data?.sessionId;
     const url = res.data?.paymentUrl;
-    if (!sessionId || !url) throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment provider returned an invalid checkout session.');
-    return { providerReference: sessionId, providerCheckoutId: sessionId, checkoutUrl: url, expiresAt: input.expiresAt };
+    if (!sessionId || !url)
+      throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment provider returned an invalid checkout session.');
+    return {
+      providerReference: sessionId,
+      providerCheckoutId: sessionId,
+      checkoutUrl: url,
+      expiresAt: input.expiresAt,
+    };
   }
 
   async verifyPayment(input: VerifyPaymentInput): Promise<PaymentResult> {
-    const res = await this.client.get<ArifPaySessionResponse>(`/checkout/session/${encodeURIComponent(input.providerReference)}`);
+    const res = await this.client.get<ArifPaySessionResponse>(
+      `/checkout/session/${encodeURIComponent(input.providerReference)}`,
+    );
     const d = res.data;
-    if (!d?.status) throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment provider returned an invalid verification response.');
+    if (!d?.status)
+      throw new AppException(
+        'PAYMENT_PROVIDER_ERROR',
+        'The payment provider returned an invalid verification response.',
+      );
     const status = STATUS[d.status.toLowerCase()] ?? 'pending';
     return {
       providerReference: input.providerReference,
@@ -101,7 +133,11 @@ export class ArifPayPaymentProvider implements PaymentProvider {
   refundPayment(): Promise<RefundResult> {
     // docs/BILLING.md defines no ArifPay refund API (manual refunds only), so this is unsupported by design.
     return Promise.reject(
-      new AppException('PAYMENT_PROVIDER_ERROR', 'ArifPay refunds are not supported via API; refund manually with the provider.', { meta: { code: 'NOT_SUPPORTED' } }),
+      new AppException(
+        'PAYMENT_PROVIDER_ERROR',
+        'ArifPay refunds are not supported via API; refund manually with the provider.',
+        { meta: { code: 'NOT_SUPPORTED' } },
+      ),
     );
   }
 
@@ -127,7 +163,8 @@ export class ArifPayPaymentProvider implements PaymentProvider {
       transactionStatus?: unknown;
       transaction?: { transactionId?: unknown; transactionStatus?: unknown };
     };
-    if (typeof body.sessionId !== 'string' || !body.sessionId) throw new InvalidWebhookSignatureError('Malformed webhook body.');
+    if (typeof body.sessionId !== 'string' || !body.sessionId)
+      throw new InvalidWebhookSignatureError('Malformed webhook body.');
     const rawStatus = body.transactionStatus ?? body.transaction?.transactionStatus;
     const status = typeof rawStatus === 'string' ? rawStatus.toLowerCase() : 'unknown';
     const txId = typeof body.transaction?.transactionId === 'string' ? body.transaction.transactionId : '';

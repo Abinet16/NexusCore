@@ -20,7 +20,11 @@ import { PaymentMethodsService, type WebhookPaymentMethod } from './payment-meth
 import { PaymentsService } from './payments.service.js';
 
 /** `nexuscore_billing_webhook_events_total{provider,outcome}`; outcome = rejected | duplicate | processed | ignored | failed. */
-const webhookEvents = createCounter('nexuscore.billing.webhook.events', 'Payment webhook deliveries by outcome', '{event}');
+const webhookEvents = createCounter(
+  'nexuscore.billing.webhook.events',
+  'Payment webhook deliveries by outcome',
+  '{event}',
+);
 
 const PAYMENT_EVENTS = new Set(['payment.succeeded', 'payment.failed', 'payment.pending', 'checkout.expired']);
 
@@ -62,16 +66,27 @@ export class WebhooksService {
   ) {}
 
   /** Returns after the durable insert (and an inline processing attempt for first deliveries). */
-  async ingest(providerKey: string, rawBody: Buffer, headers: Record<string, string | string[] | undefined>): Promise<{ received: true }> {
+  async ingest(
+    providerKey: string,
+    rawBody: Buffer,
+    headers: Record<string, string | string[] | undefined>,
+  ): Promise<{ received: true }> {
     const provider = this.registry.get(providerKey.toLowerCase() as PaymentProviderKey);
     if (!provider) throw new AppException('NOT_FOUND', 'Unknown payment provider.');
     let event: NormalizedWebhookEvent;
     try {
       event = await provider.verifyWebhook({ rawBody, headers });
     } catch (err) {
-      webhookEvents.add(1, { provider: provider.key, outcome: err instanceof InvalidWebhookSignatureError ? 'rejected' : 'failed' });
-      this.logger.warn({ provider: provider.key, err: err instanceof Error ? err.message : String(err) }, 'webhook signature rejected');
-      if (err instanceof InvalidWebhookSignatureError) throw new AppException('BAD_REQUEST', 'Invalid webhook signature.');
+      webhookEvents.add(1, {
+        provider: provider.key,
+        outcome: err instanceof InvalidWebhookSignatureError ? 'rejected' : 'failed',
+      });
+      this.logger.warn(
+        { provider: provider.key, err: err instanceof Error ? err.message : String(err) },
+        'webhook signature rejected',
+      );
+      if (err instanceof InvalidWebhookSignatureError)
+        throw new AppException('BAD_REQUEST', 'Invalid webhook signature.');
       throw err;
     }
     const dbProvider = provider.key.toUpperCase() as 'STRIPE';
@@ -103,7 +118,11 @@ export class WebhooksService {
     if (!(await this.repo.claim(id))) return; // already handled / in flight
     const event = (await this.repo.find(id))!;
     try {
-      const payload = event.payload as { providerReference?: string | null; paymentId?: string | null; organizationId?: string | null };
+      const payload = event.payload as {
+        providerReference?: string | null;
+        paymentId?: string | null;
+        organizationId?: string | null;
+      };
       const provider = this.registry.get(event.provider.toLowerCase() as PaymentProviderKey);
       if (event.eventType === 'payment_method.attached' || event.eventType === 'payment_method.detached') {
         const data = (event.payload as { data?: WebhookPaymentMethod }).data ?? {};
@@ -113,14 +132,24 @@ export class WebhooksService {
           data,
         );
         webhookEvents.add(1, { provider: event.provider.toLowerCase(), outcome: applied ? 'processed' : 'ignored' });
-        await this.repo.finish(id, { status: applied ? 'PROCESSED' : 'IGNORED', processedAt: new Date(), lastError: null });
+        await this.repo.finish(id, {
+          status: applied ? 'PROCESSED' : 'IGNORED',
+          processedAt: new Date(),
+          lastError: null,
+        });
         return;
       }
       let payment = null;
       if (PAYMENT_EVENTS.has(event.eventType)) {
-        if (payload.providerReference) payment = await this.repo.paymentByReference(event.provider, payload.providerReference);
+        if (payload.providerReference)
+          payment = await this.repo.paymentByReference(event.provider, payload.providerReference);
         // No stored reference (e.g. Stripe payment_intent.*): look up by our id; the org must match (tenant safety).
-        else if (payload.paymentId && payload.organizationId && UUID.test(payload.paymentId) && UUID.test(payload.organizationId)) {
+        else if (
+          payload.paymentId &&
+          payload.organizationId &&
+          UUID.test(payload.paymentId) &&
+          UUID.test(payload.organizationId)
+        ) {
           payment = await this.repo.paymentById(event.provider, payload.paymentId, payload.organizationId);
         }
       }
@@ -162,9 +191,13 @@ export class WebhooksService {
     const event = UUID.test(id) ? await this.repo.find(id) : null;
     if (!event) throw new AppException('NOT_FOUND', 'Webhook event not found.');
     if (event.status !== 'FAILED') {
-      throw new AppException('INVALID_STATE_TRANSITION', `Webhook event is ${event.status.toLowerCase()} and cannot be retried.`, {
-        meta: { from: event.status.toLowerCase(), to: 'processing' },
-      });
+      throw new AppException(
+        'INVALID_STATE_TRANSITION',
+        `Webhook event is ${event.status.toLowerCase()} and cannot be retried.`,
+        {
+          meta: { from: event.status.toLowerCase(), to: 'processing' },
+        },
+      );
     }
     await this.tx.run((tx) =>
       requestAudit(tx, {
@@ -173,7 +206,11 @@ export class WebhooksService {
         action: 'webhook_event.retried',
         resourceType: 'webhook_event',
         resourceId: id,
-        metadata: { provider: event.provider.toLowerCase(), providerEventId: event.providerEventId, attempts: event.attempts },
+        metadata: {
+          provider: event.provider.toLowerCase(),
+          providerEventId: event.providerEventId,
+          attempts: event.attempts,
+        },
       }),
     );
     await this.process(id, actor);
@@ -182,7 +219,8 @@ export class WebhooksService {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const encodeCursor = (receivedAt: Date, id: string) => Buffer.from(JSON.stringify({ t: receivedAt.toISOString(), id })).toString('base64url');
+const encodeCursor = (receivedAt: Date, id: string) =>
+  Buffer.from(JSON.stringify({ t: receivedAt.toISOString(), id })).toString('base64url');
 function decodeCursor(cursor: string): { receivedAt: Date; id: string } {
   try {
     const v = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as { t: string; id: string };

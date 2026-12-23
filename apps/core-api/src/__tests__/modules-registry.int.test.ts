@@ -9,7 +9,15 @@ import { authzVersion, cleanupOrgs, createOrg, type TestOrg } from './support/rb
 import { createVerifiedUser, startCoreApi, type TestCoreApi } from './support/test-app.js';
 import { unlimitedSnapshot } from './support/billing-stub.js';
 
-type Catalog = { data: { key: string; version: string; entitlementStatus: string; installable: boolean; blockedReasons: { code: string; feature?: string; module?: string }[] }[] };
+type Catalog = {
+  data: {
+    key: string;
+    version: string;
+    entitlementStatus: string;
+    installable: boolean;
+    blockedReasons: { code: string; feature?: string; module?: string }[];
+  }[];
+};
 
 describe('modules registry (P8-2)', () => {
   const suffix = randomUUID().slice(0, 8);
@@ -49,7 +57,9 @@ describe('modules registry (P8-2)', () => {
   it('boot sync registered modules, versions, dependency, permissions and system-role grants', async () => {
     const mods = await api.prisma.module.findMany({ where: { key: { in: [idA, idB] } }, include: { versions: true } });
     expect(mods.map((m) => m.key).sort()).toEqual([idA, idB].sort());
-    expect(mods.every((m) => m.status === 'ACTIVE' && m.versions.length === 1 && m.versions[0]!.isPublished)).toBe(true);
+    expect(mods.every((m) => m.status === 'ACTIVE' && m.versions.length === 1 && m.versions[0]!.isPublished)).toBe(
+      true,
+    );
     const perms = await api.prisma.permission.findMany({ where: { module: { key: idA } }, orderBy: { key: 'asc' } });
     expect(perms.map((p) => p.key)).toEqual([`${idA}.items.read`, `${idA}.items.write`]);
     const memberGrants = await api.prisma.rolePermission.findMany({
@@ -102,7 +112,14 @@ describe('modules registry (P8-2)', () => {
       [`${idA}.items.write`]: true,
       [`${idA}.items.admin`]: false,
     });
-    expect(await api.prisma.auditLog.count({ where: { action: 'modules.registry_synced', metadata: { path: ['registered'], array_contains: [`${idA}@1.1.0`] } } })).toBe(1);
+    expect(
+      await api.prisma.auditLog.count({
+        where: {
+          action: 'modules.registry_synced',
+          metadata: { path: ['registered'], array_contains: [`${idA}@1.1.0`] },
+        },
+      }),
+    ).toBe(1);
   });
 
   it('rejects a downgrade at sync (non-production boot/sync error) and keeps the registry unchanged', async () => {
@@ -139,7 +156,11 @@ describe('modules registry (P8-2)', () => {
     api.billing.set(entitled);
     await api.redis.set(REDIS_KEYS.entitlementsVersion(org.orgId), '2');
     const ok = await org.owner.client.get<Catalog>(`${org.base}/modules/catalog`);
-    expect(ok.body.data.find((m) => m.key === idA)).toMatchObject({ entitlementStatus: 'entitled', installable: true, blockedReasons: [] });
+    expect(ok.body.data.find((m) => m.key === idA)).toMatchObject({
+      entitlementStatus: 'entitled',
+      installable: true,
+      blockedReasons: [],
+    });
   });
 
   it('a sync-disabled module is re-enabled when its manifest is bundled again; an admin-disabled one is never touched', async () => {
@@ -188,7 +209,9 @@ describe('modules registry (P8-2)', () => {
     const list = await support.client.get<{ data: { key: string; latestVersion: string }[] }>('/api/v1/admin/modules');
     expect(list.status).toBe(200);
     expect(list.body.data.find((m) => m.key === idA)?.latestVersion).toBe('1.1.0');
-    const detail = await support.client.get<{ data: { permissions: unknown[]; versions: unknown[] } }>(`/api/v1/admin/modules/${idA}`);
+    const detail = await support.client.get<{ data: { permissions: unknown[]; versions: unknown[] } }>(
+      `/api/v1/admin/modules/${idA}`,
+    );
     expect(detail.body.data.versions).toHaveLength(2);
     expect(detail.body.data.permissions).toHaveLength(3);
     expect((await support.client.post('/api/v1/admin/modules/sync', {})).status).toBe(403);

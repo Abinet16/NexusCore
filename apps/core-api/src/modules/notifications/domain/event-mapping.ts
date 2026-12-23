@@ -50,7 +50,10 @@ export const NOTIFYING_EVENT_TYPES = [
 const safeActionUrl = (value: unknown): string | null =>
   typeof value === 'string' && /^\/(?!\/)/.test(value) ? value.slice(0, 500) : null;
 
-export function mapEventToNotification(event: IntegrationEvent, context: MappingContext = {}): NotificationDraft | null {
+export function mapEventToNotification(
+  event: IntegrationEvent,
+  context: MappingContext = {},
+): NotificationDraft | null {
   const org = context.organizationName?.trim() || 'an organization';
   switch (event.type) {
     case EVENT_TYPES.NOTIFICATION_REQUESTED: {

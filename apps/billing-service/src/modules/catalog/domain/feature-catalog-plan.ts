@@ -80,7 +80,10 @@ export function desiredFeatures(manifests: readonly ModuleManifest[]): {
   return { desired, conflicts };
 }
 
-export function planFeatureSync(manifests: readonly ModuleManifest[], existing: readonly ExistingFeature[]): FeatureSyncPlan {
+export function planFeatureSync(
+  manifests: readonly ModuleManifest[],
+  existing: readonly ExistingFeature[],
+): FeatureSyncPlan {
   const { desired, conflicts } = desiredFeatures(manifests);
   const byKey = new Map(existing.map((e) => [e.key, e]));
   const plan: FeatureSyncPlan = { create: [], update: [], unchanged: [], conflicts };

@@ -53,7 +53,11 @@ describe('ModuleHost', () => {
   });
 
   it('renders a registered module view (extension point)', () => {
-    MODULE_VIEWS.crm = ({ path, moduleKey }) => <div>view {moduleKey} {path.join('/')}</div>;
+    MODULE_VIEWS.crm = ({ path, moduleKey }) => (
+      <div>
+        view {moduleKey} {path.join('/')}
+      </div>
+    );
     renderHost('active', { path: ['deals'] });
     expect(screen.getByText('view crm deals')).toBeInTheDocument();
   });

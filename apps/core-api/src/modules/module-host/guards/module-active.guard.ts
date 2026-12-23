@@ -34,7 +34,9 @@ export class ModuleActiveGuard implements CanActivate {
     const row = await this.installations.find(req.tenant.organizationId, moduleKey);
     if (!row || row.status === 'UNINSTALLED') throw notFound();
     if (row.status !== 'ACTIVE')
-      throw new AppException('MODULE_NOT_ACTIVE', 'This module is not active in the organization.', { meta: { moduleKey } });
+      throw new AppException('MODULE_NOT_ACTIVE', 'This module is not active in the organization.', {
+        meta: { moduleKey },
+      });
 
     const manifest = row.moduleVersion.manifest as unknown as ModuleManifest;
     const resolved = await this.entitlements.resolve(req.tenant.organizationId, {
@@ -45,13 +47,18 @@ export class ModuleActiveGuard implements CanActivate {
     if (resolved)
       for (const feature of manifest.requiredFeatures)
         if (!resolved.response.snapshot.features[feature]?.enabled)
-          throw new AppException('ENTITLEMENT_REQUIRED', 'Your plan does not include this feature.', { meta: { feature } });
+          throw new AppException('ENTITLEMENT_REQUIRED', 'Your plan does not include this feature.', {
+            meta: { feature },
+          });
 
     const ctx = {
       organizationId: req.tenant.organizationId,
       moduleKey,
       installationId: row.id,
-      configuration: { ...(manifest.defaultConfiguration ?? {}), ...((row.configuration?.values as Record<string, unknown> | null) ?? {}) },
+      configuration: {
+        ...(manifest.defaultConfiguration ?? {}),
+        ...((row.configuration?.values as Record<string, unknown> | null) ?? {}),
+      },
       actor: { type: 'user' as const, userId: req.tenant.userId },
     };
     bindTenant(ctx, req.tenant);

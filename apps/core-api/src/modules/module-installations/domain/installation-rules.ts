@@ -38,7 +38,9 @@ export function unmetDependencies(
 
 /** ACTIVE installations (other than `key`) that depend on `key`. */
 export function activeDependents(key: string, installed: Iterable<InstalledRef>): string[] {
-  return [...installed].filter((i) => i.key !== key && i.status === 'ACTIVE' && i.dependencies.some((d) => d.id === key)).map((i) => i.key);
+  return [...installed]
+    .filter((i) => i.key !== key && i.status === 'ACTIVE' && i.dependencies.some((d) => d.id === key))
+    .map((i) => i.key);
 }
 
 export interface ConfigIssue {
@@ -63,24 +65,30 @@ function checkValue(schema: Schema, value: unknown, path: string, out: ConfigIss
     (type === 'object' && isObj(value)) ||
     (type === 'null' && value === null);
   if (!typeOk) return issue('type', `must be of type ${String(type)}`);
-  if (Array.isArray(schema.enum) && !schema.enum.some((e) => e === value)) issue('enum', 'must be one of the allowed values');
+  if (Array.isArray(schema.enum) && !schema.enum.some((e) => e === value))
+    issue('enum', 'must be one of the allowed values');
   if (typeof value === 'string') {
-    if (typeof schema.minLength === 'number' && value.length < schema.minLength) issue('minLength', `must be at least ${schema.minLength} characters`);
-    if (typeof schema.maxLength === 'number' && value.length > schema.maxLength) issue('maxLength', `must be at most ${schema.maxLength} characters`);
+    if (typeof schema.minLength === 'number' && value.length < schema.minLength)
+      issue('minLength', `must be at least ${schema.minLength} characters`);
+    if (typeof schema.maxLength === 'number' && value.length > schema.maxLength)
+      issue('maxLength', `must be at most ${schema.maxLength} characters`);
   }
   if (typeof value === 'number') {
     if (typeof schema.minimum === 'number' && value < schema.minimum) issue('minimum', `must be >= ${schema.minimum}`);
     if (typeof schema.maximum === 'number' && value > schema.maximum) issue('maximum', `must be <= ${schema.maximum}`);
   }
-  if (Array.isArray(value) && isObj(schema.items)) value.forEach((v, i) => checkValue(schema.items as Schema, v, `${path}[${i}]`, out));
+  if (Array.isArray(value) && isObj(schema.items))
+    value.forEach((v, i) => checkValue(schema.items as Schema, v, `${path}[${i}]`, out));
   if (isObj(value)) {
     const props = isObj(schema.properties) ? schema.properties : {};
     for (const r of Array.isArray(schema.required) ? schema.required : [])
-      if (typeof r === 'string' && value[r] === undefined) out.push({ field: path ? `${path}.${r}` : r, code: 'required', message: 'is required' });
+      if (typeof r === 'string' && value[r] === undefined)
+        out.push({ field: path ? `${path}.${r}` : r, code: 'required', message: 'is required' });
     for (const [k, v] of Object.entries(value)) {
       const sub = props[k];
       if (isObj(sub)) checkValue(sub, v, path ? `${path}.${k}` : k, out);
-      else if (schema.additionalProperties === false) out.push({ field: path ? `${path}.${k}` : k, code: 'additionalProperties', message: 'is not allowed' });
+      else if (schema.additionalProperties === false)
+        out.push({ field: path ? `${path}.${k}` : k, code: 'additionalProperties', message: 'is not allowed' });
     }
   }
 }
@@ -102,6 +110,7 @@ export function applyDefaults(
 ): Record<string, unknown> {
   const fromSchema: Record<string, unknown> = {};
   if (schema && isObj(schema.properties))
-    for (const [k, p] of Object.entries(schema.properties)) if (isObj(p) && p.default !== undefined) fromSchema[k] = p.default;
+    for (const [k, p] of Object.entries(schema.properties))
+      if (isObj(p) && p.default !== undefined) fromSchema[k] = p.default;
   return { ...fromSchema, ...(defaults ?? {}), ...values };
 }

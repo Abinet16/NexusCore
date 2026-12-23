@@ -7,7 +7,16 @@ import type { BillingAccount } from '@nexuscore/db-billing';
 import { BILLING_DB, type BillingDbClient, BillingTransactionHost } from '../../../domain/tokens.js';
 import { type BillingActor, requestAudit } from '../../shared/billing-actor.js';
 
-const FIELDS = ['legalName', 'addressLine1', 'addressLine2', 'city', 'region', 'postalCode', 'country', 'taxId'] as const;
+const FIELDS = [
+  'legalName',
+  'addressLine1',
+  'addressLine2',
+  'city',
+  'region',
+  'postalCode',
+  'country',
+  'taxId',
+] as const;
 
 export const toBillingProfile = (a: BillingAccount): BillingProfileView => ({
   legalName: a.legalName,

@@ -80,11 +80,14 @@ export class StripePaymentProvider implements PaymentProvider {
           },
         ],
         metadata: { paymentId: input.paymentId, invoiceId: input.invoiceId, organizationId: input.organizationId },
-        payment_intent_data: { metadata: { paymentId: input.paymentId, invoiceId: input.invoiceId, organizationId: input.organizationId } },
+        payment_intent_data: {
+          metadata: { paymentId: input.paymentId, invoiceId: input.invoiceId, organizationId: input.organizationId },
+        },
       },
       input.paymentId,
     );
-    if (!session.id || !session.url) throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment provider returned an invalid checkout session.');
+    if (!session.id || !session.url)
+      throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment provider returned an invalid checkout session.');
     return {
       providerReference: session.id,
       providerCheckoutId: session.id,
@@ -97,7 +100,11 @@ export class StripePaymentProvider implements PaymentProvider {
     if (input.existingProviderCustomerId) return { providerCustomerId: input.existingProviderCustomerId };
     const c = await this.client.post<{ id?: string }>(
       '/v1/customers',
-      { email: input.email, ...(input.name ? { name: input.name } : {}), metadata: { organizationId: input.organizationId } },
+      {
+        email: input.email,
+        ...(input.name ? { name: input.name } : {}),
+        metadata: { organizationId: input.organizationId },
+      },
       `customer:${input.organizationId}`,
     );
     if (!c.id) throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment provider returned an invalid customer.');
@@ -118,7 +125,8 @@ export class StripePaymentProvider implements PaymentProvider {
       },
       input.idempotencyKey,
     );
-    if (!session.url) throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment provider returned an invalid setup session.');
+    if (!session.url)
+      throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment provider returned an invalid setup session.');
     return { setupUrl: session.url };
   }
 
@@ -127,9 +135,12 @@ export class StripePaymentProvider implements PaymentProvider {
   }
 
   async verifyPayment(input: VerifyPaymentInput): Promise<PaymentResult> {
-    const s = await this.client.get<StripeSession>(`/v1/checkout/sessions/${encodeURIComponent(input.providerReference)}`, {
-      expand: ['payment_intent'],
-    });
+    const s = await this.client.get<StripeSession>(
+      `/v1/checkout/sessions/${encodeURIComponent(input.providerReference)}`,
+      {
+        expand: ['payment_intent'],
+      },
+    );
     const pi = typeof s.payment_intent === 'object' ? s.payment_intent : null;
     const status = mapSessionStatus(s);
     return {
@@ -139,7 +150,13 @@ export class StripePaymentProvider implements PaymentProvider {
       ...(status === 'succeeded' ? { paidAt: new Date((s.created ?? this.now() / 1000) * 1000) } : {}),
       ...(pi?.last_payment_error?.code ? { failureCode: pi.last_payment_error.code } : {}),
       ...(pi?.last_payment_error?.message ? { failureMessage: pi.last_payment_error.message } : {}),
-      raw: { id: s.id, status: s.status, payment_status: s.payment_status, amount_total: s.amount_total, currency: s.currency },
+      raw: {
+        id: s.id,
+        status: s.status,
+        payment_status: s.payment_status,
+        amount_total: s.amount_total,
+        currency: s.currency,
+      },
     };
   }
 
@@ -162,7 +179,8 @@ export class StripePaymentProvider implements PaymentProvider {
       input.idempotencyKey,
     );
     if (!r.id) throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment provider returned an invalid refund.');
-    const status = r.status === 'succeeded' ? 'succeeded' : r.status === 'failed' || r.status === 'canceled' ? 'failed' : 'pending';
+    const status =
+      r.status === 'succeeded' ? 'succeeded' : r.status === 'failed' || r.status === 'canceled' ? 'failed' : 'pending';
     return { providerRefundId: r.id, status };
   }
 
@@ -196,7 +214,8 @@ export class StripePaymentProvider implements PaymentProvider {
       return given.length === expected.length && timingSafeEqual(given, expected);
     });
     if (!ok) throw new InvalidWebhookSignatureError();
-    if (Math.abs(this.now() / 1000 - ts) > STRIPE_SIGNATURE_TOLERANCE_SECONDS) throw new InvalidWebhookSignatureError('Webhook timestamp outside tolerance.');
+    if (Math.abs(this.now() / 1000 - ts) > STRIPE_SIGNATURE_TOLERANCE_SECONDS)
+      throw new InvalidWebhookSignatureError('Webhook timestamp outside tolerance.');
 
     const body = JSON.parse(Buffer.from(input.rawBody).toString('utf8')) as {
       id?: unknown;
@@ -213,11 +232,13 @@ export class StripePaymentProvider implements PaymentProvider {
         };
       };
     };
-    if (typeof body.id !== 'string' || typeof body.type !== 'string') throw new InvalidWebhookSignatureError('Malformed webhook body.');
+    if (typeof body.id !== 'string' || typeof body.type !== 'string')
+      throw new InvalidWebhookSignatureError('Malformed webhook body.');
     const type = EVENT_TYPES[body.type] ?? 'unknown';
     const obj = body.data?.object;
     // Checkout sessions carry our stored reference; payment_intent.* is mapped to our payment through its metadata.
-    const providerReference = body.type === 'checkout.session.completed' && typeof obj?.id === 'string' ? obj.id : undefined;
+    const providerReference =
+      body.type === 'checkout.session.completed' && typeof obj?.id === 'string' ? obj.id : undefined;
     const isIntent = body.type === 'payment_intent.succeeded' || body.type === 'payment_intent.payment_failed';
     const isMethod = type === 'payment_method.attached' || type === 'payment_method.detached';
     const meta = isIntent ? obj?.metadata : undefined;
@@ -251,7 +272,8 @@ export class StripePaymentProvider implements PaymentProvider {
 
 const mapSessionStatus = (s: StripeSession): ProviderPaymentStatus => {
   if (s.status === 'expired') return 'expired';
-  if (s.status === 'complete') return s.payment_status === 'paid' || s.payment_status === 'no_payment_required' ? 'succeeded' : 'processing';
+  if (s.status === 'complete')
+    return s.payment_status === 'paid' || s.payment_status === 'no_payment_required' ? 'succeeded' : 'processing';
   const pi = typeof s.payment_intent === 'object' ? s.payment_intent : null;
   if (pi?.last_payment_error) return 'failed';
   return 'pending';

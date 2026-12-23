@@ -281,7 +281,7 @@ describe('billing payment security: duplicate webhooks, tenant safety, provider 
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
-       
+
       return {
         status: res.status,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any

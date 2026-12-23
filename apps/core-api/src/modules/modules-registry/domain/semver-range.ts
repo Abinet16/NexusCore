@@ -38,13 +38,22 @@ function comparators(token: string): Cmp[] | null {
       return [{ op: '<', version: lower }];
     case '^': {
       const upper = a > 0 || n === 1 ? v(a + 1) : b > 0 || n === 2 ? v(0, b + 1) : v(0, 0, c + 1);
-      return [{ op: '>=', version: lower }, { op: '<', version: upper }];
+      return [
+        { op: '>=', version: lower },
+        { op: '<', version: upper },
+      ];
     }
     case '~':
-      return [{ op: '>=', version: lower }, { op: '<', version: n === 1 ? v(a + 1) : v(a, b + 1) }];
+      return [
+        { op: '>=', version: lower },
+        { op: '<', version: n === 1 ? v(a + 1) : v(a, b + 1) },
+      ];
     default:
       if (n === 3) return [{ op: '=', version: lower }];
-      return [{ op: '>=', version: lower }, { op: '<', version: n === 1 ? v(a + 1) : v(a, b + 1) }];
+      return [
+        { op: '>=', version: lower },
+        { op: '<', version: n === 1 ? v(a + 1) : v(a, b + 1) },
+      ];
   }
 }
 

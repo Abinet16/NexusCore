@@ -99,7 +99,10 @@ export class RenewalsService {
         else result.skipped++;
       } catch (error) {
         result.failed++;
-        this.logger.error({ err: error, job: RENEWAL_JOBS.RENEWAL_SCAN, subscriptionId: candidate.id }, 'renewal failed');
+        this.logger.error(
+          { err: error, job: RENEWAL_JOBS.RENEWAL_SCAN, subscriptionId: candidate.id },
+          'renewal failed',
+        );
       }
     }
     return result;
@@ -234,7 +237,9 @@ export class RenewalsService {
           `We could not charge your saved payment method for invoice ${invoice.number ?? ''} (attempt ${what.failed.attempt} of ${MAX_COLLECTION_ATTEMPTS}).`,
         );
       }
-      await this.paymentsRepo.updateInvoice(tx, organizationId, invoiceId, { metadata: { ...meta, collection } as never });
+      await this.paymentsRepo.updateInvoice(tx, organizationId, invoiceId, {
+        metadata: { ...meta, collection } as never,
+      });
     });
   }
 
@@ -274,7 +279,10 @@ export class RenewalsService {
       } catch (error) {
         result.failed++;
         await this.paymentsRepo.releaseClaim(row.id, row.prev).catch(() => undefined);
-        this.logger.error({ err: error, job: RENEWAL_JOBS.RECONCILE_SCAN, paymentId: row.id }, 'reconcile failed; retry next scan');
+        this.logger.error(
+          { err: error, job: RENEWAL_JOBS.RECONCILE_SCAN, paymentId: row.id },
+          'reconcile failed; retry next scan',
+        );
       }
     }
     return result;

@@ -93,7 +93,11 @@ async function renderExport(db: PrismaClient, id: string, dir: string, maxRows: 
     await rm(file, { force: true }).catch(() => undefined);
     await db.auditExport.update({
       where: { id },
-      data: { status: 'FAILED', error: String((error as Error).message ?? error).slice(0, 500), completedAt: new Date() },
+      data: {
+        status: 'FAILED',
+        error: String((error as Error).message ?? error).slice(0, 500),
+        completedAt: new Date(),
+      },
     });
     return false;
   }

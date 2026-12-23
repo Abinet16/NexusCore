@@ -35,7 +35,10 @@ export class SettingsRepository extends TenantRepository {
   }
 
   async userValues(userId: string, tx?: CoreTx): Promise<Map<string, unknown>> {
-    const rows = await this.unscoped(tx).userSetting.findMany({ where: { userId }, select: { key: true, value: true } });
+    const rows = await this.unscoped(tx).userSetting.findMany({
+      where: { userId },
+      select: { key: true, value: true },
+    });
     return new Map(rows.map((r) => [r.key, r.value]));
   }
 

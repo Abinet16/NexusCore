@@ -26,13 +26,20 @@ describe('registry rules (PLUGIN-ARCHITECTURE §2.1)', () => {
       fixtureManifest('mod-a', { features: [feature] }),
       fixtureManifest('mod-b', { features: [feature], requiredFeatures: ['module.mod-b', 'flag.nope'] }),
     ]);
-    expect(codes(r)).toEqual(expect.arrayContaining(['mod-a:DUPLICATE_FEATURE', 'mod-b:DUPLICATE_FEATURE', 'mod-b:UNKNOWN_FEATURE']));
-    const owned = validateRegistry([fixtureManifest('mod-a')], { storedPermissionOwners: new Map([['mod-a.items.read', 'mod-z']]) });
+    expect(codes(r)).toEqual(
+      expect.arrayContaining(['mod-a:DUPLICATE_FEATURE', 'mod-b:DUPLICATE_FEATURE', 'mod-b:UNKNOWN_FEATURE']),
+    );
+    const owned = validateRegistry([fixtureManifest('mod-a')], {
+      storedPermissionOwners: new Map([['mod-a.items.read', 'mod-z']]),
+    });
     expect(codes(owned)).toEqual(['mod-a:PERMISSION_OWNED_ELSEWHERE']);
   });
 
   it('rejects a permission outside the module namespace and reserved namespaces', () => {
-    const bad = fixtureManifest('mod-a', { permissions: [{ key: 'members.read', description: 'x' }], defaultRoleGrants: {} });
+    const bad = fixtureManifest('mod-a', {
+      permissions: [{ key: 'members.read', description: 'x' }],
+      defaultRoleGrants: {},
+    });
     expect(codes(validateRegistry([bad]))).toEqual(['mod-a:INVALID_MANIFEST']);
     const reserved = fixtureManifest('billing', { defaultRoleGrants: {}, navigation: [] });
     expect(codes(validateRegistry([reserved]))).toEqual(['billing:INVALID_MANIFEST']);
@@ -65,9 +72,13 @@ describe('registry rules (PLUGIN-ARCHITECTURE §2.1)', () => {
     const v1 = fixtureManifest('mod-a');
     const stored = new Map([['mod-a', { latestVersion: '1.2.0', checksums: new Map([['1.2.0', 'abc']]) }]]);
     expect(codes(validateRegistry([v1], { stored }))).toEqual(['mod-a:VERSION_DOWNGRADE']);
-    expect(codes(validateRegistry([fixtureManifest('mod-a', { version: '1.2.0' })], { stored }))).toEqual(['mod-a:CHECKSUM_MISMATCH']);
+    expect(codes(validateRegistry([fixtureManifest('mod-a', { version: '1.2.0' })], { stored }))).toEqual([
+      'mod-a:CHECKSUM_MISMATCH',
+    ]);
     const same = fixtureManifest('mod-a', { version: '1.2.0' });
-    const ok = new Map([['mod-a', { latestVersion: '1.2.0', checksums: new Map([['1.2.0', manifestChecksum(same)]]) }]]);
+    const ok = new Map([
+      ['mod-a', { latestVersion: '1.2.0', checksums: new Map([['1.2.0', manifestChecksum(same)]]) }],
+    ]);
     expect(validateRegistry([same], { stored: ok }).issues).toEqual([]);
     expect(validateRegistry([fixtureManifest('mod-a', { version: '1.3.0' })], { stored }).issues).toEqual([]);
   });

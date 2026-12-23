@@ -150,7 +150,13 @@ export class WorkerModule {
         },
         {
           provide: SCHEDULED_JOBS,
-          inject: [CORE_DB, SubscriptionLifecycleService, AccountProvisioningService, UsageFlushService, RenewalsService],
+          inject: [
+            CORE_DB,
+            SubscriptionLifecycleService,
+            AccountProvisioningService,
+            UsageFlushService,
+            RenewalsService,
+          ],
           useFactory: (
             coreDb: CoreDbClient,
             lifecycle: SubscriptionLifecycleService,
@@ -212,7 +218,11 @@ export class WorkerModule {
               queue: TENANCY_QUEUE,
               name: AUDIT_EXPORT_SCAN_JOB,
               everyMs: config.AUDIT_EXPORT_SCAN_INTERVAL_MS,
-              run: () => processPendingAuditExports(coreDb, { dir: config.AUDIT_EXPORT_DIR, maxRows: config.AUDIT_EXPORT_MAX_ROWS }),
+              run: () =>
+                processPendingAuditExports(coreDb, {
+                  dir: config.AUDIT_EXPORT_DIR,
+                  maxRows: config.AUDIT_EXPORT_MAX_ROWS,
+                }),
             },
             {
               queue: TENANCY_QUEUE,

@@ -67,7 +67,9 @@ const canonical = (value: unknown): unknown => {
 
 /** sha256 of the canonical (key-sorted) JSON of the manifest. */
 export const manifestChecksum = (manifest: ModuleManifest): string =>
-  createHash('sha256').update(JSON.stringify(canonical(manifest))).digest('hex');
+  createHash('sha256')
+    .update(JSON.stringify(canonical(manifest)))
+    .digest('hex');
 
 const CORE_PERMISSION_KEYS: ReadonlySet<string> = new Set(CORE_PERMISSION_DEFINITIONS.map((d) => d.key));
 const CORE_FEATURE_KEYS: ReadonlySet<string> = new Set(Object.values(CORE_FEATURES));
@@ -107,10 +109,15 @@ export function validateRegistry(inputs: readonly unknown[], ctx: RegistryContex
         report(other, 'DUPLICATE_PERMISSION', `permission "${p.key}" is also declared by "${m.id}"`);
       }
       permissionOwner.set(p.key, m.id);
-      if (CORE_PERMISSION_KEYS.has(p.key)) report(m.id, 'PERMISSION_OWNED_ELSEWHERE', `permission "${p.key}" is a core permission`);
+      if (CORE_PERMISSION_KEYS.has(p.key))
+        report(m.id, 'PERMISSION_OWNED_ELSEWHERE', `permission "${p.key}" is a core permission`);
       const stored = ctx.storedPermissionOwners?.get(p.key);
       if (stored !== undefined && stored !== m.id) {
-        report(m.id, 'PERMISSION_OWNED_ELSEWHERE', `permission "${p.key}" already belongs to ${stored ? `module "${stored}"` : 'core'}`);
+        report(
+          m.id,
+          'PERMISSION_OWNED_ELSEWHERE',
+          `permission "${p.key}" already belongs to ${stored ? `module "${stored}"` : 'core'}`,
+        );
       }
     }
     for (const f of m.features ?? []) {
@@ -127,7 +134,11 @@ export function validateRegistry(inputs: readonly unknown[], ctx: RegistryContex
   for (const m of parsed) {
     for (const k of m.requiredFeatures) {
       if (k === `module.${m.id}` || CORE_FEATURE_KEYS.has(k) || featureOwner.has(k)) continue;
-      report(m.id, 'UNKNOWN_FEATURE', `required feature "${k}" is not in the catalog or declared by any bundled manifest`);
+      report(
+        m.id,
+        'UNKNOWN_FEATURE',
+        `required feature "${k}" is not in the catalog or declared by any bundled manifest`,
+      );
     }
   }
 
@@ -147,7 +158,8 @@ export function validateRegistry(inputs: readonly unknown[], ctx: RegistryContex
     if (state.get(id) === 2) return;
     if (state.get(id) === 1) {
       const cycle = [...stack.slice(stack.indexOf(id)), id];
-      for (const member of new Set(cycle)) report(member, 'DEPENDENCY_CYCLE', `dependency cycle: ${cycle.join(' -> ')}`);
+      for (const member of new Set(cycle))
+        report(member, 'DEPENDENCY_CYCLE', `dependency cycle: ${cycle.join(' -> ')}`);
       return;
     }
     state.set(id, 1);
@@ -164,12 +176,16 @@ export function validateRegistry(inputs: readonly unknown[], ctx: RegistryContex
     if (cmp < 0) {
       report(m.id, 'VERSION_DOWNGRADE', `version ${m.version} is lower than registered ${stored.latestVersion}`);
     } else if (cmp === 0 && stored.checksums.get(m.version) !== manifestChecksum(m)) {
-      report(m.id, 'CHECKSUM_MISMATCH', `version ${m.version} is already registered with different content (bump the version)`);
+      report(
+        m.id,
+        'CHECKSUM_MISMATCH',
+        `version ${m.version} is already registered with different content (bump the version)`,
+      );
     }
   }
 
   // 6. modules depending (transitively) on a rejected module are rejected too
-  for (let changed = true; changed; ) {
+  for (let changed = true; changed;) {
     changed = false;
     for (const m of parsed) {
       if (bad.has(m.id)) continue;

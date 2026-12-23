@@ -106,7 +106,10 @@ export class PaymentMethodsService {
       cancelUrl: `${appUrl}/settings/billing?setup=cancelled`,
       idempotencyKey: `${organizationId}:${ctx.idempotencyKey}`,
     });
-    return { ...(result.setupUrl ? { setupUrl: result.setupUrl } : {}), ...(result.clientSecret ? { clientSecret: result.clientSecret } : {}) };
+    return {
+      ...(result.setupUrl ? { setupUrl: result.setupUrl } : {}),
+      ...(result.clientSecret ? { clientSecret: result.clientSecret } : {}),
+    };
   }
 
   async setDefault(organizationId: string, id: string, actor: BillingActor): Promise<PaymentMethodView> {
@@ -132,20 +135,29 @@ export class PaymentMethodsService {
   }
 
   async remove(organizationId: string, id: string, actor: BillingActor): Promise<void> {
-    const method = UUID.test(id) ? await this.scoped(organizationId).paymentMethod.findFirst({ where: { id, status: { not: 'DETACHED' } } }) : null;
+    const method = UUID.test(id)
+      ? await this.scoped(organizationId).paymentMethod.findFirst({ where: { id, status: { not: 'DETACHED' } } })
+      : null;
     if (!method) throw notFound();
     const provider = this.registry.get(method.provider.toLowerCase() as PaymentProviderKey);
     if (provider?.detachPaymentMethod) {
       try {
         await provider.detachPaymentMethod({ providerPaymentMethodId: method.providerPaymentMethodId });
       } catch (err) {
-        throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment provider could not remove the payment method.', { cause: err });
+        throw new AppException('PAYMENT_PROVIDER_ERROR', 'The payment provider could not remove the payment method.', {
+          cause: err,
+        });
       }
     }
     await this.tx.run((tx) => this.markDetached(tx, organizationId, method, actor));
   }
 
-  private async markDetached(tx: Parameters<Parameters<BillingTransactionHost['run']>[0]>[0], organizationId: string, method: PaymentMethod, actor: BillingActor) {
+  private async markDetached(
+    tx: Parameters<Parameters<BillingTransactionHost['run']>[0]>[0],
+    organizationId: string,
+    method: PaymentMethod,
+    actor: BillingActor,
+  ) {
     const scoped = createTenantClient(tx, organizationId);
     await scoped.paymentMethod.updateMany({ where: { id: method.id }, data: { status: 'DETACHED', isDefault: false } });
     if (method.isDefault) {
@@ -167,18 +179,26 @@ export class PaymentMethodsService {
    * The tenant is derived from the provider customer we created (never from the payload's claims). Idempotent.
    * Returns false when the event does not belong to a known customer / method (ignored).
    */
-  async applyWebhook(provider: PaymentProviderKey, type: 'attached' | 'detached', data: WebhookPaymentMethod): Promise<boolean> {
+  async applyWebhook(
+    provider: PaymentProviderKey,
+    type: 'attached' | 'detached',
+    data: WebhookPaymentMethod,
+  ): Promise<boolean> {
     const pm = data.paymentMethod;
     if (!pm?.id) return false;
     const dbProvider = provider.toUpperCase() as 'STRIPE';
     if (type === 'detached') {
-      const method = await this.db.paymentMethod.findFirst({ where: { provider: dbProvider, providerPaymentMethodId: pm.id, status: { not: 'DETACHED' } } });
+      const method = await this.db.paymentMethod.findFirst({
+        where: { provider: dbProvider, providerPaymentMethodId: pm.id, status: { not: 'DETACHED' } },
+      });
       if (!method) return false;
       await this.tx.run((tx) => this.markDetached(tx, method.organizationId, method, SYSTEM_ACTOR));
       return true;
     }
     if (!data.providerCustomerId) return false;
-    const customer = await this.db.billingCustomer.findFirst({ where: { provider: dbProvider, providerCustomerId: data.providerCustomerId } });
+    const customer = await this.db.billingCustomer.findFirst({
+      where: { provider: dbProvider, providerCustomerId: data.providerCustomerId },
+    });
     if (!customer) return false;
     const organizationId = customer.organizationId;
     await this.tx.run(async (tx) => {
@@ -203,7 +223,13 @@ export class PaymentMethodsService {
       } else {
         id = (
           await tx.paymentMethod.create({
-            data: { organizationId, provider: dbProvider, providerPaymentMethodId: pm.id!, ...fields, isDefault: !hasDefault },
+            data: {
+              organizationId,
+              provider: dbProvider,
+              providerPaymentMethodId: pm.id!,
+              ...fields,
+              isDefault: !hasDefault,
+            },
           })
         ).id;
       }

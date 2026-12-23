@@ -14,7 +14,11 @@ import { SYSTEM_ROLES, type TenantContext } from '@nexuscore/contracts';
 import type { CoreTx } from '../../../database/transaction-host.js';
 import { hasOwnerRole, isOrgScope } from '../domain/permission-set.js';
 import { rbacErrors } from '../domain/rbac-errors.js';
-import { AuthorizationRepository, type MembershipAccessRow, MembershipAccessRepository } from '../infrastructure/authorization.repository.js';
+import {
+  AuthorizationRepository,
+  type MembershipAccessRow,
+  MembershipAccessRepository,
+} from '../infrastructure/authorization.repository.js';
 import { AuthorizationService, type AuthzSubject } from './authorization.service.js';
 
 export type Actor = AuthzSubject & Pick<TenantContext, 'userId'>;
@@ -47,7 +51,9 @@ export class AccessPolicy {
         const rows = await this.repository.loadMembershipRows(actor, actor.membershipId);
         owner = hasOwnerRole(actor.organizationId, rows);
         const denied = new Set(
-          rows.overrides.filter((o) => o.effect === 'DENY' && isOrgScope(actor.organizationId, o.scopeType, o.scopeId)).map((o) => o.permissionKey),
+          rows.overrides
+            .filter((o) => o.effect === 'DENY' && isOrgScope(actor.organizationId, o.scopeType, o.scopeId))
+            .map((o) => o.permissionKey),
         );
         rawHeld = new Set(
           rows.assignments

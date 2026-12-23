@@ -14,7 +14,10 @@ import { LOGGER, REDIS_CLIENT, type Redis, writeOutboxEvent } from '@nexuscore/s
 import { TransactionHost } from '../../../database/transaction-host.js';
 import { AuditService } from '../../audit-logs/application/audit.service.js';
 import { AuthzChangeService } from '../../authorization/application/authz-change.service.js';
-import { type InstallationRow, ModuleInstallationsRepository } from '../infrastructure/module-installations.repository.js';
+import {
+  type InstallationRow,
+  ModuleInstallationsRepository,
+} from '../infrastructure/module-installations.repository.js';
 import { ServerModuleRegistry } from './server-modules.registry.js';
 
 export const HOOK_TIMEOUT_MS = Symbol.for('core-api.module-installations.hook-timeout');
@@ -99,11 +102,20 @@ export class ModuleLifecycleRunner implements OnApplicationBootstrap {
   }
 
   /** Optional `onConfigurationChanged` hook; best effort (the change is already committed): failures are logged. */
-  async configurationChanged(row: InstallationRow, previous: unknown, next: unknown, actor: { userId?: string | null }): Promise<void> {
+  async configurationChanged(
+    row: InstallationRow,
+    previous: unknown,
+    next: unknown,
+    actor: { userId?: string | null },
+  ): Promise<void> {
     const hooks = this.servers.get(row.module.key)?.hooks;
     if (!hooks?.onConfigurationChanged) return;
     try {
-      await hooks.onConfigurationChanged(this.contextFor({ ...row, configuration: { values: next as never, schemaVersion: '' } }, actor), previous, next);
+      await hooks.onConfigurationChanged(
+        this.contextFor({ ...row, configuration: { values: next as never, schemaVersion: '' } }, actor),
+        previous,
+        next,
+      );
     } catch (err) {
       this.logger.warn({ err, moduleKey: row.module.key }, 'onConfigurationChanged failed');
     }
@@ -123,12 +135,19 @@ export class ModuleLifecycleRunner implements OnApplicationBootstrap {
   }
 
   private eventPayload(row: InstallationRow) {
-    return { organizationId: row.organizationId, moduleKey: row.module.key, version: row.moduleVersion.version, installationId: row.id };
+    return {
+      organizationId: row.organizationId,
+      moduleKey: row.module.key,
+      version: row.moduleVersion.version,
+      installationId: row.id,
+    };
   }
 
   private async install(row: InstallationRow): Promise<void> {
     const actor = { userId: row.installedById };
-    const auditActor = row.installedById ? { type: 'USER' as const, userId: row.installedById } : { type: 'SYSTEM' as const };
+    const auditActor = row.installedById
+      ? { type: 'USER' as const, userId: row.installedById }
+      : { type: 'SYSTEM' as const };
     const resource = { type: 'module_installation', id: row.id };
     try {
       await this.runHook(row, 'onInstall', actor);
@@ -136,7 +155,9 @@ export class ModuleLifecycleRunner implements OnApplicationBootstrap {
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       await this.transactions.run(async (tx) => {
-        const moved = await this.repo.transition(tx, row.organizationId, row.id, ['INSTALLING'], 'FAILED', { failureReason: reason });
+        const moved = await this.repo.transition(tx, row.organizationId, row.id, ['INSTALLING'], 'FAILED', {
+          failureReason: reason,
+        });
         if (!moved) return;
         await this.audit.record(tx, {
           organizationId: row.organizationId,
@@ -196,7 +217,9 @@ export class ModuleLifecycleRunner implements OnApplicationBootstrap {
   }
 
   private async uninstall(row: InstallationRow): Promise<void> {
-    const auditActor = row.installedById ? { type: 'USER' as const, userId: row.installedById } : { type: 'SYSTEM' as const };
+    const auditActor = row.installedById
+      ? { type: 'USER' as const, userId: row.installedById }
+      : { type: 'SYSTEM' as const };
     const resource = { type: 'module_installation', id: row.id };
     try {
       await this.runHook(row, 'onUninstall', { userId: row.installedById });
@@ -227,7 +250,10 @@ export class ModuleLifecycleRunner implements OnApplicationBootstrap {
         actor: auditActor,
         action: 'modules.uninstalled',
         resource,
-        metadata: { moduleKey: row.module.key, dataRetentionDays: (row.moduleVersion.manifest as unknown as ModuleManifest).uninstall.dataRetentionDays },
+        metadata: {
+          moduleKey: row.module.key,
+          dataRetentionDays: (row.moduleVersion.manifest as unknown as ModuleManifest).uninstall.dataRetentionDays,
+        },
       });
       await writeOutboxEvent(tx, {
         source: 'core-api',

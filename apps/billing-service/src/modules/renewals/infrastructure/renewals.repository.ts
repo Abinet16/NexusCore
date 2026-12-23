@@ -43,7 +43,12 @@ export class RenewalsRepository {
   }
 
   /** The non-void renewal invoice of a subscription for the period starting at `periodStart`. */
-  renewalInvoice(tx: BillingDbTransaction, organizationId: string, subscriptionId: string, periodStart: Date): Promise<Invoice | null> {
+  renewalInvoice(
+    tx: BillingDbTransaction,
+    organizationId: string,
+    subscriptionId: string,
+    periodStart: Date,
+  ): Promise<Invoice | null> {
     return createTenantClient(tx, organizationId).invoice.findFirst({
       where: {
         subscriptionId,

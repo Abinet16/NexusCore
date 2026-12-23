@@ -11,18 +11,28 @@ export interface StripeClientOptions {
 }
 
 /** Flattens nested objects to Stripe's bracket notation: `metadata[paymentId]=…`, `line_items[0][quantity]=1`. */
-export const encodeForm = (value: Record<string, unknown>, prefix = '', out: URLSearchParams = new URLSearchParams()): URLSearchParams => {
+export const encodeForm = (
+  value: Record<string, unknown>,
+  prefix = '',
+  out: URLSearchParams = new URLSearchParams(),
+): URLSearchParams => {
   for (const [k, v] of Object.entries(value)) {
     if (v === undefined || v === null) continue;
     const key = prefix ? `${prefix}[${k}]` : k;
-    if (Array.isArray(v)) v.forEach((item, i) => (typeof item === 'object' && item !== null ? encodeForm(item as Record<string, unknown>, `${key}[${i}]`, out) : out.append(`${key}[${i}]`, String(item))));
+    if (Array.isArray(v))
+      v.forEach((item, i) =>
+        typeof item === 'object' && item !== null
+          ? encodeForm(item as Record<string, unknown>, `${key}[${i}]`, out)
+          : out.append(`${key}[${i}]`, String(item)),
+      );
     else if (typeof v === 'object') encodeForm(v as Record<string, unknown>, key, out);
     else out.append(key, String(v));
   }
   return out;
 };
 
-const unavailable = (message: string, cause?: unknown) => new AppException('PAYMENT_PROVIDER_ERROR', message, { cause });
+const unavailable = (message: string, cause?: unknown) =>
+  new AppException('PAYMENT_PROVIDER_ERROR', message, { cause });
 
 export class StripeClient {
   private readonly baseUrl: string;
@@ -63,7 +73,11 @@ export class StripeClient {
       const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
       throw unavailable(timedOut ? 'The payment provider timed out.' : 'The payment provider is unreachable.', err);
     }
-    if (!res.ok) throw unavailable(`The payment provider rejected the request (${res.status}).`, new Error(`stripe http ${res.status}`));
+    if (!res.ok)
+      throw unavailable(
+        `The payment provider rejected the request (${res.status}).`,
+        new Error(`stripe http ${res.status}`),
+      );
     try {
       return (await res.json()) as T;
     } catch (err) {

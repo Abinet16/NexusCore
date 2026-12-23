@@ -2,7 +2,13 @@
 import { Controller, Get, Param, Query, Res } from '@nestjs/common';
 import { ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import { type InvoiceSummaryView, type InvoiceView, listInvoicesQuerySchema } from '@nexuscore/contracts';
-import { AllowSuspendedOrg, createZodDto, type PaginatedResult, RawResponse, RequirePermissions } from '@nexuscore/service-kit';
+import {
+  AllowSuspendedOrg,
+  createZodDto,
+  type PaginatedResult,
+  RawResponse,
+  RequirePermissions,
+} from '@nexuscore/service-kit';
 import type { Response } from 'express';
 
 import { CurrentTenant } from '../../principal/platform-roles.decorator.js';
@@ -24,7 +30,10 @@ export class InvoicesController {
 
   @Get()
   @RequirePermissions('billing.read')
-  list(@CurrentTenant() t: BillingTenant, @Query() q: ListInvoicesQueryDto): Promise<PaginatedResult<InvoiceSummaryView>> {
+  list(
+    @CurrentTenant() t: BillingTenant,
+    @Query() q: ListInvoicesQueryDto,
+  ): Promise<PaginatedResult<InvoiceSummaryView>> {
     return this.invoices.list(t.organizationId, q);
   }
 
@@ -38,7 +47,11 @@ export class InvoicesController {
   @Get(':invoiceId/pdf')
   @RawResponse()
   @RequirePermissions('billing.read')
-  async pdf(@CurrentTenant() t: BillingTenant, @Param('invoiceId') invoiceId: string, @Res() res: Response): Promise<void> {
+  async pdf(
+    @CurrentTenant() t: BillingTenant,
+    @Param('invoiceId') invoiceId: string,
+    @Res() res: Response,
+  ): Promise<void> {
     const file = await this.pdfs.get(t.organizationId, invoiceId);
     res
       .status(200)

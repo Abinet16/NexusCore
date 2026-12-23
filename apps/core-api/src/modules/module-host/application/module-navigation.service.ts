@@ -21,7 +21,9 @@ export class ModuleNavigationService {
       version: r.moduleVersion.version,
       status: r.status.toLowerCase() as InstalledModuleSummary['status'],
     }));
-    const active = rows.filter((r) => r.status === 'ACTIVE').map((r) => r.moduleVersion.manifest as unknown as ModuleManifest);
+    const active = rows
+      .filter((r) => r.status === 'ACTIVE')
+      .map((r) => r.moduleVersion.manifest as unknown as ModuleManifest);
     return { modules, navigation: composeModuleNavigation(active, new Set(permissions), snapshot) };
   }
 }

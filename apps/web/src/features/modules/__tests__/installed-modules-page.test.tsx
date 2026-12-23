@@ -38,7 +38,9 @@ describe('InstalledModulesPage', () => {
 
   it('confirms before disabling', async () => {
     const { calls } = mockFetch(
-      routes({ [`POST ${BASE}/crm/deactivate`]: () => jsonResponse(200, { data: installation({ status: 'inactive' }) }) }),
+      routes({
+        [`POST ${BASE}/crm/deactivate`]: () => jsonResponse(200, { data: installation({ status: 'inactive' }) }),
+      }),
     );
     const user = userEvent.setup({ delay: null });
     renderInWorkspace(<InstalledModulesPage />);

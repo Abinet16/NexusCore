@@ -13,12 +13,23 @@ describe('invoice totals', () => {
       { taxRateBps: 1500 },
     );
     // taxable 6500 → 15% = 975
-    expect(t).toEqual({ subtotalMinor: 7_500, discountMinor: 1_000, taxRateBps: 1500, taxMinor: 975, totalMinor: 7_475 });
+    expect(t).toEqual({
+      subtotalMinor: 7_500,
+      discountMinor: 1_000,
+      taxRateBps: 1500,
+      taxMinor: 975,
+      totalMinor: 7_475,
+    });
   });
 
   it('defaults to zero tax and honours tax exemption', () => {
-    expect(computeTotals([{ type: 'SUBSCRIPTION', amountMinor: 999 }], { taxRateBps: 0 })).toMatchObject({ taxMinor: 0, totalMinor: 999 });
-    expect(computeTotals([{ type: 'SUBSCRIPTION', amountMinor: 999 }], { taxRateBps: 1500, taxExempt: true })).toMatchObject({
+    expect(computeTotals([{ type: 'SUBSCRIPTION', amountMinor: 999 }], { taxRateBps: 0 })).toMatchObject({
+      taxMinor: 0,
+      totalMinor: 999,
+    });
+    expect(
+      computeTotals([{ type: 'SUBSCRIPTION', amountMinor: 999 }], { taxRateBps: 1500, taxExempt: true }),
+    ).toMatchObject({
       taxRateBps: 0,
       taxMinor: 0,
       totalMinor: 999,
@@ -29,7 +40,10 @@ describe('invoice totals', () => {
     expect(taxOn(10, 500)).toBe(1); // 0.5 → 1
     expect(taxOn(9, 500)).toBe(0); // 0.45 → 0
     expect(taxOn(-500, 1500)).toBe(0);
-    expect(computeTotals([{ type: 'PRORATION', amountMinor: -500 }], { taxRateBps: 1500 })).toMatchObject({ totalMinor: -500, taxMinor: 0 });
+    expect(computeTotals([{ type: 'PRORATION', amountMinor: -500 }], { taxRateBps: 1500 })).toMatchObject({
+      totalMinor: -500,
+      taxMinor: 0,
+    });
   });
 
   it('keeps integer precision for large amounts and rejects non-integers', () => {

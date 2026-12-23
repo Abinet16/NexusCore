@@ -35,7 +35,9 @@ export class InvoicePdfService {
     const invoice = await this.repo.find(organizationId, invoiceId);
     if (!invoice) throw new AppException('NOT_FOUND', 'Invoice not found.');
     if (invoice.status === 'DRAFT' || !invoice.number) {
-      throw new AppException('INVALID_STATE_TRANSITION', 'A draft invoice has no PDF.', { meta: { from: 'draft', to: 'open' } });
+      throw new AppException('INVALID_STATE_TRANSITION', 'A draft invoice has no PDF.', {
+        meta: { from: 'draft', to: 'open' },
+      });
     }
     const key = invoicePdfKey(organizationId, invoice.id);
     let bytes = await this.store.get(key);

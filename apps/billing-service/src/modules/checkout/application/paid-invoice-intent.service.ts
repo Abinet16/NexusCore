@@ -68,7 +68,10 @@ export class PaidInvoiceIntentService {
       const price = await this.subscriptions.priceWithPlan(intent.planPriceId, tx);
       if (!price) return stale('price_missing');
       if (intent.kind === 'new_subscription') {
-        const period = { currentPeriodStart: now, currentPeriodEnd: addInterval(now, price.interval, price.intervalCount) };
+        const period = {
+          currentPeriodStart: now,
+          currentPeriodEnd: addInterval(now, price.interval, price.intervalCount),
+        };
         if (!live) {
           await this.transitions.create(tx, organizationId, {
             price,
@@ -124,15 +127,15 @@ export class PaidInvoiceIntentService {
           patch: {
             currentPeriodStart: periodStart,
             currentPeriodEnd: new Date(intent.periodEnd),
-            ...(switching
-              ? { planId: price.plan.id, planPriceId: price.id, currency: price.currency }
-              : {}),
+            ...(switching ? { planId: price.plan.id, planPriceId: price.id, currency: price.currency } : {}),
             ...(live.scheduledPlanPriceId && (switching || live.scheduledPlanPriceId === price.id)
               ? { scheduledPlanPriceId: null, scheduledChangeAt: null }
               : {}),
           },
           ...(switching
-            ? { planChange: { fromPlanKey: live.plan.key, toPlanKey: price.plan.key, effective: 'period_end' as const } }
+            ? {
+                planChange: { fromPlanKey: live.plan.key, toPlanKey: price.plan.key, effective: 'period_end' as const },
+              }
             : {}),
           metadata: { invoiceId: invoice.id },
         });

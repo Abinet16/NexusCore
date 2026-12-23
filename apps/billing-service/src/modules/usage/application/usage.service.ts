@@ -4,11 +4,7 @@
  * Limits come from EntitlementsService (never from the caller).
  */
 import { Inject, Injectable } from '@nestjs/common';
-import {
-  REDIS_KEYS,
-  type UsageRecordView,
-  type UsageSummary,
-} from '@nexuscore/contracts';
+import { REDIS_KEYS, type UsageRecordView, type UsageSummary } from '@nexuscore/contracts';
 import { AppException, REDIS_CLIENT, type Redis, UsageMeter } from '@nexuscore/service-kit';
 
 import { EntitlementsService } from '../../entitlements/application/entitlements.service.js';
@@ -97,7 +93,10 @@ export class UsageService {
   }
 
   /** Usage of every limit/metered feature: metered = max(Redis, flushed counter) of the period. */
-  async summary(organizationId: string, query: { featureKey?: string; periodStart?: string } = {}): Promise<UsageSummary[]> {
+  async summary(
+    organizationId: string,
+    query: { featureKey?: string; periodStart?: string } = {},
+  ): Promise<UsageSummary[]> {
     const { snapshot } = await this.entitlements.snapshot(organizationId);
     const requested = query.periodStart ? new Date(query.periodStart) : null;
     const counters = await this.repo.counters(organizationId, requested ?? undefined);
@@ -114,10 +113,14 @@ export class UsageService {
       const counter = counters.find((c) => c.feature.key === featureKey && c.periodStart.toISOString() === periodStart);
       let redisUsed = 0;
       if (periodStart) {
-        redisUsed = Number((await this.redis.get(REDIS_KEYS.usageCounter(organizationId, featureKey, periodStart)).catch(() => null)) ?? 0);
+        redisUsed = Number(
+          (await this.redis.get(REDIS_KEYS.usageCounter(organizationId, featureKey, periodStart)).catch(() => null)) ??
+            0,
+        );
       }
       const periodEnd =
-        counter?.periodEnd ?? (periodStart && periodStart !== new Date(0).toISOString() ? nextMonth(new Date(periodStart)) : null);
+        counter?.periodEnd ??
+        (periodStart && periodStart !== new Date(0).toISOString() ? nextMonth(new Date(periodStart)) : null);
       result.push({
         ...base,
         used: Math.max(redisUsed, Number(counter?.used ?? 0)),

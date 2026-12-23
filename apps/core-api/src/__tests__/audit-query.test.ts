@@ -32,7 +32,10 @@ describe('audit filter parsing (P7-1)', () => {
   it('parses dates into Date objects', () => {
     const parsed = auditLogFilterSchema.parse({ from: '2026-01-01T00:00:00Z', to: '2026-01-02T00:00:00Z' });
     expect(parsed.from).toBeInstanceOf(Date);
-    expect(JSON.parse(JSON.stringify(parsed))).toEqual({ from: '2026-01-01T00:00:00.000Z', to: '2026-01-02T00:00:00.000Z' });
+    expect(JSON.parse(JSON.stringify(parsed))).toEqual({
+      from: '2026-01-01T00:00:00.000Z',
+      to: '2026-01-02T00:00:00.000Z',
+    });
   });
 
   it('builds where: org scope, exact vs prefix action, outcome upper-cased, cursor keyset', () => {
@@ -67,9 +70,20 @@ describe('audit filter parsing (P7-1)', () => {
     expect(csvCell({ a: 1 })).toBe('"{""a"":1}"');
     expect(
       auditCsvRow({
-        id: uuid, organizationId: null, actorType: 'user', actorUserId: null, actorMembershipId: null,
-        action: 'x.y', outcome: 'success', resourceType: null, resourceId: null, metadata: null,
-        ipAddress: null, userAgent: null, requestId: null, createdAt: '2026-01-01T00:00:00.000Z',
+        id: uuid,
+        organizationId: null,
+        actorType: 'user',
+        actorUserId: null,
+        actorMembershipId: null,
+        action: 'x.y',
+        outcome: 'success',
+        resourceType: null,
+        resourceId: null,
+        metadata: null,
+        ipAddress: null,
+        userAgent: null,
+        requestId: null,
+        createdAt: '2026-01-01T00:00:00.000Z',
       }),
     ).toBe(`${uuid},2026-01-01T00:00:00.000Z,,user,,x.y,success,,,,,\r\n`);
   });

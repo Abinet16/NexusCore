@@ -148,7 +148,7 @@ describe('billing checkout & proration (P6-7)', () => {
         },
         body: JSON.stringify(body),
       });
-       
+
       return {
         status: res.status,
         replayed: res.headers.get('idempotent-replayed'),

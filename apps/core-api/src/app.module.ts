@@ -57,7 +57,11 @@ import { UsersModule } from './modules/users/users.module.js';
  */
 @Module({})
 export class AppModule {
-  static forRoot(config: CoreApiConfig, logger: Logger, options: { serverModules?: readonly ServerModuleDefinition[] } = {}): DynamicModule {
+  static forRoot(
+    config: CoreApiConfig,
+    logger: Logger,
+    options: { serverModules?: readonly ServerModuleDefinition[] } = {},
+  ): DynamicModule {
     return {
       module: AppModule,
       imports: [

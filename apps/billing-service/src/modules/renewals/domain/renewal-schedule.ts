@@ -49,11 +49,13 @@ export function renewalPriceChoice<P>(
   scheduledChangeAt: Date | null,
   periodEnd: Date,
 ): { price: P; isScheduledChange: boolean } {
-  if (scheduled && scheduledChangeAt && scheduledChangeAt <= periodEnd) return { price: scheduled, isScheduledChange: true };
+  if (scheduled && scheduledChangeAt && scheduledChangeAt <= periodEnd)
+    return { price: scheduled, isScheduledChange: true };
   return { price: current, isScheduledChange: false };
 }
 
-export const reconcileCutoff = (now: Date, minAgeMinutes: number): Date => new Date(now.getTime() - minAgeMinutes * 60_000);
+export const reconcileCutoff = (now: Date, minAgeMinutes: number): Date =>
+  new Date(now.getTime() - minAgeMinutes * 60_000);
 
 /** A PENDING payment that never got a provider reference (provider timeout on create) is failed after this long. */
 export const NO_REFERENCE_TIMEOUT_MS = 60 * 60_000;

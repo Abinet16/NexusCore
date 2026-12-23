@@ -24,8 +24,13 @@ export class AuditLogsController {
 
   @Get()
   @RequirePermissions('audit.read')
-  @ApiOperation({ summary: 'List audit entries [cursor] (?action=&actorUserId=&resourceType=&resourceId=&outcome=&from=&to=)' })
-  list(@CurrentTenant() tenant: RequestTenant, @Query() q: ListAuditLogsQueryDto): Promise<PaginatedResult<AuditLogEntry>> {
+  @ApiOperation({
+    summary: 'List audit entries [cursor] (?action=&actorUserId=&resourceType=&resourceId=&outcome=&from=&to=)',
+  })
+  list(
+    @CurrentTenant() tenant: RequestTenant,
+    @Query() q: ListAuditLogsQueryDto,
+  ): Promise<PaginatedResult<AuditLogEntry>> {
     return this.query.list(tenant, q);
   }
 

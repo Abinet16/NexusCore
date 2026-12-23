@@ -13,8 +13,18 @@ describe('FeatureCatalogSync (int)', () => {
   const prisma = new PrismaService(config);
   const id = `sync-${randomBytes(3).toString('hex')}`;
   const manifest = {
-    manifestVersion: 1, id, name: 'Sync Test', version: '1.0.0', description: 'd', author: 't', category: 'other',
-    platform: { minVersion: '0.1.0' }, dependencies: [], permissions: [], navigation: [], requiredFeatures: [`module.${id}`],
+    manifestVersion: 1,
+    id,
+    name: 'Sync Test',
+    version: '1.0.0',
+    description: 'd',
+    author: 't',
+    category: 'other',
+    platform: { minVersion: '0.1.0' },
+    dependencies: [],
+    permissions: [],
+    navigation: [],
+    requiredFeatures: [`module.${id}`],
     features: [{ key: `limit.${id}_items`, name: 'Items', type: 'limit', unit: 'items' }],
     uninstall: { dataRetentionDays: 1 },
   } as ModuleManifest;

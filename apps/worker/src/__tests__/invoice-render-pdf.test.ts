@@ -23,7 +23,13 @@ const row = {
   dueAt: null,
   billingDetails: { legalName: 'Acme' },
   items: [{ description: 'Pro', quantity: 1, unitAmountMinor: 100n, amountMinor: 100n }],
-  subtotalMinor: 100n, discountMinor: 0n, taxRateBps: 0, taxMinor: 0n, totalMinor: 100n, amountPaidMinor: 0n, amountDueMinor: 100n,
+  subtotalMinor: 100n,
+  discountMinor: 0n,
+  taxRateBps: 0,
+  taxMinor: 0n,
+  totalMinor: 100n,
+  amountPaidMinor: 0n,
+  amountDueMinor: 100n,
 };
 
 // tenant client = tx extended; the mock tx exposes `invoice.findFirst` and a no-op `$extends`/`$executeRaw`.

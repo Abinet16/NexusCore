@@ -17,7 +17,10 @@ export class AuditQueryService {
     private readonly tx: TransactionHost,
   ) {}
 
-  list(tenant: Pick<RequestTenant, 'organizationId'>, query: ListAuditLogsQuery): Promise<PaginatedResult<AuditLogEntry>> {
+  list(
+    tenant: Pick<RequestTenant, 'organizationId'>,
+    query: ListAuditLogsQuery,
+  ): Promise<PaginatedResult<AuditLogEntry>> {
     return this.page(tenant.organizationId, query);
   }
 
@@ -28,10 +31,7 @@ export class AuditQueryService {
   }
 
   /** Platform-wide listing; every read is itself audited (SECURITY §3.8). */
-  async adminList(
-    actor: AuthPrincipal,
-    query: AdminListAuditLogsQuery,
-  ): Promise<PaginatedResult<AuditLogEntry>> {
+  async adminList(actor: AuthPrincipal, query: AdminListAuditLogsQuery): Promise<PaginatedResult<AuditLogEntry>> {
     const result = await this.page(query.organizationId, query);
     const { limit: _limit, cursor: _cursor, ...filters } = query;
     await this.tx.run((tx) =>

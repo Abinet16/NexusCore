@@ -33,7 +33,11 @@ describe('config schema', () => {
 
   it('builds the payload: omits empties, parses json, keeps unknown keys', () => {
     expect(
-      fromFormValues(fields, { title: 'Hello', pageSize: 10, mode: '', labels: [], extra: '{"b":2}' }, { legacy: true }),
+      fromFormValues(
+        fields,
+        { title: 'Hello', pageSize: 10, mode: '', labels: [], extra: '{"b":2}' },
+        { legacy: true },
+      ),
     ).toEqual({ legacy: true, title: 'Hello', pageSize: 10, extra: { b: 2 } });
     expect(() => fromFormValues(fields, { title: 'x', extra: '{' }, {})).toThrow(ConfigJsonError);
   });

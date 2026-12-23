@@ -10,7 +10,8 @@ export interface ChapaClientOptions {
   fetchImpl?: FetchLike;
 }
 
-const unavailable = (message: string, cause?: unknown) => new AppException('PAYMENT_PROVIDER_ERROR', message, { cause });
+const unavailable = (message: string, cause?: unknown) =>
+  new AppException('PAYMENT_PROVIDER_ERROR', message, { cause });
 
 export class ChapaClient {
   private readonly baseUrl: string;
@@ -49,7 +50,11 @@ export class ChapaClient {
       const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
       throw unavailable(timedOut ? 'The payment provider timed out.' : 'The payment provider is unreachable.', err);
     }
-    if (!res.ok) throw unavailable(`The payment provider rejected the request (${res.status}).`, new Error(`chapa http ${res.status}`));
+    if (!res.ok)
+      throw unavailable(
+        `The payment provider rejected the request (${res.status}).`,
+        new Error(`chapa http ${res.status}`),
+      );
     try {
       return (await res.json()) as T;
     } catch (err) {

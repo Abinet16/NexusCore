@@ -20,7 +20,10 @@ export interface SettingDefinition {
   sensitive?: boolean;
 }
 
-const localeSchema = z.string().regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/, 'must be a BCP 47 language tag').max(35);
+const localeSchema = z
+  .string()
+  .regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/, 'must be a BCP 47 language tag')
+  .max(35);
 const timezoneSchema = z
   .string()
   .max(64)

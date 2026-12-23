@@ -13,7 +13,11 @@ export function supportsChannel(type: string, channel: NotificationChannelKey): 
 }
 
 /** exact (type, channel) row > channel default row (`type = '*'`) > enabled. */
-export function isChannelEnabled(type: string, channel: NotificationChannelKey, rows: readonly PreferenceRow[]): boolean {
+export function isChannelEnabled(
+  type: string,
+  channel: NotificationChannelKey,
+  rows: readonly PreferenceRow[],
+): boolean {
   const exact = rows.find((r) => r.type === type && r.channel === channel);
   if (exact) return exact.enabled;
   const fallback = rows.find((r) => r.type === '*' && r.channel === channel);

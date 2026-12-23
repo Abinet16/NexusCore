@@ -49,7 +49,10 @@ describe('audit logs (P7-1)', () => {
     return org;
   }
 
-  async function seed(orgId: string, rows: { action: string; at: string; outcome?: 'SUCCESS' | 'DENIED'; resourceId?: string; actorUserId?: string }[]) {
+  async function seed(
+    orgId: string,
+    rows: { action: string; at: string; outcome?: 'SUCCESS' | 'DENIED'; resourceId?: string; actorUserId?: string }[],
+  ) {
     await api.prisma.auditLog.createMany({
       data: rows.map((r) => ({
         organizationId: orgId,
@@ -86,13 +89,20 @@ describe('audit logs (P7-1)', () => {
     it('lists newest first and filters by prefix, exact action, actor, resource, outcome and dates', async () => {
       const get = async (qs: string) => (await org.owner.client.get<Page>(`${org.base}/audit-logs?${qs}`)).body.data;
       expect((await get('action=widget.*&limit=100')).map((r) => r.action)).toEqual([
-        'widget.deleted', 'widget.updated', 'widget.created',
+        'widget.deleted',
+        'widget.updated',
+        'widget.created',
       ]);
       expect((await get('action=billing.paid')).map((r) => r.action)).toEqual(['billing.paid']);
       expect((await get(`actorUserId=${actor}`)).map((r) => r.action)).toEqual(['widget.created']);
-      expect((await get('resourceType=widget&resourceId=w1')).map((r) => r.action)).toEqual(['widget.updated', 'widget.created']);
+      expect((await get('resourceType=widget&resourceId=w1')).map((r) => r.action)).toEqual([
+        'widget.updated',
+        'widget.created',
+      ]);
       expect((await get('outcome=denied')).map((r) => r.action)).toEqual(['widget.deleted']);
-      expect((await get('from=2020-01-02T00:00:00Z&to=2020-01-02T23:59:59Z')).map((r) => r.action)).toEqual(['billing.plan_changed']);
+      expect((await get('from=2020-01-02T00:00:00Z&to=2020-01-02T23:59:59Z')).map((r) => r.action)).toEqual([
+        'billing.plan_changed',
+      ]);
       const all = await get('limit=100');
       expect(all.every((r) => r.organizationId === org.orgId)).toBe(true);
       expect(all.map((r) => r.action)).not.toContain('widget.secret_of_b');
@@ -119,23 +129,33 @@ describe('audit logs (P7-1)', () => {
     it('rejects malformed filters and cursors with 400', async () => {
       expect((await org.owner.client.get<Err>(`${org.base}/audit-logs?cursor=garbage`)).status).toBe(400);
       expect((await org.owner.client.get<Err>(`${org.base}/audit-logs?outcome=nope`)).status).toBe(400);
-      expect((await org.owner.client.get<Err>(`${org.base}/audit-logs?organizationId=${other.orgId}`)).status).toBe(400);
+      expect((await org.owner.client.get<Err>(`${org.base}/audit-logs?organizationId=${other.orgId}`)).status).toBe(
+        400,
+      );
     });
 
     it('detail returns the entry with redacted metadata; other-org ids are 404', async () => {
-      const row = await api.prisma.auditLog.findFirstOrThrow({ where: { organizationId: org.orgId, action: 'billing.paid' } });
-      const ok = await org.owner.client.get<{ data: { id: string; metadata: Record<string, string> } }>(`${org.base}/audit-logs/${row.id}`);
+      const row = await api.prisma.auditLog.findFirstOrThrow({
+        where: { organizationId: org.orgId, action: 'billing.paid' },
+      });
+      const ok = await org.owner.client.get<{ data: { id: string; metadata: Record<string, string> } }>(
+        `${org.base}/audit-logs/${row.id}`,
+      );
       expect(ok.status).toBe(200);
       expect(ok.body.data.metadata).toEqual({ note: 'n', apiKey: '[redacted]' });
-      const foreign = await api.prisma.auditLog.findFirstOrThrow({ where: { organizationId: other.orgId, action: 'widget.secret_of_b' } });
+      const foreign = await api.prisma.auditLog.findFirstOrThrow({
+        where: { organizationId: other.orgId, action: 'widget.secret_of_b' },
+      });
       expect((await org.owner.client.get(`${org.base}/audit-logs/${foreign.id}`)).status).toBe(404);
       expect((await org.owner.client.get(`${org.base}/audit-logs/not-a-uuid`)).status).toBe(404);
     });
 
-    it('tenant isolation: another org\'s owner cannot read this org; members without audit.read get 403', async () => {
+    it("tenant isolation: another org's owner cannot read this org; members without audit.read get 403", async () => {
       const cross = await other.owner.client.get<Err>(`${org.base}/audit-logs`);
       expect([403, 404]).toContain(cross.status);
-      expect((await other.owner.client.get(`${org.base}/audit-logs/${randomUUID()}`)).status).toBeGreaterThanOrEqual(403);
+      expect((await other.owner.client.get(`${org.base}/audit-logs/${randomUUID()}`)).status).toBeGreaterThanOrEqual(
+        403,
+      );
       const member = await addMember(api, org, 'aud-member', ['member']);
       const denied = await member.client.get<Err>(`${org.base}/audit-logs`);
       expect(denied.status).toBe(403);
@@ -145,7 +165,9 @@ describe('audit logs (P7-1)', () => {
 
     it('platform admin API: support/admin read cross-org (audited), tenants cannot', async () => {
       const support = await createVerifiedUser(api, 'aud-support', { platformRole: 'PLATFORM_SUPPORT' });
-      const res = await support.client.get<Page>(`/api/v1/admin/audit-logs?organizationId=${org.orgId}&action=widget.*&limit=100`);
+      const res = await support.client.get<Page>(
+        `/api/v1/admin/audit-logs?organizationId=${org.orgId}&action=widget.*&limit=100`,
+      );
       expect(res.status).toBe(200);
       expect(res.body.data).toHaveLength(3);
       expect(res.body.data.every((r) => r.organizationId === org.orgId)).toBe(true);
@@ -179,17 +201,18 @@ describe('audit logs (P7-1)', () => {
         { action: 'widget.updated', at: '2020-02-02T00:00:00Z' },
         { action: 'other.thing', at: '2020-02-03T00:00:00Z' },
       ]);
-      const created = await org.owner.client.post<{ data: { id: string; status: string; downloadPath: string | null } }>(
-        `${org.base}/audit-logs/exports`,
-        { action: 'widget.*' },
-      );
+      const created = await org.owner.client.post<{
+        data: { id: string; status: string; downloadPath: string | null };
+      }>(`${org.base}/audit-logs/exports`, { action: 'widget.*' });
       expect(created.status).toBe(202);
       expect(created.body.data.status).toBe('pending');
       const id = created.body.data.id;
       const dl0 = await org.owner.client.get<Err>(`${org.base}/audit-logs/exports/${id}/download`);
       expect(dl0.status).toBe(409);
 
-      expect(await processPendingAuditExports(api.prisma as PrismaClient, { dir: exportDir })).toMatchObject({ failed: 0 });
+      expect(await processPendingAuditExports(api.prisma as PrismaClient, { dir: exportDir })).toMatchObject({
+        failed: 0,
+      });
       const status = await org.owner.client.get<{ data: { status: string; rowCount: number; downloadPath: string } }>(
         `${org.base}/audit-logs/exports/${id}`,
       );
@@ -235,12 +258,17 @@ describe('audit logs (P7-1)', () => {
     it('audit.record_requested stores one row, replay is a duplicate', async () => {
       const org = await newOrg('cons-audit');
       const e = event(org.orgId, EVENT_TYPES.AUDIT_RECORD_REQUESTED, {
-        action: 'billing.plan_changed', outcome: 'success', resourceType: 'subscription', resourceId: randomUUID(),
+        action: 'billing.plan_changed',
+        outcome: 'success',
+        resourceType: 'subscription',
+        resourceId: randomUUID(),
         metadata: { to: 'pro', secretToken: 'x' },
       });
       expect((await run(e, auditIngestHandler)).status).toBe('processed');
       expect((await run(e, auditIngestHandler)).status).toBe('duplicate');
-      const rows = await api.prisma.auditLog.findMany({ where: { organizationId: org.orgId, action: 'billing.plan_changed' } });
+      const rows = await api.prisma.auditLog.findMany({
+        where: { organizationId: org.orgId, action: 'billing.plan_changed' },
+      });
       expect(rows).toHaveLength(1);
       expect(rows[0]!.metadata).toMatchObject({ source: 'billing-service', eventId: e.id });
     });
@@ -250,8 +278,12 @@ describe('audit logs (P7-1)', () => {
       const billing = await addMember(api, org, 'cons-billing', ['billing_manager']);
       const plain = await addMember(api, org, 'cons-plain', ['member']);
       const e = event(org.orgId, EVENT_TYPES.NOTIFICATION_REQUESTED, {
-        recipients: { kind: 'billing_contacts' }, type: 'billing.payment_failed', title: 'Payment failed',
-        body: 'Please update your card.', actionUrl: '/orgs/x/billing', channels: ['in_app', 'email'],
+        recipients: { kind: 'billing_contacts' },
+        type: 'billing.payment_failed',
+        title: 'Payment failed',
+        body: 'Please update your card.',
+        actionUrl: '/orgs/x/billing',
+        channels: ['in_app', 'email'],
       });
       expect((await run(e, notificationIngestHandler)).status).toBe('processed');
       expect((await run(e, notificationIngestHandler)).status).toBe('duplicate');
@@ -259,13 +291,21 @@ describe('audit logs (P7-1)', () => {
       const recipients = rows.map((r) => r.userId).sort();
       expect(recipients).toEqual([org.owner.userId, billing.userId].sort());
       expect(recipients).not.toContain(plain.userId);
-      expect(rows[0]).toMatchObject({ type: 'billing.payment_failed', title: 'Payment failed', actionUrl: '/orgs/x/billing' });
+      expect(rows[0]).toMatchObject({
+        type: 'billing.payment_failed',
+        title: 'Payment failed',
+        actionUrl: '/orgs/x/billing',
+      });
 
       // explicit users: non-members are ignored; absolute (external) action urls are dropped
       const stranger = await createVerifiedUser(api, 'cons-stranger');
       const e2 = event(org.orgId, EVENT_TYPES.NOTIFICATION_REQUESTED, {
-        recipients: { kind: 'users', userIds: [plain.userId, stranger.userId] }, type: 't', title: 'T', body: 'B',
-        actionUrl: 'https://evil.test/x', channels: ['in_app'],
+        recipients: { kind: 'users', userIds: [plain.userId, stranger.userId] },
+        type: 't',
+        title: 'T',
+        body: 'B',
+        actionUrl: 'https://evil.test/x',
+        channels: ['in_app'],
       });
       await run(e2, notificationIngestHandler);
       const rows2 = await api.prisma.notification.findMany({ where: { organizationId: org.orgId, type: 't' } });
@@ -280,19 +320,35 @@ describe('audit logs (P7-1)', () => {
       const old = new Date(Date.now() - 500 * 86_400_000);
       await api.prisma.auditLog.createMany({
         data: Array.from({ length: 3 }, () => ({
-          organizationId: org.orgId, actorType: 'SYSTEM' as const, action: 'old.event', createdAt: old,
+          organizationId: org.orgId,
+          actorType: 'SYSTEM' as const,
+          action: 'old.event',
+          createdAt: old,
         })),
       });
       await api.prisma.auditLog.create({
-        data: { organizationId: org.orgId, actorType: 'SYSTEM', action: 'recent.event', createdAt: new Date(Date.now() - 100 * 86_400_000) },
+        data: {
+          organizationId: org.orgId,
+          actorType: 'SYSTEM',
+          action: 'recent.event',
+          createdAt: new Date(Date.now() - 100 * 86_400_000),
+        },
       });
-      await expect(api.prisma.auditLog.deleteMany({ where: { action: 'old.event', organizationId: org.orgId } })).rejects.toThrow();
-      const first = await purgeExpiredAuditLogs(api.prisma as PrismaClient, { retentionDays: 400, batchSize: 2, maxBatches: 1 });
+      await expect(
+        api.prisma.auditLog.deleteMany({ where: { action: 'old.event', organizationId: org.orgId } }),
+      ).rejects.toThrow();
+      const first = await purgeExpiredAuditLogs(api.prisma as PrismaClient, {
+        retentionDays: 400,
+        batchSize: 2,
+        maxBatches: 1,
+      });
       expect(first.deleted).toBeGreaterThanOrEqual(2);
       await purgeExpiredAuditLogs(api.prisma as PrismaClient, { retentionDays: 400, batchSize: 100 });
       expect(await api.prisma.auditLog.count({ where: { organizationId: org.orgId, action: 'old.event' } })).toBe(0);
       expect(await api.prisma.auditLog.count({ where: { organizationId: org.orgId, action: 'recent.event' } })).toBe(1);
-      await expect(purgeExpiredAuditLogs(api.prisma as PrismaClient, { retentionDays: 30, batchSize: 1 })).rejects.toThrow();
+      await expect(
+        purgeExpiredAuditLogs(api.prisma as PrismaClient, { retentionDays: 30, batchSize: 1 }),
+      ).rejects.toThrow();
     });
   });
 });

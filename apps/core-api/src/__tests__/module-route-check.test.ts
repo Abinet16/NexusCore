@@ -1,5 +1,8 @@
 import { fixtureServerModule } from './support/module-fixtures.js';
-import { assertModuleRoutesDeclarePermissions, moduleRouteProblems } from '../modules/module-host/domain/route-check.js';
+import {
+  assertModuleRoutesDeclarePermissions,
+  moduleRouteProblems,
+} from '../modules/module-host/domain/route-check.js';
 import { composeModuleNavigation } from '../modules/module-host/domain/navigation.js';
 import { fixtureManifest } from './support/module-fixtures.js';
 

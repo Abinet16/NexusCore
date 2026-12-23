@@ -21,4 +21,7 @@ export {
   notificationIngestHandler,
   entitlementsMirrorHandler,
 } from './domain/billing-events.handlers.js';
-export { MODULE_ENTITLEMENT_LOSS_CONSUMER, moduleEntitlementLossHandler } from './domain/module-entitlement-loss.handler.js';
+export {
+  MODULE_ENTITLEMENT_LOSS_CONSUMER,
+  moduleEntitlementLossHandler,
+} from './domain/module-entitlement-loss.handler.js';

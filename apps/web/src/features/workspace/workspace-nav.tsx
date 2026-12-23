@@ -92,19 +92,11 @@ export function WorkspaceNav() {
 
   const items: MenuProps['items'] = [
     ...visible.map((entry) => ({ key: entry.key, label: link(entry.key, entry.label, `${base}${entry.path}`) })),
-    ...(context.navigation.length
-      ? [{ type: 'divider' as const }, ...moduleItems(context.navigation)]
-      : []),
+    ...(context.navigation.length ? [{ type: 'divider' as const }, ...moduleItems(context.navigation)] : []),
   ];
 
   const parentKeys = context.navigation.filter((item) => item.children?.length).map((item) => item.key);
   return (
-    <Menu
-      mode="inline"
-      selectedKeys={[selected]}
-      defaultOpenKeys={parentKeys}
-      items={items}
-      className="!border-e-0"
-    />
+    <Menu mode="inline" selectedKeys={[selected]} defaultOpenKeys={parentKeys} items={items} className="!border-e-0" />
   );
 }

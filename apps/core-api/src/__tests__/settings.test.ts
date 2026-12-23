@@ -22,12 +22,17 @@ describe('settings registry (P7-2)', () => {
       readPermission: 'settings.read',
       writePermission: 'settings.manage',
     });
-    expect(getSettingDefinition('platform', 'platform.signup_enabled')?.writePermission).toBe('platform.settings.manage');
+    expect(getSettingDefinition('platform', 'platform.signup_enabled')?.writePermission).toBe(
+      'platform.settings.manage',
+    );
     expect(getSettingDefinition('user', 'ui.theme')?.writePermission).toBeUndefined();
   });
 
   it('validates values, rejects unknown keys, scope-mismatched keys and bad values; null resets', () => {
-    const ok = validateSettingsPatch('organization', { 'general.timezone': 'Africa/Addis_Ababa', 'security.require_2fa': true });
+    const ok = validateSettingsPatch('organization', {
+      'general.timezone': 'Africa/Addis_Ababa',
+      'security.require_2fa': true,
+    });
     expect(ok.issues).toEqual([]);
     expect(ok.set).toEqual({ 'general.timezone': 'Africa/Addis_Ababa', 'security.require_2fa': true });
 
@@ -41,7 +46,9 @@ describe('settings registry (P7-2)', () => {
     const reset = validateSettingsPatch('organization', { 'general.locale': null });
     expect(reset.reset).toEqual(['general.locale']);
     // schemas that accept null store it
-    expect(validateSettingsPatch('user', { 'ui.last_organization_id': null }).set).toEqual({ 'ui.last_organization_id': null });
+    expect(validateSettingsPatch('user', { 'ui.last_organization_id': null }).set).toEqual({
+      'ui.last_organization_id': null,
+    });
   });
 
   it('resolves effective values: defaults overlaid by valid stored rows, invalid rows ignored', () => {
@@ -52,6 +59,10 @@ describe('settings registry (P7-2)', () => {
     ]);
     const eff = resolveEffectiveSettings('organization', stored, { includeSensitive: false });
     expect(eff).toEqual({ 'general.locale': 'am', 'general.timezone': 'UTC', 'security.require_2fa': false });
-    expect(Object.keys(eff).sort()).toEqual(listSettingDefinitions('organization').map((d) => d.key).sort());
+    expect(Object.keys(eff).sort()).toEqual(
+      listSettingDefinitions('organization')
+        .map((d) => d.key)
+        .sort(),
+    );
   });
 });

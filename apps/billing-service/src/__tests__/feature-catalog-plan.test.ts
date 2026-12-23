@@ -24,7 +24,13 @@ const manifest = (over: Partial<ModuleManifest> = {}): ModuleManifest => ({
 });
 
 const row = (o: Partial<ExistingFeature> & { key: string }): ExistingFeature => ({
-  name: 'x', description: null, type: 'BOOLEAN', unit: null, resetPeriod: null, moduleKey: null, ...o,
+  name: 'x',
+  description: null,
+  type: 'BOOLEAN',
+  unit: null,
+  resetPeriod: null,
+  moduleKey: null,
+  ...o,
 });
 
 describe('planFeatureSync', () => {
@@ -51,13 +57,23 @@ describe('planFeatureSync', () => {
   });
 
   it('never touches features owned by core or another module, and reports conflicts', () => {
-    const m = manifest({ features: [{ key: 'limit.members', name: 'Hijack', type: 'limit' }, { key: 'bad.key', name: 'B', type: 'boolean' }] });
+    const m = manifest({
+      features: [
+        { key: 'limit.members', name: 'Hijack', type: 'limit' },
+        { key: 'bad.key', name: 'B', type: 'boolean' },
+      ],
+    });
     const p = planFeatureSync([m], [row({ key: 'limit.members', type: 'LIMIT' })]);
     expect(p.update).toEqual([]);
     expect(p.conflicts.map((c) => c.key).sort()).toEqual(['bad.key', 'limit.members']);
   });
 
   it('returns an empty plan for no manifests', () => {
-    expect(planFeatureSync([], [row({ key: 'limit.members' })])).toEqual({ create: [], update: [], unchanged: [], conflicts: [] });
+    expect(planFeatureSync([], [row({ key: 'limit.members' })])).toEqual({
+      create: [],
+      update: [],
+      unchanged: [],
+      conflicts: [],
+    });
   });
 });

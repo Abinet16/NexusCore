@@ -1,6 +1,7 @@
 import type { EntitlementSnapshot, ModuleManifest, NavigationItem } from '@nexuscore/contracts';
 
-const byOrder = (a: NavigationItem, b: NavigationItem) => (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER);
+const byOrder = (a: NavigationItem, b: NavigationItem) =>
+  (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER);
 
 /**
  * Navigation of ACTIVE modules for one caller: items are namespaced (`<moduleKey>:<itemKey>`), paths are

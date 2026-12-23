@@ -36,7 +36,10 @@ export class InvalidEmailRequestError extends Error {}
  * `db`: a client outside the consumer transaction, used to record a failed attempt on the notification
  * delivery row (the transaction itself rolls back on failure so BullMQ retries).
  */
-export function createDeliverEmailHandler(mailer: Mailer, db?: { notificationDelivery: Pick<Prisma.TransactionClient['notificationDelivery'], 'updateMany'> }): CoreEventHandler {
+export function createDeliverEmailHandler(
+  mailer: Mailer,
+  db?: { notificationDelivery: Pick<Prisma.TransactionClient['notificationDelivery'], 'updateMany'> },
+): CoreEventHandler {
   return {
     consumer: DELIVER_EMAIL_CONSUMER,
     eventTypes: [EVENT_TYPES.NOTIFICATION_EMAIL_REQUESTED],

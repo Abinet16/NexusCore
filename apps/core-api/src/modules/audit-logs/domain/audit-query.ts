@@ -44,9 +44,7 @@ export function buildAuditWhere(
   if (organizationId) and.push({ organizationId });
   if (filter.action)
     and.push({
-      action: filter.action.endsWith('*')
-        ? { startsWith: filter.action.slice(0, -1) }
-        : { equals: filter.action },
+      action: filter.action.endsWith('*') ? { startsWith: filter.action.slice(0, -1) } : { equals: filter.action },
     });
   if (filter.actorUserId) and.push({ actorUserId: filter.actorUserId.toLowerCase() });
   if (filter.resourceType) and.push({ resourceType: filter.resourceType });
