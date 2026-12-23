@@ -23,9 +23,11 @@ WORKDIR /repo
 FROM base AS deps
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN corepack install && pnpm --version
+# --prefer-offline (not --offline): CI's layer cache does not persist cache mounts, so the store can be empty when the
+# fetch layer is restored from cache; pnpm then downloads what is missing
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm fetch --frozen-lockfile
 COPY . .
-RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm install --frozen-lockfile --offline
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm install --frozen-lockfile --prefer-offline
 
 FROM deps AS build
 ARG CORE_API_URL=http://core-api:4000

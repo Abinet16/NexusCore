@@ -24,9 +24,11 @@ WORKDIR /repo
 FROM base AS deps
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN corepack install && pnpm --version
+# --prefer-offline (not --offline): CI's layer cache does not persist cache mounts, so the store can be empty when the
+# fetch layer is restored from cache; pnpm then downloads what is missing
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm fetch --frozen-lockfile
 COPY . .
-RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm install --frozen-lockfile --offline
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm install --frozen-lockfile --prefer-offline
 
 FROM deps AS build
 ARG DB_PACKAGE
@@ -34,7 +36,7 @@ RUN test "$DB_PACKAGE" = db-core || test "$DB_PACKAGE" = db-billing || (echo "DB
 RUN pnpm turbo run build --filter=@nexuscore/${DB_PACKAGE}...
 # full deploy (incl. dev deps): prisma CLI + tsx + @nexuscore/contracts for the seed
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    pnpm --filter @nexuscore/${DB_PACKAGE} deploy --legacy --offline /out \
+    pnpm --filter @nexuscore/${DB_PACKAGE} deploy --legacy --prefer-offline /out \
  && cp -r packages/${DB_PACKAGE}/scripts packages/${DB_PACKAGE}/prisma packages/${DB_PACKAGE}/src /out/ \
  && rm -rf /out/src/__tests__
 
