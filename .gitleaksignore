@@ -1,0 +1,4 @@
+# False positives in history (placeholders and test fixtures, no real secret). gitleaks fingerprints: commit:file:rule:line
+f273842f5200d7017080815681018d769a143da1:infra/k8s/examples/secrets.example.yaml:private-key:20
+a1cf720d308a5a9e87713691f314f9942eccc24d:apps/web/src/features/invitations/__tests__/accept-invitation.test.tsx:generic-api-key:15
+a9044f7fb711f0b879e9fec5cc4febdac0ba7c4f:packages/service-kit/src/__tests__/session-token.test.ts:generic-api-key:20
