@@ -66,6 +66,12 @@ jobs:
         env:
           CORE_DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder?schema=core
           BILLING_DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder?schema=billing
+      - name: Documentation references exist (backticked repo paths in docs/guides)
+        run: pnpm docs:check-refs
+      - name: OpenAPI documents are current (regenerated from the module graph, no DB/Redis) and valid
+        run: |
+          pnpm docs:openapi:check
+          pnpm docs:openapi:lint
 
   integration:
     name: Migrations, drift, integration & internal e2e
