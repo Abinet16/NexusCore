@@ -1,0 +1,38 @@
+# osv-scanner exceptions (CI job `security`). Only advisories in development/test tooling: none of these packages is in a
+# production dependency tree (`pnpm audit --prod` is clean) and the fixes need major bumps inside jest/eslint/jsdom/tsup.
+# Review by the date below; remove an entry as soon as the upstream tool ships the patched range.
+
+[[IgnoredVulns]]
+id = "GHSA-g7r4-m6w7-qqqr"
+ignoreUntil = 2027-03-31
+reason = "esbuild 0.27 via tsup (build of contracts/plugin-sdk); affects the esbuild dev server on Windows, which is never run"
+
+[[IgnoredVulns]]
+id = "GHSA-3g3m-2fjr-6pw4"
+ignoreUntil = 2027-03-31
+reason = "glob via jest reporters/test-exclude (test runner only, trusted patterns)"
+
+[[IgnoredVulns]]
+id = "GHSA-qxr8-q827-836c"
+ignoreUntil = 2027-03-31
+reason = "glob via jest (test runner only, trusted patterns)"
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+ignoreUntil = 2027-03-31
+reason = "minimatch via eslint/jest (dev tooling, trusted patterns)"
+
+[[IgnoredVulns]]
+id = "GHSA-g3hv-75wg-m249"
+ignoreUntil = 2027-03-31
+reason = "minimatch via eslint/jest (dev tooling, trusted patterns)"
+
+[[IgnoredVulns]]
+id = "GHSA-wp8c-jm64-5g84"
+ignoreUntil = 2027-03-31
+reason = "parse5 7 via jest-environment-jsdom (web unit tests parse only our own markup)"
+
+[[IgnoredVulns]]
+id = "GHSA-w5hq-g745-h8pq"
+ignoreUntil = 2027-03-31
+reason = "uuid 8 via hyperid <- autocannon (load test tool); the vulnerable buffer API is not used"
