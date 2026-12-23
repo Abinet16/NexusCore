@@ -8,6 +8,7 @@ import { bootstrapService, ConfigValidationError, createServiceLogger } from '@n
 
 import { AppModule } from './app.module.js';
 import { type BillingServiceConfig, loadBillingServiceConfig } from './config/billing-service.config.js';
+import { OPENAPI_INFO } from './openapi.js';
 
 async function main(): Promise<void> {
   let config: BillingServiceConfig;
@@ -23,11 +24,7 @@ async function main(): Promise<void> {
     module: AppModule.forRoot(config, logger),
     config,
     logger,
-    swagger: {
-      title: 'NexusCore billing-service',
-      description: 'Plans, subscriptions, entitlements, usage, payments, invoices and payment webhooks.',
-      version: '0.1.0',
-    },
+    swagger: OPENAPI_INFO,
     onShutdown: shutdownTelemetry,
   });
 }
