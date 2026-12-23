@@ -1,5 +1,5 @@
 /** FeatureCatalogSync against the dev billing DB: idempotent, seed features untouched. */
-import { randomBytes } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 
 import { type ModuleManifest } from '@nexuscore/contracts';
 
@@ -9,7 +9,12 @@ import { FeatureCatalogSyncRepository } from '../modules/catalog/infrastructure/
 import { FeatureCatalogSyncService } from '../modules/catalog/application/feature-catalog-sync.service.js';
 
 describe('FeatureCatalogSync (int)', () => {
-  const config = loadBillingServiceConfig({ ...process.env });
+  // throwaway key: the suite makes no signed calls, but the config requires one (CI has no .env.local)
+  const env = {
+    ...process.env,
+    SERVICE_PRIVATE_KEY: generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+  };
+  const config = loadBillingServiceConfig(env);
   const prisma = new PrismaService(config);
   const id = `sync-${randomBytes(3).toString('hex')}`;
   const manifest = {
@@ -52,7 +57,7 @@ describe('FeatureCatalogSync (int)', () => {
   });
 
   it('is skipped when disabled', async () => {
-    const off = loadBillingServiceConfig({ ...process.env, FEATURE_CATALOG_SYNC_ENABLED: 'false' });
+    const off = loadBillingServiceConfig({ ...env, FEATURE_CATALOG_SYNC_ENABLED: 'false' });
     const svc = new FeatureCatalogSyncService(new FeatureCatalogSyncRepository(prisma), off, [manifest]);
     const spy = jest.spyOn(svc, 'sync');
     await svc.onApplicationBootstrap();

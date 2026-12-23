@@ -2,7 +2,7 @@
  * P6-8 — renewal invoices, collection (off-session charge / payment due notification / bounded retries) and
  * reconciliation scans with FakePaymentProvider, against the dev billing DB + Redis.
  */
-import { randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { Writable } from 'node:stream';
 
 import type { INestApplication } from '@nestjs/common';
@@ -41,6 +41,10 @@ describe('renewals, collection and reconciliation (P6-8)', () => {
       PORT: '0',
       INTERNAL_PORT: '0',
       HOST: '127.0.0.1',
+      // throwaway key: the suite makes no signed calls, but the config requires one (CI has no .env.local)
+      SERVICE_PRIVATE_KEY: generateKeyPairSync('ed25519')
+        .privateKey.export({ type: 'pkcs8', format: 'pem' })
+        .toString(),
       CORE_INTERNAL_URL: 'http://127.0.0.1:9',
     });
     const moduleRef = await Test.createTestingModule({ imports: [AppModule.forRoot(config, silent)] }).compile();
