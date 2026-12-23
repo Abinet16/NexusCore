@@ -13,9 +13,10 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 
 import type { DynamicModule, INestApplication, Type } from '@nestjs/common';
+import { MODULE_PATH } from '@nestjs/common/constants';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { DocumentBuilder, type OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
 import { API_BASE_PATH, HEADERS, INTERNAL_BASE_PATH } from '@nexuscore/contracts';
 import { httpMetricsMiddleware, type Logger } from '@nexuscore/observability';
 import type { NextFunction, Request, Response } from 'express';
@@ -129,12 +130,86 @@ export function originGuard(appUrl: string) {
   };
 }
 
+/** Global `/api/v1` prefix; health, internal and any `extraExclude` routes stay outside it. */
+function applyApiPrefix(app: NestExpressApplication, extraExclude: readonly string[] = []): void {
+  app.setGlobalPrefix(API_BASE_PATH.replace(/^\//, ''), {
+    exclude: ['health/{*path}', 'internal/{*path}', ...extraExclude],
+  });
+}
+
+/** The OpenAPI document served at `/api/docs` (controllers marked `@ApiExcludeController()` — internal APIs — are not in it). */
+export function buildOpenApiDocument(app: NestExpressApplication, info: SwaggerInfo): OpenAPIObject {
+  const doc = SwaggerModule.createDocument(
+    app,
+    new DocumentBuilder()
+      .setTitle(info.title)
+      .setDescription(info.description)
+      .setVersion(info.version)
+      .addCookieAuth('better-auth.session_token')
+      .build(),
+  );
+  return declareMissingPathParameters(cleanupOpenApiDoc(doc));
+}
+
+const HTTP_METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as const;
+
+/**
+ * Routes whose `:param` comes from a controller prefix (`orgs/:orgId/...`, module routes) or a `@Param()` without a
+ * schema decorator have no OpenAPI parameter; every `{name}` of a path template must be declared (OpenAPI 3.0), so the
+ * missing ones are added as required string path parameters.
+ */
+function declareMissingPathParameters(doc: OpenAPIObject): OpenAPIObject {
+  for (const [path, item] of Object.entries(doc.paths)) {
+    const names = [...path.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]!);
+    for (const method of HTTP_METHODS) {
+      const operation = item[method];
+      if (!operation) continue;
+      const declared = new Set(
+        (operation.parameters ?? []).flatMap((p) => ('name' in p && p.in === 'path' ? [p.name] : [])),
+      );
+      for (const name of names)
+        if (!declared.has(name))
+          operation.parameters = [
+            ...(operation.parameters ?? []),
+            { name, in: 'path', required: true, schema: { type: 'string' } },
+          ];
+    }
+  }
+  return doc;
+}
+
+/**
+ * Generates the OpenAPI document of a service WITHOUT infrastructure (`pnpm docs:openapi`): the Nest module graph is
+ * built in preview mode (`NestFactory` `preview: true` — dependency graph only, no provider is instantiated, so no
+ * database, Redis or network connection is opened) and the same prefix/document builder as the running service is applied.
+ */
+export async function generateOpenApiDocument(options: {
+  module: Type<unknown> | DynamicModule;
+  info: SwaggerInfo;
+  globalPrefixExclude?: string[];
+  /**
+   * Route prefixes that `RouterModule.register` applies at runtime (e.g. core-api's `orgs/:orgId/m/<key>` per plugin
+   * module). `RouterModule` is not instantiated in preview mode, so its module paths are registered here instead.
+   */
+  modulePaths?: readonly { module: Type<unknown>; path: string }[];
+}): Promise<OpenAPIObject> {
+  const app = await NestFactory.create<NestExpressApplication>(options.module, {
+    preview: true,
+    logger: false,
+    abortOnError: false,
+  });
+  try {
+    for (const { module, path } of options.modulePaths ?? []) Reflect.defineMetadata(MODULE_PATH, path, module);
+    applyApiPrefix(app, options.globalPrefixExclude);
+    return buildOpenApiDocument(app, options.info);
+  } finally {
+    await app.close();
+  }
+}
+
 /** Applies prefix, middleware, body limits and Swagger. Call before `app.init()`/listen. */
 export function configureServiceApp(app: NestExpressApplication, options: ConfigureOptions): void {
-  const prefix = API_BASE_PATH.replace(/^\//, '');
-  app.setGlobalPrefix(prefix, {
-    exclude: ['health/{*path}', 'internal/{*path}', ...(options.globalPrefixExclude ?? [])],
-  });
+  applyApiPrefix(app, options.globalPrefixExclude);
   // Webhook routes need the exact bytes for signature verification (SECURITY §3.6): keep `req.rawBody`.
   app.useBodyParser('json', {
     limit: '1mb',
@@ -162,16 +237,9 @@ export function configureServiceApp(app: NestExpressApplication, options: Config
       ? options.config.SWAGGER_ENABLED === 'true'
       : options.config.NODE_ENV !== 'production');
   if (options.swagger && swaggerEnabled) {
-    const doc = SwaggerModule.createDocument(
-      app,
-      new DocumentBuilder()
-        .setTitle(options.swagger.title)
-        .setDescription(options.swagger.description)
-        .setVersion(options.swagger.version)
-        .addCookieAuth('better-auth.session_token')
-        .build(),
-    );
-    SwaggerModule.setup(SWAGGER_PATH, app, cleanupOpenApiDoc(doc), { jsonDocumentUrl: `${SWAGGER_PATH}/openapi.json` });
+    SwaggerModule.setup(SWAGGER_PATH, app, buildOpenApiDocument(app, options.swagger), {
+      jsonDocumentUrl: `${SWAGGER_PATH}/openapi.json`,
+    });
   }
 }
 
