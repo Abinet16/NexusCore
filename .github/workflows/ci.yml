@@ -353,7 +353,8 @@ jobs:
       - name: Image runs as non-root
         run: test "$(docker image inspect -f '{{.Config.User}}' nexuscore/${{ matrix.image }}:ci)" = node
       - name: Trivy scan (fixable HIGH/CRITICAL fail the build)
-        uses: aquasecurity/trivy-action@0.28.0
+        # pinned to the commit of v0.36.0: the old un-prefixed tags (0.28.0) were removed upstream
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
           image-ref: nexuscore/${{ matrix.image }}:ci
           scanners: vuln,secret
