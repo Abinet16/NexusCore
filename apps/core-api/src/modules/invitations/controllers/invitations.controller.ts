@@ -1,9 +1,14 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query, Req } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { AcceptInvitationResponse, Invitation, InvitationPreview } from '@nexuscore/contracts';
-import { AppException, InjectConfig, type PaginatedResult, Public } from '@nexuscore/service-kit';
+import {
+  AppException,
+  FixedWindowRateLimiter,
+  InjectConfig,
+  type PaginatedResult,
+  Public,
+} from '@nexuscore/service-kit';
 
-import { FixedWindowRateLimiter } from '../../../common/fixed-window-rate-limiter.js';
 import { ResourceIdPipe } from '../../../common/resource-id.pipe.js';
 import type { CoreApiConfig } from '../../../config/core-api.config.js';
 import type { AppRequest, AuthPrincipal, RequestTenant } from '../../auth/auth.types.js';

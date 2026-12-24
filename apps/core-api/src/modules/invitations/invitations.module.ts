@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
+import { FixedWindowRateLimiter } from '@nexuscore/service-kit';
 
-import { FixedWindowRateLimiter } from '../../common/fixed-window-rate-limiter.js';
 import { InvitationsService } from './application/invitations.service.js';
 import {
   InvitationsController,

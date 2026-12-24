@@ -34,3 +34,4 @@ export * from './authz/authz-decorators.js';
 export * from './authz/tenant-route-check.module.js';
 export * from './entitlements/entitlement-decorators.js';
 export * from './usage/usage-meter.js';
+export * from './rate-limit/fixed-window-rate-limiter.js';
