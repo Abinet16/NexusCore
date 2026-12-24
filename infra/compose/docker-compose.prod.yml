@@ -360,6 +360,8 @@ services:
       APP_URL: https://${NEXUS_SITE_ADDRESS:?set NEXUS_SITE_ADDRESS}${NEXUS_PUBLIC_PORT_SUFFIX:-}
       CORE_INTERNAL_URL: http://core-api.internal:4100
       INVOICE_PDF_DIR: /data/invoices
+      # R-2/R-3: per-client limits on webhooks and public plans need the real client IP (same subnet as core-api)
+      TRUSTED_PROXIES: ${NEXUS_EDGE_SUBNET:-172.29.240.0/24}
     secrets:
       - source: billing_service_env
         target: /app/.env.local

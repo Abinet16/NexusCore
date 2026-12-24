@@ -36,6 +36,9 @@ data:
   SWAGGER_ENABLED: 'false'
   LOG_LEVEL: info
   INVOICE_PDF_DIR: /data/invoices
+  # R-2/R-3: hops in front of billing-service = web pods (rewrite of /api/v1/public/plans) + ingress controller (webhooks);
+  # the per-client webhook/public-plans limits need the real client IP. Same value as core-api.
+  TRUSTED_PROXIES: 10.0.0.0/8
 ---
 apiVersion: v1
 kind: ConfigMap
