@@ -35,6 +35,20 @@ export const billingServiceEnv = baseServiceEnv
       .transform((v) => v || undefined),
     // Local directory of rendered invoice PDFs (same value as the worker's INVOICE_PDF_DIR; MinIO/S3 is a stub).
     INVOICE_PDF_DIR: z.string().min(1).default('./var/invoices'),
+    // Hops in front of the public listener (edge proxy, web rewrite) whose X-Forwarded-For is trusted, so `req.ip` is
+    // the client and the per-IP limits below are per client (SECURITY-REVIEW-P11 R-2/R-3). Same value as core-api's.
+    TRUSTED_PROXIES: z
+      .string()
+      .optional()
+      .transform((v) =>
+        (v ?? '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
+    // Per client IP and minute (R-3). Webhooks: providers deliver from few addresses, so the limit is generous.
+    WEBHOOK_RATE_LIMIT: z.coerce.number().int().min(1).max(100_000).default(600),
+    PUBLIC_PLANS_RATE_LIMIT: z.coerce.number().int().min(1).max(100_000).default(60),
     // FakePaymentProvider: opt-in (FAKE_PAYMENT_PROVIDER_ENABLED=true), never in production, secret required outside tests.
     ...fakeProviderEnv,
   })

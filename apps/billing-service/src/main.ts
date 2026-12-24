@@ -25,6 +25,7 @@ async function main(): Promise<void> {
     config,
     logger,
     swagger: OPENAPI_INFO,
+    trustedProxies: config.TRUSTED_PROXIES,
     onShutdown: shutdownTelemetry,
   });
 }
