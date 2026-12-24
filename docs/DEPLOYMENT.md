@@ -75,7 +75,7 @@ non-secret values in the environment (ConfigMap / `environment:`) and all secret
 | `AUTH_RATE_LIMIT_ENABLED` | default `true`, keep |
 | `AUTH_BREACHED_PASSWORD_CHECK` (`on`/`off`), `AUTH_BREACHED_PASSWORD_TIMEOUT_MS` | default `on`; HIBP k-anonymity range API, fails open; needs egress to `api.pwnedpasswords.com:443` |
 | `AUDIT_EXPORT_DIR` | volume shared with the worker |
-| `MODULE_REGISTRY_SYNC_ENABLED`, `INVITATION_TTL_DAYS`, `INVITATION_PREVIEW_RATE_LIMIT` | defaults are fine |
+| `MODULE_REGISTRY_SYNC_ENABLED`, `INVITATION_TTL_DAYS`, `INVITATION_PREVIEW_RATE_LIMIT`, `AUTH_SIGNIN_EMAIL_RATE_LIMIT` (10 per e-mail / 15 min, R-4) | defaults are fine |
 | `SEED_PLATFORM_ADMIN_EMAIL`, `SEED_PLATFORM_ADMIN_PASSWORD` **S**, `SEED_PLATFORM_ADMIN_NAME` | only for the one-off admin CLI, never in the long-running service env |
 
 ### 2.3 billing-service
@@ -89,6 +89,8 @@ non-secret values in the environment (ConfigMap / `environment:`) and all secret
 | `ARIFPAY_API_KEY` **S**, `ARIFPAY_WEBHOOK_SECRET` **S**, `ARIFPAY_BENEFICIARY_ACCOUNT`, `ARIFPAY_BENEFICIARY_BANK` | webhook secret derives the notify token: >= 32 random chars |
 | `INVOICE_PDF_DIR` | volume shared with the worker |
 | `FEATURE_CATALOG_SYNC_ENABLED` | default `true` |
+| `TRUSTED_PROXIES` | **set it** (R-2/R-3): same CIDRs as core-api's `AUTH_TRUSTED_PROXIES`. Without it every client behind the proxy shares one rate-limit bucket |
+| `WEBHOOK_RATE_LIMIT`, `PUBLIC_PLANS_RATE_LIMIT` | requests per client IP and minute, defaults 600 / 60 (R-3). Webhooks fail open if Redis is down |
 | `FAKE_PAYMENT_PROVIDER_ENABLED`, `FAKE_PROVIDER_WEBHOOK_SECRET` | **must be unset in production**: with `NODE_ENV=production` the flag aborts boot (R-5) |
 
 Webhook endpoints to configure at the providers: `https://<domain>/api/v1/webhooks/{stripe,chapa,arifpay}`.
@@ -209,7 +211,7 @@ Rotate at the provider (most support two active webhook secrets for an overlap w
 
 - [ ] `FAKE_PAYMENT_PROVIDER_ENABLED` and `FAKE_PROVIDER_WEBHOOK_SECRET` are **unset** (the service refuses to boot with the flag and `NODE_ENV=production`; CI also greps the rendered prod Compose).
 - [ ] `NODE_ENV=production`, `SWAGGER_ENABLED=false`, `INTERNAL_TLS_ENABLED=false`.
-- [ ] `AUTH_TRUSTED_PROXIES` = the proxy/web/ingress CIDRs (R-2) **and** the edge overwrites `X-Forwarded-For` (Caddy: `header_up X-Forwarded-For {remote_host}`; ingress-nginx: default). Behind an additional CDN/LB, list its CIDRs in Caddy `servers { trusted_proxies ... }` and drop the `header_up` lines.
+- [ ] `AUTH_TRUSTED_PROXIES` (core-api) and `TRUSTED_PROXIES` (billing-service) = the proxy/web/ingress CIDRs (R-2) **and** the edge overwrites `X-Forwarded-For` (Caddy: `header_up X-Forwarded-For {remote_host}`; ingress-nginx: default). Behind an additional CDN/LB, list its CIDRs in Caddy `servers { trusted_proxies ... }` and drop the `header_up` lines.
 - [ ] TLS everywhere on the public side: `APP_URL`/`NEXT_PUBLIC_APP_URL` are `https://` and equal the browser origin; secure (`__Secure-`) cookies are forced in production; HSTS is sent by Caddy and by web.
 - [ ] Real SMTP in `worker.env` (`SMTP_URL`) and a deliverable `MAIL_FROM` (SPF/DKIM/DMARC for that domain). Without it verification, reset and invitation mails are never delivered.
 - [ ] Payment provider keys **and** webhook secrets set per provider you enable, identical in billing-service and worker; webhook URLs registered at the providers.
