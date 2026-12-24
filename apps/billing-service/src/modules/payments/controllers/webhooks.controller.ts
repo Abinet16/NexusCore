@@ -5,9 +5,17 @@
 import { Controller, Get, HttpCode, Param, Post, Query, Req } from '@nestjs/common';
 import { ApiCookieAuth, ApiTags } from '@nestjs/swagger';
 import { CURSOR_LIMIT_DEFAULT, CURSOR_LIMIT_MAX } from '@nexuscore/contracts';
-import { AppException, paginated, Public, RawResponse } from '@nexuscore/service-kit';
+import {
+  AppException,
+  FixedWindowRateLimiter,
+  InjectConfig,
+  paginated,
+  Public,
+  RawResponse,
+} from '@nexuscore/service-kit';
 import type { Request } from 'express';
 
+import type { BillingServiceConfig } from '../../../config/billing-service.config.js';
 import { CurrentPrincipal, PlatformRoles } from '../../principal/platform-roles.decorator.js';
 import type { BillingPrincipal } from '../../principal/principal.types.js';
 import { type WebhookEventView, WebhooksService } from '../application/webhooks.service.js';
@@ -15,13 +23,22 @@ import { type WebhookEventView, WebhooksService } from '../application/webhooks.
 @ApiTags('webhooks')
 @Controller('webhooks')
 export class WebhooksController {
-  constructor(private readonly webhooks: WebhooksService) {}
+  constructor(
+    private readonly webhooks: WebhooksService,
+    private readonly limiter: FixedWindowRateLimiter,
+    @InjectConfig() private readonly config: BillingServiceConfig,
+  ) {}
 
   @Post(':provider')
   @Public()
   @RawResponse()
   @HttpCode(200)
-  ingest(@Param('provider') provider: string, @Req() req: Request & { rawBody?: Buffer }): Promise<{ received: true }> {
+  async ingest(
+    @Param('provider') provider: string,
+    @Req() req: Request & { rawBody?: Buffer },
+  ): Promise<{ received: true }> {
+    // before any DB work (R-3); fails open: a Redis outage must not drop payment notifications
+    await this.limiter.consume('webhooks', req.ip ?? 'unknown', this.config.WEBHOOK_RATE_LIMIT, { failOpen: true });
     if (!req.rawBody) throw new AppException('BAD_REQUEST', 'A JSON body is required.');
     // Expose the request URL (query token auth for ArifPay); set last so clients cannot spoof it.
     return this.webhooks.ingest(provider, req.rawBody, { ...req.headers, 'x-nexuscore-request-url': req.originalUrl });

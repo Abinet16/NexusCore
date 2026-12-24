@@ -1,8 +1,10 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Query, Req } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { listPlansQuerySchema, type PublicPlan } from '@nexuscore/contracts';
-import { createZodDto, Public } from '@nexuscore/service-kit';
+import { createZodDto, FixedWindowRateLimiter, InjectConfig, Public } from '@nexuscore/service-kit';
+import type { Request } from 'express';
 
+import type { BillingServiceConfig } from '../../../config/billing-service.config.js';
 import { CatalogService } from '../application/catalog.service.js';
 
 class ListPlansQueryDto extends createZodDto(listPlansQuerySchema) {}
@@ -12,10 +14,15 @@ class ListPlansQueryDto extends createZodDto(listPlansQuerySchema) {}
 @ApiTags('plans')
 @Controller('public/plans')
 export class PublicPlansController {
-  constructor(private readonly catalog: CatalogService) {}
+  constructor(
+    private readonly catalog: CatalogService,
+    private readonly limiter: FixedWindowRateLimiter,
+    @InjectConfig() private readonly config: BillingServiceConfig,
+  ) {}
 
   @Get()
-  list(@Query() q: ListPlansQueryDto): Promise<PublicPlan[]> {
+  async list(@Query() q: ListPlansQueryDto, @Req() req: Request): Promise<PublicPlan[]> {
+    await this.limiter.consume('public-plans', req.ip ?? 'unknown', this.config.PUBLIC_PLANS_RATE_LIMIT);
     return this.catalog.publicPlans(q.currency);
   }
 }

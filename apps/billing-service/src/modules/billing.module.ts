@@ -3,6 +3,7 @@
  * Domain providers are shared with the worker (BILLING_DOMAIN_PROVIDERS); `BILLING_DB` is the SYSTEM-wrapped PrismaService (RLS bypass).
  */
 import { Module } from '@nestjs/common';
+import { FixedWindowRateLimiter } from '@nexuscore/service-kit';
 
 import { BILLING_DOMAIN_PROVIDERS, BILLING_RENEWAL_PROVIDERS } from '../domain/billing-domain.providers.js';
 import { BillingInternalController } from '../internal/billing-internal.controller.js';
@@ -52,6 +53,7 @@ import { BillingController } from './subscriptions/controllers/billing.controlle
     CatalogService,
     CoreDirectoryAdapter,
     EntitlementOverridesService,
+    FixedWindowRateLimiter, // public plans + webhooks (R-3)
     FeatureCatalogSyncRepository,
     FeatureCatalogSyncService,
     InvoicesRepository,
