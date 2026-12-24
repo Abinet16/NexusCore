@@ -34,6 +34,11 @@ export const coreApiEnv = baseServiceEnv
     INVITATION_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
     /** Fixed-window limit of GET /public/invitations/:token per client address and minute. */
     INVITATION_PREVIEW_RATE_LIMIT: z.coerce.number().int().min(1).max(10_000).default(30),
+    /**
+     * Sign-in attempts per e-mail address within 15 minutes, across all client addresses (SECURITY §3.1, R-4: credential
+     * stuffing against one account from many IPs). Applies only while AUTH_RATE_LIMIT_ENABLED.
+     */
+    AUTH_SIGNIN_EMAIL_RATE_LIMIT: z.coerce.number().int().min(1).max(10_000).default(10),
     /** Better Auth rate limiting on Redis (SECURITY §3.1). Default on; integration tests may turn it off. */
     AUTH_RATE_LIMIT_ENABLED: optionalBoolean,
     /**

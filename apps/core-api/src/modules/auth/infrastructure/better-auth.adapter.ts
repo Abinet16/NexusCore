@@ -20,10 +20,19 @@
  *     enabling revokes the account's other sessions, events are audited and `user:ver` is bumped;
  *   * breached-password check (HIBP range API, fail-open) on sign-up / change / reset.
  */
+import { createHash } from 'node:crypto';
+
 import type { Provider } from '@nestjs/common';
 import { EMAIL_TEMPLATES, REDIS_KEYS } from '@nexuscore/contracts';
 import type { Logger } from '@nexuscore/observability';
-import { LOGGER, REDIS_CLIENT, type Redis, SERVICE_CONFIG } from '@nexuscore/service-kit';
+import {
+  AppException,
+  FixedWindowRateLimiter,
+  LOGGER,
+  REDIS_CLIENT,
+  type Redis,
+  SERVICE_CONFIG,
+} from '@nexuscore/service-kit';
 import { betterAuth } from 'better-auth';
 import { prismaAdapter } from 'better-auth/adapters/prisma';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
@@ -71,6 +80,31 @@ const PASSWORD_FIELD_BY_PATH: Readonly<Record<string, string>> = {
 };
 /** Sign-in second-step endpoints: the "trust this device" shortcut is never honoured. */
 const SECOND_STEP_PATHS = new Set(['/two-factor/verify-totp', '/two-factor/verify-backup-code']);
+
+export const SIGNIN_EMAIL_WINDOW_SECONDS = 15 * 60;
+
+/**
+ * Per-e-mail sign-in throttle (R-4) on top of Better Auth's per-IP limit. The key is a hash, so no address is stored in
+ * Redis. Every attempt counts (also successful ones: a person signs in far less than 10 times in 15 minutes). Fails
+ * open on Redis errors: the per-IP limit still applies and a Redis outage must not lock everyone out.
+ */
+async function throttleSignInByEmail(limiter: FixedWindowRateLimiter, limit: number, body: unknown): Promise<void> {
+  const email = (body as { email?: unknown } | null)?.email;
+  if (typeof email !== 'string' || !email.trim()) return;
+  const client = createHash('sha256').update(email.trim().toLowerCase()).digest('hex');
+  try {
+    await limiter.consume('signin-email', client, limit, {
+      windowSeconds: SIGNIN_EMAIL_WINDOW_SECONDS,
+      failOpen: true,
+    });
+  } catch (error) {
+    if (!(error instanceof AppException)) throw error;
+    throw APIError.fromStatus('TOO_MANY_REQUESTS', {
+      message: 'Too many sign-in attempts for this account. Try again later.',
+      code: 'RATE_LIMITED',
+    });
+  }
+}
 
 /** Redis-backed Better Auth secondary storage; keys are namespaced `ba:*` (REDIS_KEYS.betterAuth). */
 export function redisSecondaryStorage(redis: Redis) {
@@ -126,6 +160,7 @@ export function createBetterAuth({
   twoFactorAudit,
   twoFactors,
 }: BetterAuthDeps) {
+  const signInLimiter = new FixedWindowRateLimiter(redis);
   const auth = betterAuth({
     appName: 'NexusCore',
     baseURL: config.BETTER_AUTH_URL,
@@ -267,6 +302,8 @@ export function createBetterAuth({
       // SECURITY §3.1: changing the password always revokes the other sessions.
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path === '/sign-up/email') await assertSignupAllowed(prisma, ctx.body);
+        if (ctx.path === '/sign-in/email' && config.AUTH_RATE_LIMIT_ENABLED)
+          await throttleSignInByEmail(signInLimiter, config.AUTH_SIGNIN_EMAIL_RATE_LIMIT, ctx.body);
         const body = ctx.body && typeof ctx.body === 'object' ? (ctx.body as Record<string, unknown>) : null;
         const passwordField = PASSWORD_FIELD_BY_PATH[ctx.path];
         if (
