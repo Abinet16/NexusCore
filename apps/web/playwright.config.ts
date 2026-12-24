@@ -70,7 +70,8 @@ export default defineConfig({
       command: 'node dist/main.js',
       cwd: resolve(apps, 'billing-service'),
       url: 'http://127.0.0.1:4300/health/ready',
-      env: { ...serviceEnv, ...fakeProviderEnv },
+      // every browser request reaches billing from the web server's address (no trusted proxy): per-IP limits would be global
+      env: { ...serviceEnv, ...fakeProviderEnv, PUBLIC_PLANS_RATE_LIMIT: '10000', WEBHOOK_RATE_LIMIT: '10000' },
       reuseExistingServer,
       timeout: 60_000,
       stdout: 'ignore',
