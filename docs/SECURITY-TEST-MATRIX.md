@@ -110,7 +110,8 @@ Core: `rbac-security.int.test.ts:260` (removal mid-session → next request 403,
 
 ## Not covered by automation (accepted, tracked)
 
-* Webhook flood / per-IP rate limiting of `/webhooks/*` and `/public/plans` (no limiter exists — SECURITY-REVIEW-P11 R-3).
-* Per-email sign-in rate limit (only per-IP exists — R-4).
+* ~~Webhook flood / per-IP rate limiting of `/webhooks/*` and `/public/plans` (R-3)~~ — now limited and tested: billing `rate-limits.int.test.ts`, service-kit `fixed-window-rate-limiter.test.ts`.
+* ~~Per-email sign-in rate limit (R-4)~~ — now limited and tested: core-api `rate-limit.int.test.ts`.
+* Per-caller limits on `/internal/*` (internal listener only; not implemented).
 * mTLS for internal traffic (P11-2) and Postgres RLS (P11-2) are separate roadmap items.
 * Browser-level header/CSRF behaviour is verified at the unit/integration level, not in Playwright.

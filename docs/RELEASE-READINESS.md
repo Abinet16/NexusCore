@@ -60,7 +60,7 @@ deployment reference validation, 6 image builds with Trivy). First fully green r
 | # | Item | Owner |
 |---|---|---|
 | B-1 | Run the checkout/renewal/webhook paths against the **real** Stripe test mode and Chapa/ArifPay sandboxes (only the fake provider is exercised end to end) | BILL + QA |
-| B-2 | Rate limits on webhooks/public endpoints (R-3) and per-email sign-in throttle (R-4) | BE |
+| ~~B-2~~ | ~~Rate limits on webhooks/public endpoints (R-3) and per-email sign-in throttle (R-4)~~ **Done 2026-12-24** (internal endpoints stay unlimited, internal listener only) | BE |
 | B-3 | Alert delivery (Alertmanager or equivalent) and threshold tuning on real traffic | DevOps |
 | B-4 | Deploy to a staging cluster from the reference manifests: apply Kubernetes, NetworkPolicies, TLS issuance, migration jobs, restore drill on staging-sized data | DevOps |
 | B-5 | mTLS or an equivalent network control for internal listeners (plan in SECURITY §3.10a) | ARCH + DevOps |

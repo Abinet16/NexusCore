@@ -20,8 +20,8 @@ Status: **Fixed** (code/config change + regression test), **Recommendation** (op
 | F-7 | High (scanner) / low real risk | Prisma 6 CLI transitive deps `deepmerge-ts` 7.1.5, `effect` 3.21.0 | Fixed (overrides, verified) |
 | R-1 | Low | CSP still needs `'unsafe-inline'` for scripts/styles (Next bootstrap + Ant Design CSS-in-JS) | Recommendation |
 | R-2 | Medium (deploy) | `AUTH_TRUSTED_PROXIES` unset in Compose/prod: Better Auth trusts a single-entry `X-Forwarded-For` | Documented (P11-2: `.env.example` + Compose env; value to be set at deployment, P12-1) |
-| R-3 | Medium | No rate limiting on webhooks, public plans and internal endpoints (SECURITY §2 promises Throttler) | Recommendation |
-| R-4 | Low–Medium | Sign-in is rate limited per IP only (SECURITY §3.1 says per IP **and** per email) | Recommendation |
+| R-3 | Medium | No rate limiting on webhooks, public plans and internal endpoints (SECURITY §2 promises Throttler) | **Fixed (2026-12-24)** for webhooks and public plans: per client IP, `WEBHOOK_RATE_LIMIT` / `PUBLIC_PLANS_RATE_LIMIT`, billing `TRUSTED_PROXIES`. Internal endpoints: not limited (internal listener only reachable from services; NetworkPolicy) |
+| R-4 | Low–Medium | Sign-in is rate limited per IP only (SECURITY §3.1 says per IP **and** per email) | **Fixed (2026-12-24)**: `AUTH_SIGNIN_EMAIL_RATE_LIMIT` (10 / 15 min per hashed e-mail, any IP) |
 | R-5 | Medium (misconfig) | `FakePaymentProvider` (default webhook secret) is registered whenever `NODE_ENV != production` | **Fixed (P11-2)** |
 | R-6 | Low | Module table prefix = initials, collisions possible (`project-management` / `payment-methods` → `pm_`) | Recommendation |
 | R-7 | Low | `PLUGIN_NOTIFICATIONS` only checks that the type prefix is *a* registered module, not the caller | Recommendation |
